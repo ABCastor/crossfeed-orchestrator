@@ -17,16 +17,15 @@ Not yet exercised on Linux: the real vendor CLIs signed in to real accounts, the
 ## Install
 
 ```bash
-git clone https://github.com/ABCastor/crossfeed-orchestrator ~/crossfeed-orchestrator
-cd ~/crossfeed-orchestrator
-mkdir -p ~/.config/orchestrator
-cp examples/access-overlay.example.json ~/.config/orchestrator/access-overlay.json
-python3 scripts/fleetctl.py doctor
+npx -y @abcastor/crossfeed setup
+crossfeed doctor
 ```
+
+Node.js 18 or newer runs `npx`; Debian and Ubuntu: `sudo apt install nodejs npm`, or use your usual Node installer. `setup` installs into `~/.local/share/crossfeed` and puts `crossfeed` in `~/.local/bin`; if that folder is not on your PATH, setup prints the line to add. From a clone instead: `python3 scripts/crossfeed_cli.py setup --link`.
 
 Paths follow XDG: the overlay (your roster) lives in `~/.config/orchestrator/`, runtime state in `~/.local/state/orchestrator/`. Override them with `ACCESS_OVERLAY` and `FLEET_STATE_DIR`.
 
-`python3 scripts/fleetctl.py console --no-open` prints the console's sign-in link instead of opening a browser, which is what you want over SSH (forward the port first: the console listens on 127.0.0.1 only).
+`crossfeed console --no-open` prints the console's sign-in link instead of opening a browser, which is what you want over SSH (forward the port first: the console listens on 127.0.0.1 only).
 
 ## Quota readings
 

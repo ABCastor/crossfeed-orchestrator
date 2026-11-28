@@ -1,37 +1,43 @@
 # Install the agent skill
 
-Use Python 3.9 or newer, bash and jq. Install and sign in to the vendor CLIs you intend to use, then copy the example overlay into `~/.config/orchestrator/access-overlay.json`. Keep only your configured lanes verified. Run `python3 scripts/fleetctl.py doctor` to identify missing prerequisites.
+The skill teaches an agent (Claude Code, Codex, Pi, OpenCode) to brief, dispatch and verify work through Crossfeed. It needs its references and readers beside `SKILL.md`, plus the repository's `scripts/` and `docs/`.
 
-The skill needs its references and harness readers beside `SKILL.md`, plus the repository scripts. For a checkout at `~/crossfeed-orchestrator`:
+## With setup
 
 ```bash
-mkdir -p ~/.claude/skills/crossfeed-orchestrator
-ln -s ~/crossfeed-orchestrator/skill/SKILL.md ~/.claude/skills/crossfeed-orchestrator/SKILL.md
-ln -s ~/crossfeed-orchestrator/skill/references ~/.claude/skills/crossfeed-orchestrator/references
-ln -s ~/crossfeed-orchestrator/skill/readers ~/.claude/skills/crossfeed-orchestrator/readers
-ln -s ~/crossfeed-orchestrator/scripts ~/.claude/skills/crossfeed-orchestrator/scripts
-ln -s ~/crossfeed-orchestrator/docs ~/.claude/skills/crossfeed-orchestrator/docs
+npx -y @abcastor/crossfeed setup
 ```
 
-For another harness, make the same layout in its skills directory and use the corresponding file in `skill/readers/`. Agents can also read `skill/SKILL.md` directly from the checkout. Commands run from the checkout root or the installed skill directory.
+`setup` copies Crossfeed to `~/.local/share/crossfeed` and makes `crossfeed-orchestrator` in each skills folder it finds: `~/.claude/skills` for Claude Code, `~/.agents/skills` for Codex and other agents that read that folder, and `${PI_CODING_AGENT_DIR:-~/.pi/agent}/skills` for Pi. The folder holds links into the install (`SKILL.md`, `references`, `readers`, `scripts`, `docs`, `examples`, `BUSINESS-RULES.md`), so a later `setup` updates every agent at once. Restart the agent afterwards.
 
-## Upgrading an existing installation
+To add another skills folder: `crossfeed setup --skills-dir /path/to/skills`. Files in the skill folder that setup did not make, such as a private `LIVE-RULES.md`, stay untouched. If a file setup needs is already there (an older hand install), setup leaves the folder as it is and says so; `--force` moves those files to `~/.local/state/crossfeed/skill-backups/` first, outside every skills folder so the backup never registers as a second skill.
 
-Keep one installation and point harness links at it. Preserve optional `LIVE-RULES.md` and other operator-owned files byte-for-byte. They hold private policy and stay outside this repository. Do not replace unknown local files or remove legacy links without inspecting them.
+From a clone, `python3 scripts/crossfeed_cli.py setup --link` links the install to the clone instead of copying it.
 
-Stage changes under `~/.local/state/orchestrator-install/`, verify reference and script paths, run `bash tests/run-all.sh` with synthetic configuration, and compare source hashes before replacement. Keep the recoverable old tree there too, outside every harness's skills directory, so neither staging nor backups register as duplicate skills. Read back installed hashes and links afterward. `doctor` checks adapter/version/identity drift; it does not prove installed skill source parity.
+## By hand
+
+For a clone at `~/crossfeed-orchestrator`:
+
+```bash
+skill=~/.claude/skills/crossfeed-orchestrator
+mkdir -p "$skill"
+cd ~/crossfeed-orchestrator
+ln -s "$PWD/skill/SKILL.md" "$PWD/skill/references" "$PWD/skill/readers" "$PWD/scripts" "$PWD/docs" "$skill/"
+```
+
+For another agent, make the same folder in its skills directory and point it at its file in `skill/readers/`. Agents can also read `skill/SKILL.md` straight from the clone. Commands run from the clone root or the installed skill folder.
 
 Quota source behavior is documented in [Quota refresh](QUOTA-REFRESH.md). The optional Claude Code model-switch hook is `scripts/hooks/model-switch-guard.py`, registered as a `PreToolUse` hook for `Bash|Agent|Task`.
 
-### Install a reviewed merge into an existing real directory
+### Install a reviewed version into an existing real directory
 
-The integrating chat owns this procedure. Run it after the branch is reviewed and merged, from the clean merged checkout. Do not install from a worker worktree. Pause new dispatches and wait for active workers to finish, since wrappers read sibling scripts during a run. Check the live skill's writer claim and ensure no other installer is active. These steps update code only: they do not change the access overlay, credentials, spend levels or switches, and they make no provider call.
+Run this from a clean checkout of the version you reviewed, not from a worker's worktree. Pause new dispatches and wait for active workers to finish, since wrappers read sibling scripts during a run. Check the live skill's writer claim and ensure no other installer is active. These steps update code only: they do not change the access overlay, credentials, spend levels or switches, and they make no provider call.
 
 Set these paths to the merged checkout and the existing installation. `LIVE_ROOT` must be a real directory. A symlink installation already follows its target checkout and needs that target reviewed instead.
 
 ```bash
-export SOURCE_ROOT="$HOME/Second Brain/2_Code/orchestrator"
-export LIVE_ROOT="$HOME/.claude/skills/orchestrator"
+export SOURCE_ROOT="$HOME/src/crossfeed-orchestrator"
+export LIVE_ROOT="$HOME/.claude/skills/crossfeed-orchestrator"
 git -C "$SOURCE_ROOT" status --short
 git -C "$SOURCE_ROOT" log -3 --oneline
 test -d "$LIVE_ROOT" && test ! -L "$LIVE_ROOT"
@@ -86,7 +92,7 @@ print('Staged revision', manifest['revision'])
 PY
 ```
 
-Review the stage's private `SKILL.md` and `LIVE-RULES.md` against the approved policy. For the known stale MiMo sentence, replace only `MiMo Pro remains rejected.` with: `MiMo V2.6 Pro and Flash are approved via OpenRouter with explicit opt-in and the existing shared daily cap; no automatic paid fallback. This does not admit other MiMo versions or sources.` Keep the surrounding Gemini cap and Use balance instruction. If either private file has another contradictory restriction, resolve it before installing. Their original hashes stay in the manifest so later live drift is detected. Do not copy the public skill over private policy.
+Review the stage's private `SKILL.md` and `LIVE-RULES.md` against your current policy, and resolve any restriction that contradicts the incoming version before installing. Their original hashes stay in the manifest so later live drift is detected. Do not copy the public skill over private policy.
 
 Record the reviewed private files before testing so later changes to them also stop replacement:
 
@@ -102,13 +108,10 @@ path.write_text(json.dumps(manifest, indent=2) + '\n')
 PY
 ```
 
-Run the staged suite through the established durable launcher. Use a new job name on every attempt. The fixtures isolate runtime state; do not point tests at the live overlay or state directory. Use `/tmp` for disposable test fixtures: paths with spaces break an existing consumer-test parser, fixtures inside a checkout inherit its Git worktree identity and trigger the write-overlap guard, and the literal `/private/tmp` path trips an existing payload-leak test. Keep persistent outputs and caches inside the stage or on an external disk. Read the complete log and require exit zero before continuing.
+Run the staged suite and read the complete log; continue only on exit zero. The fixtures isolate runtime state; do not point tests at the live overlay or state directory. Use `/tmp` for disposable test fixtures: paths with spaces break an existing consumer-test parser, and fixtures inside a checkout inherit its Git worktree identity and trigger the write-overlap guard.
 
 ```bash
-export INSTALL_JOB="crossfeed-install-$(date +%Y%m%d-%H%M%S)-$$"
-TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 "$HOME/.claude/scripts/longrun.sh" start "$INSTALL_JOB" -- \
-  /bin/bash -c 'cd "$1" && exec caffeinate -dimsu bash tests/run-all.sh' _ "$STAGE_ROOT"
-"$HOME/.claude/scripts/longrun.sh" wait "$INSTALL_JOB"
+TMPDIR=/tmp PYTHONDONTWRITEBYTECODE=1 bash -c 'cd "$STAGE_ROOT" && bash tests/run-all.sh'
 ```
 
 With dispatches still paused, verify source parity and absence of live drift, then retain the old tree and replace it. These are two directory renames with a short path gap, so there must be no active worker or installer. The old tree remains the rollback copy. The manifest intentionally excludes the private skill text from public-source parity.
@@ -155,7 +158,7 @@ print('Installed revision', manifest['revision'], 'rollback:', backup)
 PY
 ```
 
-Read back the installed private policy, references, readers and any harness links. Record the installed revision, staged suite result, source-hash readback and retained backup in the orchestrator context home, then resume dispatches. On failed acceptance, pause dispatches again and restore the named backup with the same environment:
+Read back the installed private policy, references, readers and any harness links. Note the installed revision, the staged suite result, the source-hash readback and the retained backup, then resume dispatches. On failed acceptance, pause dispatches again and restore the named backup with the same environment:
 
 ```bash
 python3 - <<'PY'
