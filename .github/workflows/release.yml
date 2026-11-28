@@ -1,0 +1,58 @@
+# A tag v<version> matching package.json publishes that version to npm as @abcastor/crossfeed, with
+# provenance (npm trusted publishing over GitHub OIDC, no token), after the tests and a packed-install
+# smoke pass. The publish step skips a version npm already has, so a rerun or a manual run for an
+# existing tag is safe.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)publish, for example v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+      - name: The tag matches package.json
+        run: |
+          tag="${{ inputs.tag || github.ref_name }}"
+          test "$(node -p 'require("./package.json").version')" = "${tag#v}"
+      - name: Tools the suites use
+        run: sudo apt-get update && sudo apt-get install -y jq zip unzip
+      - name: Tests
+        run: bash tests/run-all.sh
+      - name: Package contents and setup
+        run: npm test
+      - name: Install the packed tarball in an empty home
+        run: |
+          npm pack
+          home="$(mktemp -d)"
+          HOME="$home" FLEET_NO_AUTO_REFRESH=1 npx --yes ./abcastor-crossfeed-*.tgz setup --no-skill
+          HOME="$home" "$home/.local/bin/crossfeed" --version
+          rm -f abcastor-crossfeed-*.tgz
+      - name: npm
+        run: |
+          v="$(node -p 'require("./package.json").version')"
+          if npm view "@abcastor/crossfeed@$v" version >/dev/null 2>&1; then
+            echo "npm already has $v"
+          else
+            npm publish --provenance --access public
+          fi
