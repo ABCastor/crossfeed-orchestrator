@@ -347,6 +347,9 @@ window.buildModel = function (glance, preferences) {
   // ---- tabs, in the operator's order -----------------------------------------------------------
   const requested = (P.tabs && P.tabs.length ? P.tabs.slice() : ["overview", "claude", "codex", "copilot", "antigravity", "opencode", "openrouter-free", "gemini-metered", "chatgpt-work", "other"]);
   const hiddenTabs = new Set(P.hidden_tabs || []);
+  // Every tab is Shown, In More or Off. With no list at all the default More applies; an empty list is the operator's.
+  const DEFAULT_MORE = ["copilot", "openrouter-free", "gemini-metered", "chatgpt-work"];
+  const moreWanted = Array.isArray(P.more_tabs) ? P.more_tabs : DEFAULT_MORE;
   const tabs = {};
   const order = [];
   for (const id of requested) {
@@ -363,12 +366,17 @@ window.buildModel = function (glance, preferences) {
       if (tab) { tabs[p.pool] = tab; order.push(p.pool); requested.push(p.pool); grouped.add(p.pool); }
     }
   }
-  const other = G.pools.filter((p) => !grouped.has(p.pool))
+  const otherPools = G.pools.filter((p) => !grouped.has(p.pool))
     .map((p) => {
       const name = String(p.label || p.pool).replace(/\s*\(.*?\)\s*/g, "");
       const a = apiModel(p);
-      return a && a.spend && a.spend.month ? `${name} · ${a.spend.month} this month${a.source ? " (" + a.source.toLowerCase() + ")" : ""}` : name;
+      return { name, note: a && a.spend && a.spend.month ? `${a.spend.month} this month${a.source ? " (" + a.source.toLowerCase() + ")" : ""}` : "" };
     });
+  const other = otherPools.map((o) => (o.note ? `${o.name} · ${o.note}` : o.name));
+  // The strip shows Overview, the Shown tabs and one More. A tab is in More when the list names it (and it is not Off).
+  const moreSet = new Set(moreWanted.filter((id) => id !== "overview" && id !== "other"));
+  const moreIds = moreWanted.filter((id, i) => tabs[id] && moreWanted.indexOf(id) === i && moreSet.has(id));
+  const stripOrder = order.filter((id) => !moreIds.includes(id));
 
   const overview = {};
   for (const id of order) {
@@ -505,10 +513,16 @@ window.buildModel = function (glance, preferences) {
   }
 
   window.VM = {
-    now: NOW, tabs, overview, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && typeof n.text === "string") : [], subs, total, allTokens, other, span, big, order,
+    now: NOW, tabs, overview, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && n.kind === "auto_reset" && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds,
     pluginTiles, prefs: P, hiddenTabs, seriesLength, incidents, allSeries, sparkFor, tileOptions, dollars, isApi, barTitle,
-    tabIds: requested.filter((id) => id === "overview" || id === "other" || (tabs[id] && !hiddenTabs.has(id))),
-    tabTitle: (id) => id === "overview" ? "Overview" : id === "other" ? "Other" : (tabs[id] ? (API_NAME[id] || tabs[id].title) : TITLES[id] || id),
+    // Every tab id the panel can open: Overview, the strip, the More list and what is in it, and Other (inside More).
+    tabIds: ["overview", ...stripOrder, "more", ...moreIds, ...(otherPools.length ? ["other"] : [])],
+    // The tab ids the operator can place: every built tab that is not Off.
+    placeable: order.slice(),
+    // The tightest More tab, for the strip's More tick.
+    moreRow: moreIds.map((id) => overview[id] && overview[id].row).filter(Boolean)
+      .reduce((a, b) => (!a || (b.full ? 1e9 : b.used) > (a.full ? 1e9 : a.used) ? b : a), null),
+    tabTitle: (id) => id === "overview" ? "Overview" : id === "more" ? "More" : id === "other" ? "Other" : (tabs[id] ? (API_NAME[id] || tabs[id].title) : TITLES[id] || id),
   };
   return window.VM;
 };

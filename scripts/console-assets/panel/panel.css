@@ -360,3 +360,31 @@ body.panelpage .grip { cursor: grab; }
 .olist .ocard { display: block; }
 /* the grip sits over a tile's first 3 px; a heading that starts at the padding edge gets 4 px back */
 .resets .rhead { padding-left: 4px; }
+
+/* ---------- r13: More, Add provider, the limit policy stepper ---------- */
+/* The strip's last tab opens the list of tabs folded behind it; a tab dragged over it lights it up. */
+.tab.drop .tlift { background: var(--tealWash); box-shadow: 0 0 0 1.5px var(--teal) inset; }
+.tabs.dropin { box-shadow: 0 2px 0 var(--teal); }
+.mlist { display: flex; flex-direction: column; margin: -4px 0; }
+.mrow { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 4px 4px; text-align: left; border-radius: 6px; font-size: 13px; color: inherit; position: relative; }
+.mrow + .mrow { border-top: 1px solid var(--rule); }
+.panel .mrow:hover { background: var(--hover); }
+.mrow .mn { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mrow .fig { font-size: 12px; font-weight: 600; }
+.mrow .glyph { width: 17px; justify-content: center; color: var(--quiet); }
+.mrow .q { font-size: 12px; white-space: nowrap; }
+.mrow.mlifted { z-index: 30; background: var(--tile); box-shadow: var(--liftShadow); transition: none; }
+.mhint { padding: 8px 4px; font-size: 12px; }
+/* Add provider is quiet: the plus and two words, never an accent. */
+.addp { display: flex; align-items: center; gap: 8px; color: var(--quiet); font-size: 12px; font-weight: 500; }
+.addp .plus { display: inline-flex; width: 17px; justify-content: center; }
+.panel a.addp:hover, .panel a.addp:focus-visible { color: var(--ink); }
+.addp.mrow { min-height: 34px; padding: 4px 4px; }
+.addp.addtile { margin: 6px 8px 8px; padding: 9px 12px; border-radius: 8px; background: var(--tile); box-shadow: 0 0 0 .5px var(--tileEdge); }
+.panel .addp.addtile:hover { background: var(--hover); }
+.sheet .stepper { display: inline-flex; align-items: center; gap: 2px; border-radius: 7px; background: var(--segment); box-shadow: 0 0 0 1px var(--tileEdge); }
+.sheet .stepper button { font: inherit; font-size: 14px; line-height: 1; width: 26px; height: 24px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; border-radius: 6px; }
+.sheet .stepper button[disabled] { opacity: .35; cursor: default; }
+.sheet .stepper output { min-width: 38px; text-align: center; font-size: 12px; font-weight: 600; }
+.sheet .trow.stepper-row { margin-top: 6px; border-bottom: 0; }
+.sheet .trow .seg2 button { padding: 3px 9px; }
