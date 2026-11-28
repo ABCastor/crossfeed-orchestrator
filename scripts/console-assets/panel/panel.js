@@ -292,7 +292,7 @@
   }
 
   // ---- settings: General, Menu bar, Tiles, Budgets. Every control saves as it is touched. -----------
-  const PAGES = [["general", "General"], ["menubar", "Menu bar"], ["tiles", "Tiles"], ["budgets", "Budgets"]];
+  const PAGES = [["general", "General"], ["menubar", "Menu bar"], ["tabs", "Tabs"], ["tiles", "Tiles"], ["budgets", "Budgets"]];
   function openSettings(page) {
     const tab = S.tab === "other" || S.tab === "more" ? "overview" : S.tab;
     S.settings = { tab, page: page || (S.settings && S.settings.page) || "general", note: null, error: false };
@@ -360,7 +360,6 @@
 
   function tilesPage() {
     const tab = S.settings.tab;
-    const hidden = new Set(prefs().hidden_tabs || []);
     const listed = tilesFor(tab);
     const off = offFor(tab);
     const rows = listed.map((id, index) => {
@@ -377,6 +376,12 @@
     const addable = candidateTiles(tab).filter((id) => !listed.includes(id));
     const add = addable.length ? `<div class="add">${addable.map((id) => `<button type="button" data-add="${escAttr(id)}">Add ${esc(window.tileLabel ? window.tileLabel(id) : id)}</button>`).join("")}</div>` : "";
     const picker = settingTabs().map((id) => `<button type="button" data-settings-tab="${escAttr(id)}" aria-pressed="${id === tab}">${esc(window.VM.tabTitle ? window.VM.tabTitle(id) : id)}</button>`).join("");
+    return field("Tiles on this tab", `<div class="tabs2" role="group" aria-label="Tab to edit">${picker}</div>${rows}${add}`);
+  }
+
+  // Every tab is Shown on the strip, In More behind its last tab, or Off.
+  function tabsPage() {
+    const hidden = new Set(prefs().hidden_tabs || []);
     const states = [["shown", "Shown"], ["more", "In More"], ["off", "Off"]];
     const stateRow = (id) => `<div class="trow" data-tab-row="${escAttr(id)}"><span class="tn">${esc(window.VM.tabTitle(id))}</span><div class="seg2" role="group" aria-label="${escAttr(window.VM.tabTitle(id))} tab">${states.map(([state, text]) =>
       `<button type="button" data-tab-state="${escAttr(id)}" data-state="${state}" aria-pressed="${tabState(id) === state}">${text}</button>`).join("")}</div></div>`;
@@ -384,8 +389,8 @@
     const offIds = [...hidden].filter((id) => !placed.has(id) && id !== "other");
     return field("Tabs", `<div class="trow"><span class="tn">Overview<span class="q"> · always shown</span></span></div>
         ${[...(window.VM.placeable || []), ...offIds].map(stateRow).join("")}
-        <div class="trow"><span class="tn">Other<span class="q"> · in More</span></span></div>`)
-      + field("Tiles on this tab", `<div class="tabs2" role="group" aria-label="Tab to edit">${picker}</div>${rows}${add}`);
+        <div class="trow"><span class="tn">Other<span class="q"> · in More</span></span></div>`,
+      "Drag a tab onto More to tuck it away, or a row out of the More list to bring it back.");
   }
 
   function budgetsPage() {
@@ -404,7 +409,7 @@
     if (!S.settings && !force) { sheetHost.innerHTML = ""; return; }
     if (!S.settings) { sheetHost.innerHTML = ""; return; }
     const page = S.settings.page;
-    const body = page === "menubar" ? menubarPage() : page === "tiles" ? tilesPage() : page === "budgets" ? budgetsPage() : generalPage();
+    const body = page === "menubar" ? menubarPage() : page === "tabs" ? tabsPage() : page === "tiles" ? tilesPage() : page === "budgets" ? budgetsPage() : generalPage();
     const chips = PAGES.map(([id, text]) => `<button type="button" data-page="${id}" aria-pressed="${id === page}">${text}</button>`).join("");
     sheetHost.innerHTML = `<section class="sheet ${S.theme}" id="settings" aria-label="Settings" data-sheetpage="${page}">
       <h2>Settings</h2>

@@ -46,7 +46,8 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE / "console-assets"
-LOGIN_NEXT = {"/", "/usage", "/share", "/settings", "/benchmarks", "/panel"}
+# `/#provider-setup` is the Add provider form: the menu's "Add provider" row signs in and lands on it, open (console.js).
+LOGIN_NEXT = {"/", "/usage", "/share", "/settings", "/benchmarks", "/panel", "/#provider-setup"}
 COOKIE = "console_session"
 
 _spec = importlib.util.spec_from_file_location("fleetctl", HERE / "fleetctl.py")

@@ -24,6 +24,7 @@ if (RENDERS) fs.mkdirSync(RENDERS, { recursive: true });
 let passed = 0;
 const failures = [];
 async function flow(name, fn) {
+  if (process.env.ONLY && !new RegExp(process.env.ONLY, "i").test(name)) return;   // ONLY=regex runs the flows whose name matches
   try { await fn(); passed += 1; console.log("ok   " + name); } catch (error) { failures.push(name); console.log("FAIL " + name + "\n     " + String(error.stack || error).split("\n").slice(0, 4).join("\n     ")); }
 }
 
@@ -59,7 +60,21 @@ function startServer(work) {
     await page.waitForFunction(() => window.__ready === true);
     return { page, context };
   }
-  const tab = (page, id) => page.click(`.tab[data-tab-id="${id}"]`);
+  // A tab on the strip is clicked there; one folded into More is opened through More and its row.
+  const tab = async (page, id) => {
+    if (await page.locator(`.tab[data-tab-id="${id}"]`).count()) return page.click(`.tab[data-tab-id="${id}"]`);
+    if ((await page.getAttribute(".panel", "data-tab")) !== "more") await page.click('.tab[data-tab-id="more"]');
+    return page.click(`.mrow[data-goto="${id}"]`);
+  };
+  const stripIds = (page) => page.$$eval(".tab", (els) => els.map((e) => e.dataset.tabId));
+  const moreIds = (page) => page.$$eval(".mrow[data-more-id]", (els) => els.map((e) => e.dataset.moreId));
+  // A scripted mouse drag: press at one point, move in steps (the pointer events the panel listens to), release at the other.
+  const drag = async (page, from, to) => {
+    await page.mouse.move(from.x, from.y); await page.mouse.down();
+    for (let i = 1; i <= 12; i++) await page.mouse.move(from.x + (to.x - from.x) * i / 12, from.y + (to.y - from.y) * i / 12);
+    await page.waitForTimeout(60);
+  };
+  const centre = async (page, selector) => { const b = await page.locator(selector).first().boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
   const text = (page, selector) => page.locator(selector).first().innerText();
   const shot = async (page, name, scheme) => { if (RENDERS) await page.screenshot({ path: path.join(RENDERS, `${name}-${scheme}.png`), fullPage: true }); };
 
@@ -67,7 +82,7 @@ function startServer(work) {
     resetPrefs();
     const { page, context } = await open();
     const tabs = await page.$$eval(".tab", (els) => els.map((e) => e.dataset.tabId));
-    assert.deepEqual(tabs, ["overview", "claude", "codex", "copilot", "openrouter-free", "gemini-metered", "chatgpt-work", "other"]);
+    assert.deepEqual(tabs, ["overview", "claude", "codex", "more"], "the tabs the default keeps in More are not on the strip");
     await tab(page, "claude");
     assert.match(await text(page, '.blk[data-block="status"]'), /Minor issue/);
     assert.equal(await page.locator('.blk[data-block="links"] a').count(), 2);
@@ -139,20 +154,50 @@ function startServer(work) {
     await context.close();
   });
 
-  await flow("Settings > General: Resets is Ask first until the operator picks Use when used up, and it persists", async () => {
+  await flow("Settings > General: When a limit runs out is Notify, Quiet or Auto with an hours stepper, and it persists", async () => {
     resetPrefs();
     const { page, context } = await open();
     await page.click('[data-act="settings"]');
-    assert.equal(await page.getAttribute('[data-set="auto_use_resets"][data-value="off"]', "aria-pressed"), "true");
-    await page.click('[data-set="auto_use_resets"][data-value="when_used_up"]');
+    const pressed = (mode) => page.getAttribute(`[data-set="limit_mode"][data-value="${mode}"]`, "aria-pressed");
+    assert.deepEqual([await pressed("notify"), await pressed("quiet"), await pressed("auto")], ["true", "false", "false"]);
+    assert.equal(await page.locator("[data-hours]").count(), 0, "the stepper appears with Auto only");
+    assert.doesNotMatch(await text(page, ".sheet"), /Ask first|Use when used up/);
+    await page.click('[data-set="limit_mode"][data-value="quiet"]');
     await page.waitForTimeout(300);
-    assert.equal(prefsOnDisk().auto_use_resets, "when_used_up");
+    assert.deepEqual(prefsOnDisk().limit_policy, { mode: "quiet", min_hours: 12 });
+    assert.equal(prefsOnDisk().auto_use_resets, undefined, "the older key is not written");
+    await page.click('[data-set="limit_mode"][data-value="auto"]');
+    assert.match(await text(page, ".sheet .stepper-row"), /if reset is over\s*−\s*12 h\s*\+\s*away/);
+    await page.click('[data-hours="1"]'); await page.click('[data-hours="1"]');
+    await page.click('[data-hours="-1"]');
+    await page.waitForTimeout(300);
+    assert.deepEqual(prefsOnDisk().limit_policy, { mode: "auto", min_hours: 13 });
+    for (let i = 0; i < 11; i++) await page.click('[data-hours="1"]');       // 14..24, then 12-hour steps
+    assert.match(await text(page, ".stepper output"), /^24 h$/);
+    await page.click('[data-hours="1"]'); await page.click('[data-hours="1"]');
+    assert.match(await text(page, ".stepper output"), /^48 h$/);
+    await page.waitForTimeout(300);
     await page.reload(); await page.waitForFunction(() => window.__ready === true);
     await page.click('[data-act="settings"]');
-    assert.equal(await page.getAttribute('[data-set="auto_use_resets"][data-value="when_used_up"]', "aria-pressed"), "true");
-    await page.click('[data-set="auto_use_resets"][data-value="off"]');
+    assert.equal(await pressed("auto"), "true");
+    assert.match(await text(page, ".stepper output"), /^48 h$/);
+    await page.click('[data-set="limit_mode"][data-value="notify"]');
     await page.waitForTimeout(300);
-    assert.equal(prefsOnDisk().auto_use_resets, "off");
+    assert.deepEqual(prefsOnDisk().limit_policy, { mode: "notify", min_hours: 48 }, "the hours are remembered while Notify hides the stepper");
+    assert.equal(await page.locator("[data-hours]").count(), 0);
+    await context.close();
+  });
+
+  await flow("an older panel.json that says auto_use_resets: when_used_up opens as Auto and loses the old key on the next write", async () => {
+    resetPrefs();
+    fs.writeFileSync(info.prefs, JSON.stringify({ schema: 1, auto_use_resets: "when_used_up" }));
+    const { page, context } = await open();
+    await page.click('[data-act="settings"]');
+    assert.equal(await page.getAttribute('[data-set="limit_mode"][data-value="auto"]', "aria-pressed"), "true");
+    await page.click('[data-set="show"][data-value="left"]');
+    await page.waitForTimeout(300);
+    assert.equal(prefsOnDisk().auto_use_resets, undefined);
+    assert.deepEqual(prefsOnDisk().limit_policy, { mode: "auto", min_hours: 12 });
     await context.close();
   });
 
@@ -248,6 +293,134 @@ function startServer(work) {
     await context.close();
     ({ page, context } = await open({}, "#tab=claude"));
     assert.equal(await page.getAttribute(".panel", "data-tab"), "claude", "a link that names a tab goes there");
+    await context.close();
+  });
+
+  await flow("More: the strip ends with it, it opens a list of the folded tabs (logo, name, tightest window), and a row opens its tab", async () => {
+    resetPrefs();
+    const { page, context } = await open();
+    assert.deepEqual(await stripIds(page), ["overview", "claude", "codex", "more"]);
+    await page.click('.tab[data-tab-id="more"]');
+    assert.equal(await page.getAttribute(".panel", "data-tab"), "more");
+    assert.equal(await page.getAttribute('.tab[data-tab-id="more"]', "aria-selected"), "true");
+    assert.deepEqual(await moreIds(page), ["copilot", "openrouter-free", "gemini-metered", "chatgpt-work"]);
+    const row = await text(page, '.mrow[data-more-id="copilot"]');
+    assert.match(row, /Copilot/); assert.match(row, /\d+% used/);
+    assert.equal(await page.locator('.mrow[data-more-id="copilot"] .logo svg').count(), 1);
+    assert.match(await text(page, ".mlist .addp"), /Add provider/);
+    assert.equal(await page.locator(".mlist > *").last().evaluate((el) => el.classList.contains("addp")), true, "Add provider is the last row");
+    await page.click('.mrow[data-more-id="copilot"]');
+    assert.equal(await page.getAttribute(".panel", "data-tab"), "copilot");
+    assert.equal(await page.getAttribute('.tab[data-tab-id="more"]', "aria-selected"), "true", "More stays marked while a tab inside it is open");
+    assert.equal(await page.getAttribute('.tab[data-tab-id="claude"]', "aria-selected"), "false");
+    assert.match(await text(page, ".hd .name"), /Copilot/);
+    await page.waitForTimeout(300);
+    assert.equal(prefsOnDisk().last_tab, "copilot");
+    await page.click('.tab[data-tab-id="more"]');
+    assert.equal(await page.getAttribute(".panel", "data-tab"), "more");
+    assert.equal(prefsOnDisk().last_tab, "copilot", "the list is never what the panel reopens on");
+    await context.close();
+  });
+
+  await flow("a link that names a More tab opens it, and Open on may name one", async () => {
+    resetPrefs();
+    let { page, context } = await open({}, "#tab=openrouter-free");
+    assert.equal(await page.getAttribute(".panel", "data-tab"), "openrouter-free");
+    await page.click('[data-act="settings"]');
+    const options = await page.$$eval('[data-set-select="open_on"] option', (els) => els.map((e) => e.value));
+    assert.ok(options.includes("copilot") && options.includes("claude"));
+    await page.selectOption('[data-set-select="open_on"]', "copilot");
+    await page.waitForTimeout(300);
+    assert.equal(prefsOnDisk().open_on, "copilot");
+    await context.close();
+    ({ page, context } = await open());
+    assert.equal(await page.getAttribute(".panel", "data-tab"), "copilot");
+    await context.close();
+  });
+
+  await flow("drag a tab onto More: it leaves the strip, joins the list, and it is saved", async () => {
+    resetPrefs();
+    const { page, context } = await open();
+    await page.waitForTimeout(400);
+    await drag(page, await centre(page, '.tab[data-tab-id="codex"]'), await centre(page, '.tab[data-tab-id="more"]'));
+    assert.equal(await page.locator('.tab[data-tab-id="more"].drop').count(), 1, "More lights up under the dragged tab");
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    assert.deepEqual(await stripIds(page), ["overview", "claude", "more"]);
+    assert.ok(prefsOnDisk().more_tabs.includes("codex"));
+    assert.equal(prefsOnDisk().more_tabs.at(-1), "codex");
+    await page.click('.tab[data-tab-id="more"]');
+    assert.ok((await moreIds(page)).includes("codex"));
+    await context.close();
+  });
+
+  await flow("drag a row out of the More list onto the strip: the tab comes back where it was dropped", async () => {
+    resetPrefs();
+    const { page, context } = await open();
+    await page.click('.tab[data-tab-id="more"]');
+    await page.waitForTimeout(300);
+    const from = await centre(page, '.mrow[data-more-id="copilot"]');
+    const claude = await page.locator('.tab[data-tab-id="claude"]').boundingBox();
+    await drag(page, from, { x: claude.x + 6, y: claude.y + 20 });             // the left half of Claude: before it
+    assert.equal(await page.locator(".tabs.dropin").count(), 1, "the strip says it will take the row");
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    assert.deepEqual(await stripIds(page), ["overview", "copilot", "claude", "codex", "more"]);
+    assert.ok(!prefsOnDisk().more_tabs.includes("copilot"));
+    assert.deepEqual(prefsOnDisk().tabs.slice(0, 4), ["overview", "copilot", "claude", "codex"]);
+    // A row released anywhere else goes nowhere, and a plain click on it still opens the tab.
+    await page.click('.tab[data-tab-id="more"]');
+    const second = await centre(page, '.mrow[data-more-id="openrouter-free"]');
+    await drag(page, second, { x: second.x + 8, y: second.y + 60 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    assert.deepEqual(await stripIds(page), ["overview", "copilot", "claude", "codex", "more"]);
+    assert.equal(await page.getAttribute(".panel", "data-tab"), "more", "a drag that goes nowhere does not open the tab");
+    await context.close();
+  });
+
+  await flow("a tab can be sent to More by its context menu, and Settings > Tabs does the same in three states", async () => {
+    resetPrefs();
+    const { page, context } = await open();
+    await page.click('.tab[data-tab-id="claude"]', { button: "right" });
+    await page.click('.cmenu button:has-text("Move to More")');
+    await page.waitForTimeout(500);
+    assert.deepEqual(await stripIds(page), ["overview", "codex", "more"]);
+    await page.click('[data-act="settings"]'); await page.click('[data-page="tabs"]');
+    assert.match(await text(page, ".sheet"), /Overview\s*· always shown/);
+    assert.match(await text(page, '[data-tab-row="claude"]'), /Shown\s*In More\s*Off/);
+    await page.click('[data-tab-state="claude"][data-state="shown"]');
+    await page.waitForTimeout(400);
+    assert.deepEqual((await stripIds(page)).slice(0, 3), ["overview", "codex", "claude"]);
+    await context.close();
+  });
+
+  await flow("Add provider: the Overview tile and the last More row open the console's form, open, on arrival", async () => {
+    resetPrefs();
+    const { page, context } = await open();
+    assert.match(await text(page, ".addp.addtile"), /Add provider/);
+    assert.equal(await page.locator(".addp.addtile").evaluate((el) => el.getBoundingClientRect().top >= document.querySelector(".blocks").getBoundingClientRect().bottom - 1), true, "the last tile");
+    await page.click(".addp.addtile");
+    await page.waitForURL(/\/#provider-setup$/);
+    await page.waitForSelector("#provider-setup details[open]");
+    assert.equal(await page.locator("#provider-setup details").first().evaluate((el) => el.open), true, "the form is open");
+    assert.equal(await page.locator('#provider-setup form[action="/provider/add"]').first().isVisible(), true);
+    await page.goBack(); await page.waitForFunction(() => window.__ready === true);
+    await page.click('.tab[data-tab-id="more"]');
+    await page.click(".mlist .addp");
+    await page.waitForURL(/\/#provider-setup$/);
+    await page.waitForSelector("#provider-setup details[open]");
+    await context.close();
+  });
+
+  await flow("the sign-in link with next=/#provider-setup lands on the open form", async () => {
+    resetPrefs();
+    const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+    const page = await context.newPage();
+    await page.goto(base + info.login + "&next=" + encodeURIComponent("/#provider-setup"));
+    await page.waitForSelector("#provider-setup details[open]");
+    assert.match(page.url(), /\/#provider-setup$/);
+    assert.equal(await page.locator("#provider-setup details").first().evaluate((el) => el.open), true);
     await context.close();
   });
 
@@ -385,12 +558,24 @@ function startServer(work) {
   await flow("Settings: tabs on and off, tile order and on/off save as touched", async () => {
     resetPrefs();
     const { page, context } = await open();
-    await page.click('[data-act="settings"]'); await page.click('[data-page="tiles"]');
-    await page.click('[data-tab-toggle="copilot"]');
+    await page.click('[data-act="settings"]'); await page.click('[data-page="tabs"]');
+    const state = (id) => page.$$eval(`[data-tab-state="${id}"]`, (els) => els.filter((e) => e.getAttribute("aria-pressed") === "true").map((e) => e.dataset.state)[0]);
+    assert.equal(await state("copilot"), "more", "the default keeps Copilot in More");
+    assert.equal(await state("claude"), "shown");
+    await page.click('[data-tab-state="copilot"][data-state="off"]');
     await page.waitForTimeout(300);
     assert.deepEqual(prefsOnDisk().hidden_tabs, ["copilot"]);
-    assert.equal(await page.locator('.tab[data-tab-id="copilot"]').count(), 0);
-    await page.click('[data-tab-toggle="copilot"]');
+    assert.ok(!prefsOnDisk().more_tabs.includes("copilot"), "Off is not also In More");
+    assert.equal(await page.locator('.mrow[data-more-id="copilot"], .tab[data-tab-id="copilot"]').count(), 0);
+    await page.click('[data-tab-state="copilot"][data-state="shown"]');
+    await page.waitForTimeout(300);
+    assert.deepEqual(prefsOnDisk().hidden_tabs, []);
+    assert.equal((await stripIds(page)).includes("copilot"), true, "Shown puts it on the strip");
+    await page.click('[data-tab-state="copilot"][data-state="more"]');
+    await page.waitForTimeout(300);
+    assert.equal(prefsOnDisk().more_tabs.at(-1), "copilot", "In More puts it at the end of the list");
+    assert.equal((await stripIds(page)).includes("copilot"), false);
+    await page.click('[data-page="tiles"]');
     await page.click('[data-settings-tab="claude"]');
     await page.click('[data-move="down"][data-id="limits"]');
     await page.waitForTimeout(300);
@@ -453,7 +638,13 @@ function startServer(work) {
       await tab(page, "openrouter-free"); await shot(page, "openrouter-tab", scheme);
       await tab(page, "gemini-metered"); await shot(page, "gemini-api-tab", scheme);
       await tab(page, "overview");
+      await page.click('.tab[data-tab-id="more"]'); await page.waitForTimeout(200); await shot(page, "more-list", scheme);
+      await page.click('.mrow[data-more-id="chatgpt-work"]'); await page.waitForTimeout(200); await shot(page, "crossfeed-chat-tab", scheme);
+      await tab(page, "overview");
       await page.click('[data-act="settings"]'); await shot(page, "settings-general", scheme);
+      await page.click('[data-set="limit_mode"][data-value="quiet"]'); await page.waitForTimeout(200); await shot(page, "settings-general-quiet", scheme);
+      await page.click('[data-set="limit_mode"][data-value="auto"]'); await page.waitForTimeout(200); await shot(page, "settings-general-auto", scheme);
+      await page.click('[data-page="tabs"]'); await shot(page, "settings-tabs", scheme);
       await page.click('[data-page="menubar"]'); await shot(page, "settings-menu-bar", scheme);
       await context.close();
     });
