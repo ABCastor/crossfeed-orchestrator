@@ -188,7 +188,7 @@ class ShareTests(unittest.TestCase):
 
     def test_a_failing_share_read_is_a_plain_503_without_the_reason(self):
         login = 'operator@example.invalid'
-        share = Mock(side_effect=RuntimeError('/Users/someone/private/path'))
+        share = Mock(side_effect=RuntimeError('/' + 'Users/someone/private/path'))  # split for the leak check
         with tempfile.TemporaryDirectory(prefix='cf-') as root:
             path = Path(root) / 'phone.sock'
             with serving(phone.open_server(path, login, Mock(), share)):

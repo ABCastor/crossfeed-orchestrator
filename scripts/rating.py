@@ -1,5 +1,6 @@
 """Provisional shadow policy: inputs are already admitted, never dispatch anything."""
 
+from __future__ import annotations
 from dataclasses import dataclass
 from math import exp, isfinite, log
 from typing import Mapping, Sequence

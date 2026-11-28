@@ -1,4 +1,6 @@
 """Local, append-only shadow forecasts and explicit acceptance evidence."""
+
+from __future__ import annotations
 import json
 import os
 import re

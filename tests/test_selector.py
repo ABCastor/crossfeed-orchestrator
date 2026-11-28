@@ -188,7 +188,8 @@ class SelectorTests(unittest.TestCase):
             with self.subTest(stakes=stakes):
                 result = self.select(runtime, allow=allowed, rating_stakes=stakes, no_explore=True)
                 self.assertEqual(result["choice"]["pool"], "claude")
-                for item, (pool, _, capacity) in zip(result["top3"], plans, strict=True):
+                self.assertEqual(len(result["top3"]), len(plans))  # zip(strict=True) needs Python 3.10
+                for item, (pool, _, capacity) in zip(result["top3"], plans):
                     remaining = capacity * .9
                     self.assertEqual(item["pool"], pool)
                     self.assertAlmostEqual(item["capacity"]["remaining_usd_equivalent"], remaining)

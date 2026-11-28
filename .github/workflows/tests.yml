@@ -14,7 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, python: "3.9"}
+          # ubuntu-latest no longer offers 3.9; 22.04 still does, and 3.9 is the oldest Python supported.
+          - {os: ubuntu-22.04, python: "3.9"}
           - {os: ubuntu-latest, python: "3.13"}
           - {os: macos-latest, python: "3.13"}
     runs-on: ${{ matrix.os }}
