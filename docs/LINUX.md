@@ -93,7 +93,8 @@ The tray reads the cached glance and `panel.json` every minute, so a change made
 Settings reaches the title within a minute, and asks `fleetctl.py glance` to read the sources every
 `refresh.every_minutes` minutes (0 is off). AppIndicator hosts differ in what they draw: some show
 only the icon and ignore the title text; a logo is a 44 px PNG embedded from `menubar/icons`
-(`make-icons.sh` rasterises the panel's SVG logos).
+(`make-icons.sh` rasterises the panel's SVG logos). Crossfeed Chat wears its own colour mark, in a light and a
+dark drawing; the tray takes the dark one on a dark bar (`CROSSFEED_TRAY_THEME=light|dark` overrides the guess).
 
 **The panel** is the console's own page, so it needs nothing extra: `fleetctl.py console` prints a
 sign-in link, and `/panel` (or the link with `next=/panel`) draws the tiles. It is 310 px wide and
@@ -105,12 +106,27 @@ prints that file with defaults filled; `fleetctl.py panel set --json '<doc>'` va
 The header's theme switch (the Castor toggle, beside refresh and Settings) cycles System, Light, Dark and
 shows the current choice; it writes the same `appearance` value as Settings > General > Appearance.
 Limit resets the account holds show as `🎟️ n held` on their window, and the Overview alert line says
-`Claude 96% · 🎟️ 1 held` with a Use button instead of a run-out. Settings > General > Resets is Ask first
-(the default) or Use when used up, which spends one held reset by itself when a limit is used up and its own
-reset is more than 12 hours away (`auto_use_resets`, off unless the operator turns it on).
+`Claude 96% · 🎟️ 1 held` with a Use button instead of a run-out.
+
+Settings > General > When a limit runs out is Notify (the default), Quiet or Auto (`limit_policy`).
+Notify announces each used-up window once per natural reset, naming what can help: `🎟️ 1 reset` (Use
+opens the reset's own confirmation on its tab, and never spends it) and `🪙 11,872 credits` (opens the
+provider's tab). Quiet announces nothing; the panel and the title still show every limit. Auto spends one
+held reset by itself when a limit is used up and its own reset is more than `min_hours` away (1 to 168,
+12 by default, a stepper under the chips), and otherwise behaves as Notify; it is never on unless the
+operator turns it on. The tray shows the notifications through the freedesktop notification service
+(D-Bus `org.freedesktop.Notifications`) when the desktop has one, and shows none without it.
+
+**More.** Every tab is Shown, In More or Off (Settings > Tabs). The strip ends with one More tab (⋯):
+it opens a compact list of the tabs in More (logo, name, tightest window), the pools no tab names
+(the old Other tab) and, last, Add provider, which opens the console's Add provider form. Drag a tab onto
+More to tuck it away, or a row out of the list onto the strip to bring it back. By default Copilot,
+OpenRouter, Gemini API and Crossfeed Chat are in More. Add provider is also the last tile on Overview;
+`/login?key=…&next=/#provider-setup` signs in and lands on the form, open.
 
 What `panel.json` holds, besides the tabs and tiles: `appearance` (`system`, `light`, `dark`),
-`auto_use_resets` (`off` or `when_used_up`),
+`limit_policy` (`mode`: `notify`, `quiet`, `auto`; `min_hours`: 1 to 168; the older `auto_use_resets: when_used_up`
+reads as Auto and is dropped on the next write), `more_tabs` (the tab ids In More, in order; `hidden_tabs` are Off),
 `menubar` (`icon`: `crossfeed`, `provider`, `none`; `text`, `show`, `window`, `count`, `extra`, `reset`),
 `refresh` (`on_open`: read again when the page opens and its data is older than a minute;
 `every_minutes`: 0, 1, 5 or 15), `open_on` (`last` or a tab id) with `last_tab`, `budgets` (a monthly

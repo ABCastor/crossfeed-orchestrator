@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"os/exec"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -77,6 +81,10 @@ type panelPrefs struct {
 	} `json:"refresh"`
 	OpenOn  string `json:"open_on"`
 	LastTab string `json:"last_tab"`
+	// LimitPolicy is what happens when a limit runs out: notify (the default), quiet or auto.
+	LimitPolicy struct {
+		Mode string `json:"mode"`
+	} `json:"limit_policy"`
 }
 
 func oneOf(value string, allowed ...string) bool {
@@ -159,7 +167,7 @@ var titles = map[string]string{"claude": "Claude", "codex": "Codex", "copilot": 
 	"openrouter-free": "OpenRouter", "gemini-metered": "Gemini API", "chatgpt-work": "Crossfeed Chat"}
 var agyNames = map[string]string{"antigravity-gemini": "Gemini", "antigravity-3p": "Claude/GPT", "antigravity-argon": "Argon"}
 var logos = map[string]string{"claude": "claude", "codex": "openai", "copilot": "githubcopilot", "antigravity": "antigravity",
-	"opencode": "opencode", "openrouter-free": "openrouter", "gemini-metered": "gemini", "chatgpt-work": "openai"}
+	"opencode": "opencode", "openrouter-free": "openrouter", "gemini-metered": "gemini", "chatgpt-work": "crossfeed-chat"}
 
 func barWindow(l *barLimit) string {
 	if l == nil {
@@ -443,16 +451,51 @@ func barTitle(view barView, prefs barPrefs, now time.Time) barTitleResult {
 	return barTitleResult{Text: text, Icon: icon, Logo: logo, Tooltip: tip}
 }
 
+// Crossfeed Chat's mark is a colour logo with a light and a dark drawing; a panel that is dark gets the dark one.
+const chatLogo = "crossfeed-chat"
+
 // logoPNG is the embedded rasterised logo for a name from `logos`, or nil.
 func logoPNG(name string) []byte {
 	if name == "" {
 		return nil
+	}
+	if name == chatLogo && darkPanel() {
+		name = chatLogo + "-dark"
 	}
 	data, err := iconFiles.ReadFile("icons/" + name + ".png")
 	if err != nil {
 		return nil
 	}
 	return data
+}
+
+// darkPanel says whether the tray's host draws a dark bar. CROSSFEED_TRAY_THEME (light or dark) decides when set; else the
+// desktop's colour scheme (GNOME's top bar is dark whatever the theme); else light. Read once.
+var darkPanel = sync.OnceValue(func() bool {
+	return trayIsDark(os.Getenv("CROSSFEED_TRAY_THEME"), os.Getenv("XDG_CURRENT_DESKTOP"), colorScheme)
+})
+
+func colorScheme() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.interface", "color-scheme").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.Trim(strings.TrimSpace(string(out)), "'")
+}
+
+func trayIsDark(override, desktop string, scheme func() string) bool {
+	switch strings.ToLower(strings.TrimSpace(override)) {
+	case "dark":
+		return true
+	case "light":
+		return false
+	}
+	if strings.Contains(strings.ToUpper(desktop), "GNOME") {
+		return true
+	}
+	return scheme() == "prefer-dark"
 }
 
 func decodeBar(raw []byte) barView {

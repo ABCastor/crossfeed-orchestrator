@@ -122,3 +122,48 @@ func TestPreferencesCarryTheRefreshIntervalAndWhereToOpen(t *testing.T) {
 		t.Fatal("a tab id is a plain id, never a path")
 	}
 }
+
+func TestCrossfeedChatHasItsOwnMarkInBothThemes(t *testing.T) {
+	if logos["chatgpt-work"] != "crossfeed-chat" {
+		t.Fatalf("the Chat tab's logo is %q, not the product's own", logos["chatgpt-work"])
+	}
+	if len(iconFilesMust(t, "crossfeed-chat")) < 100 || len(iconFilesMust(t, "crossfeed-chat-dark")) < 100 {
+		t.Fatal("both drawings are embedded")
+	}
+	light, dark := iconFilesMust(t, "crossfeed-chat"), iconFilesMust(t, "crossfeed-chat-dark")
+	if string(light) == string(dark) {
+		t.Fatal("the light and dark drawings are the same file")
+	}
+	if string(logoPNG("openai")) == string(light) {
+		t.Fatal("Chat still wears the OpenAI mark")
+	}
+}
+
+func iconFilesMust(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := iconFiles.ReadFile("icons/" + name + ".png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestTheTrayPicksTheDarkChatMarkOnADarkBar(t *testing.T) {
+	none := func() string { return "" }
+	dark := func() string { return "prefer-dark" }
+	for _, c := range []struct {
+		name, override, desktop string
+		scheme                  func() string
+		want                    bool
+	}{
+		{"override dark", "dark", "KDE", none, true},
+		{"override light beats a dark scheme", "light", "GNOME", dark, false},
+		{"GNOME's top bar is dark", "", "ubuntu:GNOME", none, true},
+		{"a dark colour scheme", "", "KDE", dark, true},
+		{"otherwise light", "", "XFCE", none, false},
+	} {
+		if got := trayIsDark(c.override, c.desktop, c.scheme); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
