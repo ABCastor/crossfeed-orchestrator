@@ -4,9 +4,9 @@ Crossfeed uses Python 3 and bash, with no Python packages beyond the standard li
 
 ## What has been run on Linux
 
-Earlier release documentation reports container test runs on Debian 12 with Python 3.9 and 3.13. The current expanded suite has been run locally on macOS; it has not been rerun on Linux for this export. The checks workflow runs it on Linux and macOS after a push. Its fake CLIs exercise stalls, streams, ignored signals and price checks.
+The checks workflow runs the suite on Linux and macOS after a push; its fake CLIs exercise stalls, streams, ignored signals and price checks. On an Ubuntu 24.04 server, the npm install path runs end to end with Python 3.12: `setup` from the packed package, `init` against real Codex and Antigravity sign-ins, `doctor`, `select` reading Codex's real quota, and the console serving its page. The setup, init and selector tests also pass on Python 3.9.
 
-Not yet exercised on Linux: the real vendor CLIs signed in to real accounts, the Antigravity terminal bridge with the real `agy`, the console page in a Linux browser, and Alpine or any busybox system (the wrappers read `ps` output, and busybox `ps` differs). Report platform-specific failures with the suite output and tool versions.
+Not yet exercised on Linux: dispatching real jobs through the vendor CLIs, the Antigravity terminal bridge with the real `agy`, the console page in a Linux browser, the tray in a real desktop panel, and Alpine or any busybox system (the wrappers read `ps` output, and busybox `ps` differs). Report platform-specific failures with the suite output and tool versions.
 
 ## Requirements
 
