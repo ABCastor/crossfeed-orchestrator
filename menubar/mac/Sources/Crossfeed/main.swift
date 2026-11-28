@@ -110,7 +110,7 @@ final class MenuHostingView: NSHostingView<CrossfeedMenuView> {
 
     init(model: MenuState) {
         self.model = model
-        super.init(rootView: CrossfeedMenuView(state: model, showsActions: false))
+        super.init(rootView: CrossfeedMenuView(state: model, showsActions: true))
     }
 
     @available(*, unavailable) required init(rootView: CrossfeedMenuView) { fatalError() }
@@ -221,8 +221,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         if !config.selftest && Bundle.main.bundleIdentifier != nil {
             UNUserNotificationCenter.current().delegate = self
             let use = UNNotificationAction(identifier: "use", title: "Use", options: [.foreground])
+            let credits = UNNotificationAction(identifier: "credits", title: "Open", options: [.foreground])
             UNUserNotificationCenter.current().setNotificationCategories([
-                UNNotificationCategory(identifier: Self.useCategory, actions: [use], intentIdentifiers: [])])
+                UNNotificationCategory(identifier: Self.useCategory, actions: [use], intentIdentifiers: []),
+                UNNotificationCategory(identifier: Self.creditsCategory, actions: [credits], intentIdentifiers: []),
+                UNNotificationCategory(identifier: Self.bothCategory, actions: [use, credits], intentIdentifiers: [])])
         }
         rebuildMenu()
         if config.selftest { selftest(); return }
@@ -246,6 +249,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
     var reloadTimer: Timer?
     /// A reset was just used: the row says so while the menu is open, and the next reading is taken when it closes.
     var readAgainOnClose = false
+    /// A notification asked for this tab: the next opening shows it instead of the saved start tab.
+    var forcedTab: String?
+    var quitMonitor: Any?
 
     /// The reading interval is the operator's choice (Settings, General: Off, 1, 5 or 15 minutes); the 20 s timer only moves countdowns.
     func scheduleReload() {
@@ -323,7 +329,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         case .at(_, let target): handle(target.control); return
         case .appearance(let look): state.updatePanel { $0.appearance = look }; applyAppearance(); return
         case .themeCycle: state.updatePanel { $0.appearance = $0.appearance.next }; applyAppearance(); return
-        case .autoUseResets(let choice): state.updatePanel { $0.autoUseResets = choice }; return
+        case .limitMode(let mode):
+            state.updatePanel { $0.limitPolicy.mode = mode }
+            if mode != .quiet { askForNotifications(control) }
+            return
+        case .limitHours(let hours): state.updatePanel { $0.limitPolicy = PanelPrefs.LimitPolicy(mode: $0.limitPolicy.mode, minHours: hours) }; return
         case .openOn(let id): state.updatePanel { $0.openOn = id }; return
         case .refreshOnOpen: state.updatePanel { $0.refreshOnOpen.toggle() }; return
         case .refreshEvery(let minutes): state.updatePanel { $0.refreshEveryMinutes = minutes }; scheduleReload(); return
@@ -335,13 +345,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         case .openTab(let id): select(id); return
         case .usage(let pool): menu.cancelTracking(); console.open(.usage(pool: pool)); return
         case .console: menu.cancelTracking(); console.open(.providers); return
+        case .addProvider: menu.cancelTracking(); console.open(.addProvider); return
+        case .about: menu.cancelTracking(); console.open(.about); return
+        case .quit: NSApp.terminate(nil); return
         case .openURL(let url):
             guard url.scheme == "https" else { return }
             menu.cancelTracking()
             NSWorkspace.shared.open(url)
             return
         case .settingsPage(let page): withAnimation(MenuState.animation) { state.settingsPage = page; state.addOpen = false }; return
-        case .toggleTab(let id): toggleTab(id); return
+        case .placeTab(let id, let place): placeTab(id, place); return
         case .moveTab(let id, let step): moveTab(id, by: step); return
         case .panelShow(let show): state.updatePanel { $0.show = show }; relayout(); return
         case .settingsTab(let id): state.settingsTab = id; state.addOpen = false; return
@@ -394,7 +407,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
 
     // MARK: Notifications
 
-    /// Permission is asked when the operator turns a notification on, never before. If it is refused the toggle goes back off.
+    /// Permission is asked when the operator turns a notification on (or picks Notify or Auto), and once when the first notice has
+    /// something to say. If it is refused the toggle goes back off.
     func askForNotifications(_ control: MenuControl) {
         guard !config.selftest, Bundle.main.bundleIdentifier != nil else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] granted, _ in
@@ -402,7 +416,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             DispatchQueue.main.async {
                 guard let self else { return }
                 var prefs = self.state.prefs
-                if control == .notifyLow { prefs.notifyLow = false } else { prefs.notifyReset = false }
+                if control == .notifyLow { prefs.notifyLow = false } else if control == .notifyReset { prefs.notifyReset = false }
                 self.state.prefs = prefs
                 self.barStore.save(prefs)
                 self.state.actionFailure = "Notifications are off for Crossfeed in System Settings"
@@ -411,36 +425,69 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         }
     }
 
-    /// One new reading in: what to tell, once. Memory moves on even with both toggles off.
+    /// One new reading in: what to tell, once. Memory moves on even when nothing is told (Quiet, or both switches off).
     func evaluateAlerts(_ presenter: Presenter) {
         guard config.fixture.isEmpty, !config.selftest else { return }
-        let result = AlertEngine.step(alertState, AlertEngine.windows(of: presenter), now: presenter.now,
-                                      low: state.prefs.notifyLow, reset: state.prefs.notifyReset)
-        alertState = result.state
-        alertStore.save(result.state)
-        guard Bundle.main.bundleIdentifier != nil else { return }
-        for event in result.events {
-            let content = UNMutableNotificationContent()
-            content.title = event.title
-            content.body = event.body
-            if event.offersUse {
-                // "Use" opens the provider's tab on its reset; the reset itself still asks first.
-                content.categoryIdentifier = Self.useCategory
-                content.userInfo = ["tab": event.tab ?? ""]
+        reloadPanelIfChanged() // the web panel may have changed the policy since the menu last opened
+        let policy = state.panel.limitPolicy
+        let windows = AlertEngine.step(alertState, AlertEngine.windows(of: presenter), now: presenter.now,
+                                       low: state.prefs.notifyLow, reset: state.prefs.notifyReset, policy: policy)
+        let notices = AlertEngine.notices(windows.state, presenter.glance.notices, policy: policy)
+        alertState = notices.state
+        alertStore.save(notices.state)
+        deliver(windows.events + notices.events)
+    }
+
+    /// Posts notices. The first one asks for permission if the system has not been asked yet; a refusal drops them quietly.
+    func deliver(_ events: [AlertEvent]) {
+        guard !events.isEmpty, Bundle.main.bundleIdentifier != nil else { return }
+        let center = UNUserNotificationCenter.current()
+        func post() {
+            for event in events {
+                let content = UNMutableNotificationContent()
+                content.title = event.title
+                content.body = event.body
+                // "Use" opens the confirm on the provider's reset; the credits action opens the provider's tab. The reset still asks first.
+                if event.offersUse || event.offersCredits {
+                    content.categoryIdentifier = event.offersUse && event.offersCredits ? Self.bothCategory
+                        : (event.offersUse ? Self.useCategory : Self.creditsCategory)
+                    content.userInfo = ["tab": event.tab ?? ""]
+                }
+                center.add(UNNotificationRequest(identifier: event.id, content: content, trigger: nil))
             }
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: event.id, content: content, trigger: nil))
+        }
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral: post()
+            case .notDetermined: center.requestAuthorization(options: [.alert, .sound]) { granted, _ in if granted { post() } }
+            default: break
+            }
         }
     }
 
     static let useCategory = "crossfeed.reset-held"
+    static let creditsCategory = "crossfeed.credits"
+    static let bothCategory = "crossfeed.reset-and-credits"
 
-    /// "Use" on a notice about a held reset: open the menu on that provider's tab, where Use asks and runs.
+    /// "Use" opens the menu on that provider's tab with the confirm up (Use still asks and runs there); the credits action, or a
+    /// click on the notice, opens the tab.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         defer { completionHandler() }
-        guard response.notification.request.content.categoryIdentifier == Self.useCategory else { return }
-        if let tab = response.notification.request.content.userInfo["tab"] as? String, !tab.isEmpty { state.choose(tab) }
+        let content = response.notification.request.content
+        guard [Self.useCategory, Self.creditsCategory, Self.bothCategory].contains(content.categoryIdentifier) else { return }
+        let tab = (content.userInfo["tab"] as? String) ?? ""
+        let wantsUse = response.actionIdentifier == "use"
+        openMenu(on: tab, confirmReset: wantsUse)
+    }
+
+    /// Opens the menu on a tab, as a click on the item would; with `confirmReset` the first usable reset is asked about.
+    func openMenu(on tab: String, confirmReset: Bool) {
+        if !tab.isEmpty { state.choose(tab); forcedTab = tab }
         state.showsSettings = false
+        if confirmReset, let key = state.live?.providerPage(for: state.current, show: state.panel.show)?.resets.first(where: \.canUse)?.id {
+            state.resetFlow = ResetFlow(key: key, phase: .confirm)
+        }
         item?.button?.performClick(nil)
     }
 
@@ -535,7 +582,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
     func remeasureHeights() {
         guard let presenter = state.presenter else { panelHeight = nil; return }
         let screen = item?.button?.window?.screen ?? NSScreen.main
-        // Room for the menu bar, the three native rows under the card and a margin.
+        // Room for the menu bar, the footer's three rows and a margin.
         let cap = max(360, (screen?.visibleFrame.height ?? 800) - 150)
         let measured = MainActor.assumeIsolated {
             PanelSizing.measure(presenter: presenter, prefs: state.prefs, panel: state.panel, failure: nil, cap: cap)
@@ -550,23 +597,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         if host == nil || (panelHeight ?? 0) != (state.panelHeight ?? 0) { rebuildMenu() }
     }
 
-    func select(_ id: String) {
-        guard id != state.current else { return }
-        state.choose(id)
-    }
+    func select(_ id: String) { state.choose(id) }
 
-    /// Show or hide a provider tab. Overview is not a provider and cannot be hidden.
-    func toggleTab(_ id: String) {
-        guard id != Presenter.overviewID else { return }
-        state.updatePanel { $0.toggleTab(id) }
+    /// A tab Shown, In More or Off (Settings, Tabs). Overview is not a provider and stays first.
+    func placeTab(_ id: String, _ place: PanelPrefs.Placement) {
+        guard id != Presenter.overviewID, id != PanelPrefs.moreID else { return }
+        state.updatePanel { $0.setPlacement(id, place) }
         relayout()
     }
 
+    /// One place up or down within the tab's own group: the strip's order, or More's.
     func moveTab(_ id: String, by step: Int) {
         guard !id.isEmpty, step != 0, let ids = state.presenter?.tabs.map(\.id) else { return }
-        let order = state.panel.orderedTabs(ids).filter { $0 != "other" }
-        guard let from = order.firstIndex(of: id), order.indices.contains(from + step) else { return }
-        reorder(id, onto: order[from + step])
+        let panel = state.panel
+        let group = panel.placement(of: id) == .more ? panel.moreOrdered(ids)
+            : panel.orderedTabs(ids).filter { panel.placement(of: $0) == .shown }
+        guard let from = group.firstIndex(of: id), group.indices.contains(from + step) else { return }
+        reorder(id, onto: group[from + step])
     }
 
     /// The height may change when tiles come and go; it is applied when the menu is next built.
@@ -616,7 +663,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
 
     func reorder(_ source: String, onto target: String) {
         guard let ids = state.presenter?.tabs.map(\.id) else { return }
-        state.updatePanel { $0.moveTab(source, onto: target, among: ids) }
+        state.updatePanel { $0.drop(source, onto: target, among: ids) }
+        relayout()
     }
 
     // MARK: Status item and menu
@@ -660,7 +708,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
     func menuWillOpen(_ menu: NSMenu) {
         menuIsOpen = true
         reloadPanelIfChanged()
-        applyStartTab()
+        if let forced = forcedTab { state.selected = forced; forcedTab = nil } else { applyStartTab() }
+        listenForQuit(true)
         // The cached reading is on screen already. With "Refresh when opened" on, a reading over a minute old is read
         // again in the background and the numbers change in place; nothing here waits for it.
         if glance == nil || (state.panel.refreshOnOpen && Date().timeIntervalSince(loadedAt) > 60) { reload(refresh: true) }
@@ -668,7 +717,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
 
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
+        listenForQuit(false)
         state.showsSettings = false
+        state.moreOpen = false
         state.settingsPage = 0
         state.addOpen = false
         state.policyOpen = false
@@ -683,30 +734,34 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         rebuildMenu()
     }
 
+    /// The menu is one item: the hosted panel, footer included. Open console, About and Quit are drawn in the panel's own surface
+    /// (see MenuFooter); native rows under it would sit on the system's menu material and show as a band with a hairline above.
     func rebuildMenu() {
         menu.removeAllItems()
         state.panelHeight = panelHeight
         let host = MenuHostingView(model: state)
-        host.frame = NSRect(x: 0, y: 0, width: MenuMetrics.width, height: panelHeight ?? ceil(host.fittingSize.height))
+        // The panel height is the pane's; the footer is added to it, so the frame is the content's own fitting height.
+        host.frame = NSRect(x: 0, y: 0, width: MenuMetrics.width, height: ceil(host.fittingSize.height))
         self.host = host
         applyAppearance()
         let card = NSMenuItem()
         card.view = host
         menu.addItem(card)
-        menu.addItem(.separator())
-        menu.addItem(action("Open console", symbol: "arrow.up.right.square", #selector(openConsole)))
-        menu.addItem(.separator())
-        menu.addItem(action("About Crossfeed", symbol: nil, #selector(about)))
-        menu.addItem(action("Quit Crossfeed", symbol: nil, #selector(quit), key: "q"))
     }
 
-    func action(_ title: String, symbol: String?, _ selector: Selector, key: String = "") -> NSMenuItem {
-        let entry = NSMenuItem(title: title, action: selector, keyEquivalent: key)
-        entry.target = self
-        entry.attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: NSFont(name: "Commissioner-Regular", size: 13) ?? NSFont.menuFont(ofSize: 0)])
-        if let symbol { entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title) }
-        return entry
+    /// ⌘Q quits while the menu is open, as the native Quit row did. A local monitor sees the key during menu tracking.
+    func listenForQuit(_ on: Bool) {
+        if on, quitMonitor == nil {
+            quitMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                      event.charactersIgnoringModifiers?.lowercased() == "q" else { return event }
+                NSApp.terminate(nil)
+                return nil
+            }
+        } else if !on, let monitor = quitMonitor {
+            NSEvent.removeMonitor(monitor)
+            quitMonitor = nil
+        }
     }
 
     @objc func openConsole() { console.open(.providers) }
@@ -757,8 +812,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             if self.state.live?.overviewPage(order: [], show: .used).tokens != nil {
                 check("overview tokens tile opens usage", self.state.controlFrames[.at("tile:overview/tokens", .usage(nil))] != nil)
             }
-            check("overview has no Console link", self.state.controlFrames[.console] == nil)
-            check("tab strip", self.state.tileFrames.count == ids.count + 1)
+            check("the footer is in the panel: Open console, About, Quit", [MenuControl.console, .about, .quit].allSatisfy { self.state.controlFrames[$0] != nil })
+            check("Add provider tile", self.state.controlFrames[.addProvider] != nil)
+            check("tab strip", self.state.tileFrames.count == self.state.stripTabs.count)
             check("provider tiles are draggable", self.state.blockFrames.keys.filter { $0.hasPrefix("provider:") }.count == providers.count)
             self.state.selected = self.config.selftestTab ?? "claude"
             settle()
@@ -848,6 +904,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             check("tile drag", self.selftestTileDrag(settle: settle))
         }
         step { settle() }
+        for body in selftestMoreSteps(report: { name, ok in check(name, ok) }) { step { body(); settle() } }
+        step { settle() }
         // What a restart reads: a store opened on the same file, which is what the next launch does.
         func restarted() -> PanelPrefs { PanelPrefsStore(url: self.panelStore.url).load() }
         step { // settings, General: every control changes the state and is on disk for the next launch
@@ -857,7 +915,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         step {
             let shown = self.state.shownTabs.map(\.id).filter { $0 != Presenter.overviewID }
             var wanted: [MenuControl] = PanelPrefs.Appearance.allCases.map { .appearance($0) } + [.panelShow(.used), .panelShow(.left), .openOn("last"), .openOn("overview"),
-                                                                                                 .refreshOnOpen, .notifyLow, .notifyReset] + PanelPrefs.AutoUseResets.allCases.map { .autoUseResets($0) }
+                                                                                                 .refreshOnOpen, .notifyLow, .notifyReset] + PanelPrefs.LimitPolicy.Mode.allCases.map { .limitMode($0) }
             wanted += shown.map { .openOn($0) } + PanelPrefs.refreshChoices.map { .refreshEvery($0) }
             let apis = self.state.orderedTabs.filter { self.state.live?.isBudgetable($0.id) == true }.map(\.id)
             wanted += apis.flatMap { pool in [MenuControl.budget(pool, nil)] + PanelPrefs.budgetChoices.map { .budget(pool, $0) } }
@@ -869,8 +927,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             check("appearance light", self.menu.appearance?.name == .aqua && restarted().appearance == .light)
             _ = click(.appearance(.system), real: true)
             check("appearance system", self.menu.appearance == nil && restarted().appearance == .system)
-            check("auto-use resets on", click(.autoUseResets(.whenUsedUp), real: true) && restarted().autoUseResets == .whenUsedUp)
-            check("auto-use resets off", click(.autoUseResets(.off), real: true) && restarted().autoUseResets == .off)
+            check("limit policy defaults to notify, 12 h", self.state.panel.limitPolicy == PanelPrefs.LimitPolicy(mode: .notify, minHours: 12))
+            check("limit quiet", click(.limitMode(.quiet), real: true) && restarted().limitPolicy.mode == .quiet)
+            check("limit auto", click(.limitMode(.auto), real: true) && restarted().limitPolicy.mode == .auto)
+            check("limit notify", click(.limitMode(.notify), real: true) && restarted().limitPolicy.mode == .notify && self.controlless(.limitHours(13)))
+            check("limit auto again", click(.limitMode(.auto), real: true))
+            settle()
+            check("the stepper shows only for Auto", self.state.controlFrames[.limitHours(13)] != nil && self.state.controlFrames[.limitHours(11)] != nil)
+            check("hours up", click(.limitHours(13), real: true) && restarted().limitPolicy.minHours == 13)
+            settle()
+            check("hours down", click(.limitHours(12), real: true) && restarted().limitPolicy.minHours == 12)
+            check("hours stay within 1...168", PanelPrefs.LimitPolicy(mode: .auto, minHours: 0).minHours == 1 && PanelPrefs.LimitPolicy(mode: .auto, minHours: 999).minHours == 168)
+            check("limit back to notify", click(.limitMode(.notify), real: true) && restarted().limitPolicy.mode == .notify)
             check("show", click(.panelShow(.left), real: true) && self.state.panel.show == .left && restarted().show == .left)
             _ = click(.panelShow(.used), real: true)
             if let tab = shown.first {
@@ -941,11 +1009,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         step { settle() }
         step {
             let ids = self.state.orderedTabs.map(\.id)
-            check("tab switches", !ids.isEmpty && ids.allSatisfy { self.state.controlFrames[.toggleTab($0)] != nil })
-            if let first = ids.first {
-                check("hide a tab", click(.toggleTab(first), real: true) && !self.state.panel.isTabVisible(first))
-                check("hidden saved", restarted().hiddenTabs.contains(first))
-                _ = click(.toggleTab(first), real: true)
+            let states: [PanelPrefs.Placement] = PanelPrefs.Placement.allCases
+            check("every tab has Shown, More, Off", !ids.isEmpty && ids.allSatisfy { id in
+                states.allSatisfy { id == PanelPrefs.fixedLast && $0 == .shown || self.state.controlFrames[.placeTab(id, $0)] != nil } })
+            if let first = ids.first(where: { $0 != PanelPrefs.fixedLast }) {
+                let before = self.state.panel.placement(of: first)
+                check("tab off", click(.placeTab(first, .off), real: true) && !self.state.panel.isTabVisible(first) && restarted().hiddenTabs.contains(first))
+                check("tab off is not in More", !restarted().moreTabs.contains(first))
+                settle()
+                check("tab in More", click(.placeTab(first, .more), real: true) && restarted().placement(of: first) == .more && restarted().moreTabs.contains(first))
+                settle()
+                check("tab shown", click(.placeTab(first, .shown), real: true) && restarted().placement(of: first) == .shown)
+                _ = click(.placeTab(first, before), real: true)
             }
             check("bar page", click(.settingsPage(3), real: true))
             settle()
@@ -978,7 +1053,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             check("back", click(.back, real: true) && !self.state.showsSettings)
             let fonts = NSFont.systemFont(ofSize: 13).isFixedPitch == false
             let ids = self.state.orderedTabs.map(\.id)
-            let ok = !failed && fonts && self.menu.items.count == 6 && providerAssetCount == ProviderLogo.allCases.count
+            let ok = !failed && fonts && self.menu.items.count == 1 && providerAssetCount == ProviderLogo.allCases.count
             print("selftest \(ok ? "ok" : "FAILED"): logos \(providerAssetCount), menu items \(self.menu.items.count), tabs \(ids.count), providers \(providers.count), panel file \(self.panelStore.exists)" + (log.isEmpty ? "" : "\n" + log.joined(separator: "\n")))
             try? FileManager.default.removeItem(at: self.panelStore.url)
             exit(ok ? 0 : 1)
@@ -997,6 +1072,81 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { run(index + 1) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { run(0) }
+    }
+
+    /// True when no control of this kind is on screen.
+    func controlless(_ control: MenuControl) -> Bool { state.controlFrames[control] == nil }
+
+    /// The More tab, one step per turn of the run loop so every view has reported its frames before the next press: it opens its
+    /// list; a row opens its tab and More stays marked; Add provider is the last row; a tab dragged onto More goes in, and a row
+    /// dragged onto the strip comes out. Everything through the pointer methods the host's mouse events call.
+    func selftestMoreSteps(report: @escaping (String, Bool) -> Void) -> [() -> Void] {
+        final class Box { var ids: [String] = []; var inMore: [String] = []; var first = ""; var shown = "" }
+        let box = Box()
+        func tap(_ id: String) -> Bool {
+            guard let rect = state.tileFrames[id] else { return false }
+            let point = CGPoint(x: rect.midX, y: rect.midY)
+            state.beginPointer(at: point)
+            return state.endPointer(at: point)
+        }
+        func drag(_ id: String, onto target: String) -> Bool {
+            guard let a = state.tileFrames[id], let b = state.tileFrames[target] else { return false }
+            let from = CGPoint(x: a.midX, y: a.midY), to = CGPoint(x: b.midX, y: b.midY)
+            state.beginPointer(at: from)
+            state.movePointer(to: CGPoint(x: from.x + 1, y: from.y + 12))
+            state.movePointer(to: to)
+            return state.endPointer(at: to)
+        }
+        return [
+            { [self] in
+                state.onSelect = { [weak self] id in self?.select(id) }
+                state.showsSettings = false
+                state.panel.moreTabs = PanelPrefs.defaultMore
+                state.panel.hiddenTabs = []
+                state.selected = Presenter.overviewID
+                state.moreOpen = false
+                box.ids = state.presenter?.tabs.map(\.id) ?? []
+                box.inMore = state.panel.moreOrdered(box.ids)
+                box.first = box.inMore.first ?? ""
+                box.shown = state.stripTabs.dropFirst().first { $0.id != PanelPrefs.moreID }?.id ?? ""
+                report("More fixture has a More tab and a shown tab", !box.first.isEmpty && !box.shown.isEmpty)
+            },
+            { [self] in
+                report("More is the last tab of the strip", state.stripTabs.last?.id == PanelPrefs.moreID)
+                report("More tabs are not in the strip", box.inMore.allSatisfy { id in !state.stripTabs.contains { $0.id == id } })
+                report("press More opens its list", tap(PanelPrefs.moreID) && state.moreOpen && state.moreSelected)
+            },
+            { [self] in
+                report("every More tab has a row", box.inMore.allSatisfy { state.tileFrames[$0] != nil })
+                report("the old Other pool has a row", state.tileFrames["other:lab-relay"] != nil || !box.ids.contains("other"))
+                report("Add provider is the last row", state.controlFrames[.addProvider] != nil)
+                var hit: MenuControl?
+                let keep = state.onControl
+                state.onControl = { hit = $0 }
+                if let rect = state.controlFrames[.addProvider] { _ = state.endPointer(at: CGPoint(x: rect.midX, y: rect.midY)) }
+                state.onControl = keep
+                report("Add provider routes", hit == .addProvider)
+                report("a row opens its tab", tap(box.first) && state.current == box.first && !state.moreOpen && state.moreSelected)
+            },
+            { [self] in
+                report("More is marked while a More tab is open", state.stripTabs.last?.id == PanelPrefs.moreID && state.moreSelected)
+                report("press More again", tap(PanelPrefs.moreID) && state.moreOpen)
+            },
+            { [self] in
+                report("drag a row onto the strip", drag(box.first, onto: box.shown) && state.panel.placement(of: box.first) == .shown)
+                report("it left the list", !state.panel.moreOrdered(box.ids).contains(box.first))
+                state.moreOpen = false
+            },
+            { [self] in
+                report("it is in the strip now", state.stripTabs.contains { $0.id == box.first })
+                report("drag a strip tab onto More", drag(box.first, onto: PanelPrefs.moreID) && state.panel.placement(of: box.first) == .more)
+            },
+            { [self] in
+                report("the file has it", PanelPrefsStore(url: panelStore.url).load().moreTabs.contains(box.first))
+                state.moreOpen = false
+                state.selected = Presenter.overviewID
+            },
+        ]
     }
 
     /// Tab strip: a press and release selects, a press that travels past the slop and lands on another tab reorders,

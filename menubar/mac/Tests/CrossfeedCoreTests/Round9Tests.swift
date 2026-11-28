@@ -177,12 +177,12 @@ final class Round9AlertTests: XCTestCase {
         AlertWindow(key: "codex|weekly|", label: "Codex weekly", used: used, resetAt: reset, resetText: "Resets in 3d 0h")
     }
 
-    private func run(_ steps: [(Double, TimeInterval)], low: Bool = true, reset: Bool = true,
+    private func run(_ steps: [(Double, TimeInterval)], low: Bool = true, reset: Bool = true, policy: PanelPrefs.LimitPolicy = PanelPrefs.LimitPolicy(),
                      state: AlertState = AlertState(), resetsAt: Date? = now.addingTimeInterval(3 * 86400)) -> (AlertState, [[AlertEvent.Kind]]) {
         var state = state
         var told: [[AlertEvent.Kind]] = []
         for (used, offset) in steps {
-            let result = AlertEngine.step(state, [window(used, reset: resetsAt)], now: now.addingTimeInterval(offset), low: low, reset: reset)
+            let result = AlertEngine.step(state, [window(used, reset: resetsAt)], now: now.addingTimeInterval(offset), low: low, reset: reset, policy: policy)
             state = result.state
             told.append(result.events.map(\.kind))
         }
@@ -238,11 +238,19 @@ final class Round9AlertTests: XCTestCase {
     }
 
     func testTogglesGateTheNotificationNotTheMemory() {
-        // Both off: nothing is said, but the memory moves on, so turning them on later releases no old news.
-        let off = run([(40, 0), (95, 60), (100, 120)], low: false, reset: false)
+        // Running low and Reset off, and the limit policy Quiet: nothing is said, but the memory moves on, so turning them on later
+        // releases no old news.
+        let quiet = PanelPrefs.LimitPolicy(mode: .quiet)
+        let off = run([(40, 0), (95, 60), (100, 120)], low: false, reset: false, policy: quiet)
         XCTAssertEqual(off.1, [[], [], []])
         XCTAssertEqual(off.0.windows["codex|weekly|"]?.level, 2)
         XCTAssertEqual(run([(100, 180)], state: off.0).1, [[]])
+    }
+
+    func testUsedUpIsToldByDefaultEvenWithBothSwitchesOff() {
+        // Round 13: the standard is a notice when a limit runs out; Running low and Reset keep their own switches.
+        let told = run([(40, 0), (95, 60), (100, 120)], low: false, reset: false)
+        XCTAssertEqual(told.1, [[], [], [.out]])
     }
 
     func testWindowsComeFromLivePoolsAndRunningWindowsOnly() throws {

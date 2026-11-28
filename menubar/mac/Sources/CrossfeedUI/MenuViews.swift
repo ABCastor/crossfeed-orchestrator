@@ -12,9 +12,13 @@ public enum MenuControl: Hashable {
     case refresh, settings, back, reset, notifyLow, notifyReset
     /// The Castor theme switch in the header: one press moves System → Light → Dark → System.
     case themeCycle
-    /// Settings, General: whether a held reset is spent by itself when a window is used up.
-    case autoUseResets(PanelPrefs.AutoUseResets)
-    case openTab(String), usage(String?), console, openURL(URL), toggleTab(String), moveTab(String, Int), settingsPage(Int)
+    /// Settings, General: what happens when a limit runs out (Notify, Quiet, Auto), and for Auto the hours the natural reset must be away.
+    case limitMode(PanelPrefs.LimitPolicy.Mode), limitHours(Int)
+    /// Settings, Tabs: a tab Shown, In More or Off.
+    case placeTab(String, PanelPrefs.Placement)
+    /// The footer's rows and the Add provider tile and row.
+    case about, quit, addProvider
+    case openTab(String), usage(String?), console, openURL(URL), moveTab(String, Int), settingsPage(Int)
     case show(String), window(String), count(BarPrefs.Count), icon(BarPrefs.Icon), text(BarPrefs.Text), extra(BarPrefs.Extra), resets(BarPrefs.Reset)
     /// Settings, General: the look, when the menu opens, how it reads, and the budget of an API pool (nil clears it).
     case appearance(PanelPrefs.Appearance), openOn(String), refreshOnOpen, refreshEvery(Int), budget(String, Double?)
@@ -60,6 +64,8 @@ public final class MenuState: ObservableObject {
     /// What the menu bar item shows, and whether the menu is on its settings pane.
     @Published public var prefs = BarPrefs()
     @Published public var showsSettings = false
+    /// The More list is on screen (the strip's last tab was pressed). A More tab that is open marks More in the strip too.
+    @Published public var moreOpen = false
     /// Which page of the settings is open: 0 tiles, 1 tabs, 2 the menu bar item.
     @Published public var settingsPage = 0
     /// Settings, Tiles page: the tab whose tiles are listed, and whether the Add tile list is open.
@@ -81,12 +87,21 @@ public final class MenuState: ObservableObject {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.18)
     }
 
-    /// Switch provider tab. The page fades and slides in; the panel keeps its height.
-    public func choose(_ id: String) {
-        guard id != current else { return }
+    /// Switch provider tab. The page fades and slides in; the panel keeps its height. The More tab opens its list; a row of the
+    /// list (or of an old Other pool) opens its tab.
+    public func choose(_ requested: String) {
+        if requested == PanelPrefs.moreID {
+            guard !moreOpen else { return }
+            policyOpen = false
+            resetFlow = nil
+            withAnimation(Self.animation) { moreOpen = true }
+            return
+        }
+        let id = requested.hasPrefix("other:") ? "other" : requested
+        guard id != current || moreOpen else { return }
         policyOpen = false
         resetFlow = nil
-        withAnimation(Self.animation) { selected = id }
+        withAnimation(Self.animation) { selected = id; moreOpen = false }
         // "Open on: Last used" starts here next time, also after a restart.
         updatePanel { $0.lastTab = id }
     }
@@ -114,11 +129,21 @@ public final class MenuState: ObservableObject {
         return selected
     }
 
-    /// Overview, then the provider tabs that are shown.
+    /// Overview, then every provider tab that opens: the ones in the strip and the ones in More, not the ones that are off.
     public var shownTabs: [TabModel] {
         [TabModel(id: Presenter.overviewID, title: "Overview", logo: nil, used: nil, pace: .unknown, hot: false)]
             + orderedTabs.filter { panel.isTabVisible($0.id) }
     }
+
+    /// What the strip draws: Overview, the Shown tabs, and More while a tab sits in it.
+    public var stripTabs: [TabModel] { live?.stripTabs(panel: panel) ?? [shownTabs[0]] }
+
+    /// The rows of the More list.
+    public var moreRows: [MoreRow] { live?.moreRows(panel: panel) ?? [] }
+
+    /// More is the strip's selected tab while its list is open or a tab that sits in it is.
+    public var moreSelected: Bool { moreOpen || panel.placement(of: current) == .more }
+
     /// What a tile's chart can plot, what it plots now and over how many days; nil when the tile holds no chart.
     public struct ChartChoice: Equatable {
         public var metrics: [ChartMetric]
@@ -202,7 +227,8 @@ public final class MenuState: ObservableObject {
         }
         guard let press = pressedTile else { return }
         if draggedTile == nil {
-            guard press.id != Presenter.overviewID else { return }
+            // Overview and More stay where they are, and so do the old Other pools' rows.
+            guard press.id != Presenter.overviewID, press.id != PanelPrefs.moreID, !press.id.hasPrefix("other:") else { return }
             guard hypot(point.x - press.origin.x, point.y - press.origin.y) >= BlockMotion.slop else { return }
             draggedTile = press.id
         }
@@ -290,8 +316,9 @@ public enum MenuMetrics {
 
 public struct CrossfeedMenuView: View {
     @ObservedObject var state: MenuState
-    /// The live menu draws Open console, About and Quit as native menu items, as CodexBar does,
-    /// so they keep the system's hover, keyboard and dismissal. The snapshot draws them here.
+    /// Open console, About and Quit are drawn here, inside the panel surface, so the menu is one colour down to its bottom edge:
+    /// native menu rows would sit on the system's menu material under the panel and put a band and a hairline there.
+    /// Only the height measure leaves them out (the panel height is the pane's).
     let showsActions: Bool
 
     public init(state: MenuState, showsActions: Bool = true) {
@@ -304,18 +331,7 @@ public struct CrossfeedMenuView: View {
             VStack(alignment: .leading, spacing: 0) { panes }
                 .frame(width: MenuMetrics.width, height: state.panelHeight, alignment: .topLeading)
                 .clipped()
-            if showsActions {
-                MenuDivider(inset: true)
-                VStack(alignment: .leading, spacing: 0) {
-                    ActionRow(symbol: "arrow.up.right.square", title: "Open console", action: state.onOpenConsole)
-                }
-                MenuDivider(inset: true)
-                VStack(alignment: .leading, spacing: 0) {
-                    ActionRow(symbol: nil, title: "About Crossfeed", action: state.onAbout)
-                    ActionRow(symbol: nil, title: "Quit Crossfeed", action: state.onQuit)
-                }
-                .padding(.bottom, 4)
-            }
+            if showsActions { MenuFooter(state: state) }
         }
         .frame(width: MenuMetrics.width, alignment: .topLeading)
         .coordinateSpace(name: MenuMetrics.space)
@@ -337,7 +353,11 @@ public struct CrossfeedMenuView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     let tab = state.current
                     ZStack(alignment: .topLeading) {
-                        if tab == Presenter.overviewID {
+                        if state.moreOpen {
+                            MoreListView(state: state)
+                                .id(PanelPrefs.moreID)
+                                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity))
+                        } else if tab == Presenter.overviewID {
                             OverviewPageView(presenter: presenter, state: state)
                                 .id(tab)
                                 .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity))
@@ -434,8 +454,9 @@ struct OverviewPageView: View {
                 EmptyCard(text: "No tiles. Add one in settings.")
             } else {
                 ReorderableTiles(tab: Presenter.overviewID, tiles: tiles, state: state)
-                    .padding(.horizontal, 8).padding(.bottom, 10)
+                    .padding(.horizontal, 8).padding(.bottom, 6)
             }
+            AddProviderTile(state: state).padding(.horizontal, 8).padding(.bottom, 10)
         }
     }
 }
@@ -522,7 +543,7 @@ struct ProviderHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
-                if let logo = page.logo { ProviderMark(logo: logo, size: 18) }
+                if let logo = page.logo { ProviderMark(logo: logo, size: 18, header: true) }
                 Text(page.title).font(CF.face(16, .semibold)).lineLimit(1).layoutPriority(1)
                 if let plan = page.plan { Text(plan).font(CF.face(13)).foregroundStyle(CF.quiet).lineLimit(1).padding(.leading, -2) }
                 Spacer(minLength: 4)
@@ -562,13 +583,14 @@ struct ProviderSwitcher: View {
     }
 
     var body: some View {
-        let tabs = state.shownTabs
+        let tabs = state.stripTabs
         let compact = Self.needsCompact(tabs)
         let source = tabs.firstIndex { $0.id == state.draggedTile }
         HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 if index > 0 { Spacer(minLength: 0) }
-                ProviderTile(tab: tab, isSelected: tab.id == state.current, show: state.panel.show, compact: compact) { state.onSelect(tab.id) }
+                ProviderTile(tab: tab, isSelected: tab.id == PanelPrefs.moreID ? state.moreSelected : (tab.id == state.current && !state.moreOpen),
+                             show: state.panel.show, compact: compact) { state.onSelect(tab.id) }
                     .opacity(tab.id == state.draggedTile ? 0.5 : 1)
                     .overlay(alignment: (source ?? index) < index ? .trailing : .leading) {
                         if tab.id == state.dropTile && tab.id != state.draggedTile {
@@ -577,10 +599,11 @@ struct ProviderSwitcher: View {
                         }
                     }
                     .accessibilityAction(named: "Move left") {
-                        if index > 1, tab.id != Presenter.overviewID { state.onReorder(tab.id, tabs[index - 1].id) }
+                        if index > 1, tab.id != Presenter.overviewID, tab.id != PanelPrefs.moreID { state.onReorder(tab.id, tabs[index - 1].id) }
                     }
                     .accessibilityAction(named: "Move right") {
-                        if index + 1 < tabs.count, tab.id != Presenter.overviewID { state.onReorder(tab.id, tabs[index + 1].id) }
+                        if index + 1 < tabs.count - (tabs.last?.id == PanelPrefs.moreID ? 1 : 0), tab.id != Presenter.overviewID,
+                           tab.id != PanelPrefs.moreID { state.onReorder(tab.id, tabs[index + 1].id) }
                     }
             }
         }
@@ -605,6 +628,7 @@ struct ProviderTile: View {
                 else if tab.id == Presenter.overviewID {
                     Image(systemName: "square.grid.2x2").font(.system(size: 15, weight: .regular)).frame(height: 17)
                 } else {
+                    // More: three dots in a row.
                     Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(height: 17)
                 }
                 if !compact || isSelected {
@@ -625,7 +649,7 @@ struct ProviderTile: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .accessibilityLabel(tab.id == "agy" ? "Google AI Pro (Antigravity)" : tab.title)
+        .accessibilityLabel(tab.id == "agy" ? "Google AI Pro (Antigravity)" : (tab.id == PanelPrefs.moreID ? "More tabs" : tab.title))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -754,20 +778,40 @@ struct HeaderButton: View {
     }
 }
 
+/// Open console, About and Quit, inside the panel: same surface and ink as the tiles' page, no rule above, no system material.
+/// Routed by position like every control in the open menu (a click in an open NSMenu reaches the host view, not SwiftUI).
+struct MenuFooter: View {
+    @ObservedObject var state: MenuState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ActionRow(symbol: "arrow.up.right.square", title: "Open console", control: .console, state: state)
+            ActionRow(symbol: nil, title: "About Crossfeed", control: .about, state: state)
+            ActionRow(symbol: nil, title: "Quit Crossfeed", control: .quit, state: state, shortcut: "⌘Q")
+        }
+        .padding(.top, 2).padding(.bottom, 6)
+    }
+}
+
 struct ActionRow: View {
     let symbol: String?
     let title: String
-    let action: () -> Void
+    let control: MenuControl
+    @ObservedObject var state: MenuState
+    var shortcut: String?
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
+        Button { state.onControl(control) } label: {
             HStack(spacing: 8) {
                 if let symbol {
                     Image(systemName: symbol).font(.system(size: 12, weight: .regular)).frame(width: 16)
                 }
                 Text(title).font(CF.face(13)).lineLimit(1)
                 Spacer(minLength: 0)
+                if let shortcut {
+                    Text(shortcut).font(CF.face(12)).foregroundStyle(hovering ? Color.white.opacity(0.8) : CF.quiet)
+                }
             }
             .foregroundStyle(hovering ? Color.white : CF.ink)
             .padding(.horizontal, 10).padding(.vertical, 4)
@@ -775,8 +819,9 @@ struct ActionRow: View {
             .padding(.horizontal, 6)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).routed(control)
         .onHover { hovering = $0 }
+        .accessibilityLabel(title)
     }
 }
 

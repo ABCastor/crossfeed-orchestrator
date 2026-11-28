@@ -2,7 +2,8 @@
 //
 //   ~/.config/orchestrator/panel.json   (XDG_CONFIG_HOME respected; FLEET_PANEL_PREFS overrides)
 //   {"schema":1, "show":"used", "tabs":[...], "hidden_tabs":[...], "tiles":{tab:[ids]}, "hidden_tiles":{tab:[ids]},
-//    "appearance":"system|light|dark", "auto_use_resets":"off|when_used_up", "menubar":{"icon":"crossfeed|provider|none"},
+//    "more_tabs":[ids], "appearance":"system|light|dark", "limit_policy":{"mode":"notify|quiet|auto","min_hours":12},
+//    "menubar":{"icon":"crossfeed|provider|none"},
 //    "refresh":{"on_open":true,"every_minutes":5}, "open_on":"last|<tab>", "last_tab":"<tab>",
 //    "budgets":{pool:usd}, "tile_options":{"<tab>/<tile>":{"metric":"cost","days":30}}}
 //
@@ -84,15 +85,36 @@ public struct PanelPrefs: Equatable {
         public var next: Appearance { self == .system ? .light : (self == .light ? .dark : .system) }
     }
 
-    /// Whether the app spends a held limit reset by itself when a window is used up. Off until the operator turns it on.
-    public enum AutoUseResets: String, CaseIterable {
-        case off, whenUsedUp = "when_used_up"
-        public var title: String { self == .off ? "Ask first" : "Use when used up" }
+    /// What happens when a limit runs out: `notify` (the default) tells you what can help, `quiet` says nothing, `auto` spends one
+    /// held reset when the natural reset is more than `minHours` away (fleetctl spends it; with no reset to use it notifies).
+    public struct LimitPolicy: Equatable {
+        public enum Mode: String, CaseIterable {
+            case notify, quiet, auto
+            public var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+        }
+        public static let hoursRange = 1...168
+        public static let defaultHours = 12
+        public var mode = Mode.notify
+        public var minHours = LimitPolicy.defaultHours
+        public init(mode: Mode = .notify, minHours: Int = LimitPolicy.defaultHours) {
+            self.mode = mode
+            self.minHours = min(Self.hoursRange.upperBound, max(Self.hoursRange.lowerBound, minHours))
+        }
+    }
+
+    /// Where a tab sits: in the strip, behind the strip's More tab, or off.
+    public enum Placement: String, CaseIterable {
+        case shown, more, off
+        public var title: String { self == .shown ? "Shown" : (self == .more ? "More" : "Off") }
     }
 
     public static let schema = 1
     public static let fixedFirst = "overview"
     public static let fixedLast = "other"
+    /// The strip's last tab. It is not a provider: it opens the list of the tabs that sit in More.
+    public static let moreID = "more"
+    /// In More until the operator says otherwise. The old Other pools are always in More, as rows of their own.
+    public static let defaultMore = ["copilot", "openrouter-free", "gemini-metered", "chatgpt-work"]
     /// The pools billed per token, by prepaid credit or through a relay each have a tab of their own, named by the pool.
     public static let apiTabs = ["openrouter-free", "gemini-metered", "chatgpt-work"]
     public static let defaultTabs = ["overview", "claude", "codex", "copilot", "agy", "go"] + apiTabs + ["other"]
@@ -112,8 +134,10 @@ public struct PanelPrefs: Equatable {
 
     public var show = Show.used
     public var appearance = Appearance.system
-    /// panel.json `auto_use_resets`: "off" (default) or "when_used_up". The spending itself is fleetctl's.
-    public var autoUseResets = AutoUseResets.off
+    /// panel.json `limit_policy`. The spending itself is fleetctl's.
+    public var limitPolicy = LimitPolicy()
+    /// panel.json `more_tabs`: the tabs behind the strip's More tab, in the order the list shows them.
+    public var moreTabs = PanelPrefs.defaultMore
     /// The bar item's icon as the file spells it: "crossfeed", "provider" or "none". Nil until the operator chooses.
     public var menubarIcon: String?
     /// Read again when the menu opens, if the last reading is older than a minute.
@@ -171,7 +195,62 @@ public struct PanelPrefs: Equatable {
         return ids.filter { $0 != PanelPrefs.fixedLast } + ids.filter { $0 == PanelPrefs.fixedLast }
     }
 
+    /// Not off: a tab in the strip or in More.
     public func isTabVisible(_ id: String) -> Bool { id == PanelPrefs.fixedFirst || !hiddenTabs.contains(id) }
+
+    /// Off wins over More; "other" (pools with no window) can only be More or Off.
+    public func placement(of id: String) -> Placement {
+        if id == PanelPrefs.fixedFirst { return .shown }
+        if hiddenTabs.contains(id) { return .off }
+        return id == PanelPrefs.fixedLast || moreTabs.contains(id) ? .more : .shown
+    }
+
+    public mutating func setPlacement(_ id: String, _ placement: Placement) {
+        guard id != PanelPrefs.fixedFirst, id != PanelPrefs.moreID else { return }
+        hiddenTabs.removeAll { $0 == id }
+        moreTabs.removeAll { $0 == id }
+        switch placement {
+        case .shown: break
+        case .more: if id != PanelPrefs.fixedLast { moreTabs.append(id) }
+        case .off: hiddenTabs.append(id)
+        }
+    }
+
+    /// The tabs behind More now, in More's own order (the old Other pools are rows of the list, not in here).
+    public func moreOrdered(_ available: [String]) -> [String] {
+        let present = Set(available)
+        var seen = Set<String>()
+        return moreTabs.filter { $0 != PanelPrefs.fixedLast && present.contains($0) && !hiddenTabs.contains($0) && seen.insert($0).inserted }
+    }
+
+    /// A tab let go on another tab, on the More tab, or on a row of the More list. Returns false when nothing moved.
+    ///  - onto More: a strip tab goes behind it (at the end of the list);
+    ///  - onto a strip tab: a More tab comes out and takes that place, a strip tab swaps place as before;
+    ///  - onto a row of the list: the tab goes in at that row, from the strip or from the list.
+    @discardableResult
+    public mutating func drop(_ source: String, onto target: String, among available: [String]) -> Bool {
+        guard source != target, source != PanelPrefs.fixedFirst, source != PanelPrefs.fixedLast, source != PanelPrefs.moreID,
+              available.contains(source) else { return false }
+        let from = placement(of: source)
+        guard from != .off else { return false }
+        if target == PanelPrefs.moreID {
+            guard from == .shown else { return false }
+            setPlacement(source, .more)
+            return true
+        }
+        guard available.contains(target), target != PanelPrefs.fixedFirst, target != PanelPrefs.fixedLast, placement(of: target) != .off else { return false }
+        if placement(of: target) == .more {
+            var list = moreOrdered(available).filter { $0 != source }
+            guard let at = list.firstIndex(of: target) else { return false }
+            list.insert(source, at: at)
+            hiddenTabs.removeAll { $0 == source }
+            let absent = moreTabs.filter { !list.contains($0) && !available.contains($0) }
+            moreTabs = list + absent
+            return true
+        }
+        if from == .more { setPlacement(source, .shown) }
+        return moveTab(source, onto: target, among: available)
+    }
 
     public mutating func toggleTab(_ id: String) {
         guard id != PanelPrefs.fixedFirst else { return }
@@ -287,7 +366,14 @@ public struct PanelPrefs: Equatable {
         }
         if raw["show"]?.stringValue == "left" { show = .left }
         appearance = raw["appearance"]?.stringValue.flatMap(Appearance.init) ?? .system
-        autoUseResets = raw["auto_use_resets"]?.stringValue.flatMap(AutoUseResets.init) ?? .off
+        if let policy = raw["limit_policy"]?.objectValue {
+            let mode = policy["mode"]?.stringValue.flatMap(LimitPolicy.Mode.init) ?? .notify
+            let hours = policy["min_hours"]?.numberValue.flatMap { $0.isFinite && $0 == $0.rounded() ? Int($0) : nil } ?? LimitPolicy.defaultHours
+            limitPolicy = LimitPolicy(mode: mode, minHours: hours)
+        } else if raw["auto_use_resets"]?.stringValue == "when_used_up" {
+            // Before round 13 the one switch was "use a reset when used up": that is mode auto now.
+            limitPolicy = LimitPolicy(mode: .auto)
+        }
         if let icon = raw["menubar"]?.objectValue?["icon"]?.stringValue, ["crossfeed", "provider", "none"].contains(icon) { menubarIcon = icon }
         if let refresh = raw["refresh"]?.objectValue {
             if case .bool(let on)? = refresh["on_open"] { refreshOnOpen = on }
@@ -311,10 +397,15 @@ public struct PanelPrefs: Equatable {
         var seen = Set<String>()
         tabs = (saved + PanelPrefs.defaultTabs).filter { seen.insert($0).inserted }
         hiddenTabs = strings(raw["hidden_tabs"]).map(PanelIDs.menu).filter { $0 != PanelPrefs.fixedFirst }
+        if raw["more_tabs"]?.arrayValue != nil {
+            var moreSeen = Set<String>()
+            moreTabs = strings(raw["more_tabs"]).map(PanelIDs.menu)
+                .filter { $0 != PanelPrefs.fixedFirst && $0 != PanelPrefs.moreID && $0 != PanelPrefs.fixedLast && moreSeen.insert($0).inserted }
+        }
         tiles = lists(raw["tiles"])
         hiddenTiles = lists(raw["hidden_tiles"]).filter { !$0.value.isEmpty }
         let known: Set<String> = ["schema", "show", "tabs", "hidden_tabs", "tiles", "hidden_tiles", "appearance", "menubar",
-                                  "refresh", "open_on", "last_tab", "budgets", "tile_options", "auto_use_resets"]
+                                  "refresh", "open_on", "last_tab", "budgets", "tile_options", "auto_use_resets", "limit_policy", "more_tabs"]
         extra = raw.filter { !known.contains($0.key) }
 
     }
@@ -330,7 +421,12 @@ public struct PanelPrefs: Equatable {
         out["tiles"] = Dictionary(uniqueKeysWithValues: tiles.map { (PanelIDs.file($0.key), $0.value) })
         out["hidden_tiles"] = Dictionary(uniqueKeysWithValues: hiddenTiles.map { (PanelIDs.file($0.key), $0.value) })
         out["appearance"] = appearance.rawValue
-        out["auto_use_resets"] = autoUseResets.rawValue
+        out.removeValue(forKey: "auto_use_resets") // replaced by limit_policy
+        var policy = (base["limit_policy"] as? [String: Any]) ?? [:]
+        policy["mode"] = limitPolicy.mode.rawValue
+        policy["min_hours"] = limitPolicy.minHours
+        out["limit_policy"] = policy
+        out["more_tabs"] = moreTabs.map(PanelIDs.file)
         var bar = (base["menubar"] as? [String: Any]) ?? [:]
         bar["icon"] = menubarIcon
         if bar["icon"] == nil { bar.removeValue(forKey: "icon") }

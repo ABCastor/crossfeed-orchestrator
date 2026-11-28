@@ -125,6 +125,84 @@ enum Compose {
         }
     }
 
+
+    /// A mock of the system's notification banner for the events the alert engine produced: the text is the engine's own,
+    /// the frame, the icon and the action chips only stand in for what macOS draws.
+    static func notification(_ events: [AlertEvent], icon: NSImage?, appearance: NSAppearance, scale: CGFloat) -> NSImage {
+        let dark = appearance.name == .darkAqua
+        let width: CGFloat = 360, rowHeight: CGFloat = 84, gap: CGFloat = 10, pad: CGFloat = 14
+        let size = NSSize(width: width + pad * 2, height: pad * 2 + CGFloat(max(1, events.count)) * rowHeight + CGFloat(max(0, events.count - 1)) * gap)
+        return bitmap(points: size, scale: scale) {
+            (dark ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.84, alpha: 1)).setFill()
+            NSRect(origin: .zero, size: size).fill()
+            appearance.performAsCurrentDrawingAppearance {
+                let ink: NSColor = dark ? .white : .black
+                let quiet: NSColor = dark ? NSColor(white: 1, alpha: 0.6) : NSColor(white: 0, alpha: 0.55)
+                for (index, event) in events.enumerated() {
+                    let top = size.height - pad - CGFloat(index) * (rowHeight + gap)
+                    let box = NSRect(x: pad, y: top - rowHeight, width: width, height: rowHeight)
+                    (dark ? NSColor(white: 0.26, alpha: 0.96) : NSColor(white: 0.97, alpha: 0.96)).setFill()
+                    NSBezierPath(roundedRect: box, xRadius: 16, yRadius: 16).fill()
+                    if let icon {
+                        icon.draw(in: NSRect(x: box.minX + 12, y: box.maxY - 12 - 20, width: 28, height: 22))
+                    }
+                    ("Crossfeed" as NSString).draw(at: NSPoint(x: box.minX + 52, y: box.maxY - 20),
+                                                   withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: quiet])
+                    ("now" as NSString).draw(at: NSPoint(x: box.maxX - 34, y: box.maxY - 20),
+                                             withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: quiet])
+                    (event.title as NSString).draw(at: NSPoint(x: box.minX + 52, y: box.maxY - 38),
+                                                   withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: ink])
+                    (event.body as NSString).draw(at: NSPoint(x: box.minX + 52, y: box.maxY - 56),
+                                                  withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: ink])
+                    var chips: [String] = []
+                    if event.offersUse { chips.append("Use") }
+                    if event.offersCredits { chips.append("Open") }
+                    var x = box.maxX - 12
+                    for chip in chips.reversed() {
+                        let label = chip as NSString
+                        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: ink]
+                        let w = label.size(withAttributes: attrs).width + 18
+                        let chipBox = NSRect(x: x - w, y: box.minY + 8, width: w, height: 22)
+                        (dark ? NSColor(white: 1, alpha: 0.14) : NSColor(white: 0, alpha: 0.08)).setFill()
+                        NSBezierPath(roundedRect: chipBox, xRadius: 6, yRadius: 6).fill()
+                        label.draw(at: NSPoint(x: chipBox.minX + 9, y: chipBox.minY + 4), withAttributes: attrs)
+                        x -= w + 6
+                    }
+                }
+            }
+        }
+    }
+
+    /// What the menu looked like before round 13, approximated: the panel, then the footer as native rows on the system's menu
+    /// material (a lighter, translucent surface) with a separator line above each group. Stand-in colours: the real material is a
+    /// live blur that only an open NSMenu has.
+    @MainActor
+    static func beforeFooter(menu: NSImage, appearance: NSAppearance, scale: CGFloat) -> NSImage {
+        let dark = appearance.name == .darkAqua
+        let rows = ["Open console", "About Crossfeed", "Quit Crossfeed"]
+        let extra: CGFloat = 4 + 1 + 4 + 24 + 4 + 1 + 4 + 24 * 2 + 4
+        let size = NSSize(width: menu.size.width, height: menu.size.height + extra)
+        return bitmap(points: size, scale: scale) {
+            menu.draw(in: NSRect(x: 0, y: extra, width: menu.size.width, height: menu.size.height))
+            (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
+            NSRect(x: 0, y: 0, width: size.width, height: extra).fill()
+            appearance.performAsCurrentDrawingAppearance {
+                let line: NSColor = dark ? NSColor(white: 1, alpha: 0.18) : NSColor(white: 0, alpha: 0.15)
+                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.menuFont(ofSize: 13), .foregroundColor: dark ? NSColor.white : NSColor.black]
+                var y = extra - 4
+                for (index, title) in rows.enumerated() {
+                    if index == 0 || index == 1 {
+                        line.setFill()
+                        NSRect(x: 10, y: y - 0.5, width: size.width - 20, height: 1).fill()
+                        y -= 5
+                    }
+                    (title as NSString).draw(at: NSPoint(x: 16, y: y - 18), withAttributes: attrs)
+                    y -= 24
+                }
+            }
+        }
+    }
+
     /// Screenshots at the same scale (2 px per point), titled, top aligned. Pixel size / scale = points.
     static func row(_ panels: [(title: String, image: NSImage)], scale: CGFloat) -> NSImage {
         let sizes = panels.map { panel -> NSSize in

@@ -139,13 +139,17 @@ struct GeneralSettings: View {
                         Chip(look.title, selected: panel.appearance == look, control: .appearance(look), state: state)
                     }
                 }
-                SettingRow("Resets") {
-                    ForEach(PanelPrefs.AutoUseResets.allCases, id: \.self) { choice in
-                        Chip(choice.title, selected: panel.autoUseResets == choice, control: .autoUseResets(choice), state: state)
+                SettingRow("When used up") {
+                    ForEach(PanelPrefs.LimitPolicy.Mode.allCases, id: \.self) { mode in
+                        Chip(mode.title, selected: panel.limitPolicy.mode == mode, control: .limitMode(mode), state: state)
                     }
                 }
-                SettingNote(panel.autoUseResets == .off ? "A held reset is only used when you press Use."
-                            : "When a window is used up and its natural reset is over 12 hours away, one held reset is used, at most once per window every 12 hours.")
+                SettingNote(panel.limitPolicy.mode == .notify ? "A notice with the reset or credits that can help."
+                            : (panel.limitPolicy.mode == .quiet ? "No notices about limits. The menu still shows them."
+                               : "Uses a held reset by itself. With none to use, you get a notice."))
+                if panel.limitPolicy.mode == .auto {
+                    HoursStepper(hours: panel.limitPolicy.minHours, state: state)
+                }
                 SettingRow("Show") {
                     Chip("Used", selected: panel.show == .used, control: .panelShow(.used), state: state)
                     Chip("Left", selected: panel.show == .left, control: .panelShow(.left), state: state)
@@ -216,23 +220,31 @@ struct SettingNote: View {
     }
 }
 
-/// Which provider tabs the menu shows, and in what order. A switch hides a tab; the arrows move it (a drag in the strip too).
-/// "Other" always stays last.
+/// Where each provider tab sits: Shown in the strip, In More (behind the strip's last tab), or Off. Overview is always first.
+/// The arrows move a tab within its group (a drag in the strip or the More list does too).
 struct TabsEditor: View {
     @ObservedObject var state: MenuState
 
     var body: some View {
         let tabs = state.orderedTabs
-        let movable = tabs.filter { $0.id != "other" }
+        let panel = state.panel
+        let ids = tabs.map(\.id)
+        let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
+        let shown = tabs.filter { panel.placement(of: $0.id) == .shown }
+        let more = panel.moreOrdered(ids).compactMap { byID[$0] }
+        let other = tabs.filter { $0.id == PanelPrefs.fixedLast && panel.placement(of: $0.id) == .more }
+        let off = tabs.filter { panel.placement(of: $0.id) == .off }
         VStack(alignment: .leading, spacing: 0) {
-            Text("Overview is always first.")
+            Text("Overview is always first. More keeps the rest behind one tab.")
                 .font(CF.face(11)).foregroundStyle(CF.quiet).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, MenuMetrics.horizontal).padding(.top, 12).padding(.bottom, 6)
             VStack(spacing: 0) {
-                ForEach(tabs) { tab in
-                    let index = movable.firstIndex { $0.id == tab.id }
-                    TabEditRow(tab: tab, shown: state.panel.isTabVisible(tab.id),
-                               canUp: (index ?? 0) > 0, canDown: index.map { $0 + 1 < movable.count } ?? false, state: state)
+                ForEach(shown + more + other + off) { tab in
+                    let place = panel.placement(of: tab.id)
+                    let group = place == .shown ? shown : (place == .more ? more : [])
+                    let index = group.firstIndex { $0.id == tab.id }
+                    TabEditRow(tab: tab, placement: place,
+                               canUp: (index ?? 0) > 0, canDown: index.map { $0 + 1 < group.count } ?? false, state: state)
                 }
             }
             .padding(.horizontal, 6).padding(.bottom, 10)
@@ -395,29 +407,103 @@ struct AddTileRow: View {
 
 struct TabEditRow: View {
     let tab: TabModel
-    let shown: Bool
+    let placement: PanelPrefs.Placement
     let canUp: Bool
     let canDown: Bool
     @ObservedObject var state: MenuState
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 3) {
             Group {
                 if let logo = tab.logo { ProviderMark(logo: logo, size: 16) } else { Color.clear }
             }
-            .frame(width: 16, height: 16).opacity(shown ? 1 : 0.4)
-            Text(tab.title).font(CF.face(13, .medium)).foregroundStyle(shown ? CF.ink : CF.quiet).lineLimit(1)
-            Spacer(minLength: 4)
+            .frame(width: 16, height: 16).opacity(placement == .off ? 0.4 : 1).padding(.trailing, 2)
+            Text(tab.title).font(CF.face(13, .medium)).foregroundStyle(placement == .off ? CF.quiet : CF.ink).lineLimit(1)
+            Spacer(minLength: 2)
             ArrowButton(symbol: "chevron.up", label: "Move \(tab.title) up", enabled: canUp, control: .moveTab(tab.id, -1), state: state)
             ArrowButton(symbol: "chevron.down", label: "Move \(tab.title) down", enabled: canDown, control: .moveTab(tab.id, 1), state: state)
-            SwitchView(on: shown).frame(width: 44, height: 30).contentShape(Rectangle())
-                .routed(.toggleTab(tab.id))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Show \(tab.title)")
-                .accessibilityValue(shown ? "on" : "off")
-                .accessibilityAddTraits(.isButton)
+            HStack(spacing: 0) {
+                ForEach(PanelPrefs.Placement.allCases, id: \.self) { choice in
+                    // The old Other pools cannot be in the strip: that chip is a gap, so the rows line up.
+                    if tab.id == PanelPrefs.fixedLast && choice == .shown {
+                        PlacementChip(title: choice.title, selected: false, control: .placeTab(tab.id, choice), tab: tab.title, state: state, gap: true)
+                    } else {
+                        PlacementChip(title: choice.title, selected: placement == choice, control: .placeTab(tab.id, choice), tab: tab.title, state: state)
+                    }
+                }
+            }
         }
-        .padding(.leading, 10).padding(.trailing, 4).frame(minHeight: 34)
+        .padding(.leading, 6).padding(.trailing, 1).frame(minHeight: 34)
+    }
+}
+
+/// One of the three states of a tab, as a small chip.
+struct PlacementChip: View {
+    let title: String
+    let selected: Bool
+    let control: MenuControl
+    let tab: String
+    @ObservedObject var state: MenuState
+    /// Takes the room of a chip that does not apply, draws nothing and takes no click.
+    var gap = false
+    @State private var hovering = false
+
+    var body: some View {
+        if gap {
+            Text(title).font(CF.face(11.5, .medium)).lineLimit(1).fixedSize().padding(.horizontal, 4).frame(minHeight: 24).opacity(0)
+                .accessibilityHidden(true)
+        } else { chip }
+    }
+
+    private var chip: some View {
+        Text(title).font(CF.face(11.5, selected ? .semibold : .medium)).lineLimit(1).fixedSize()
+            .foregroundStyle(selected ? CF.machineText : CF.quiet)
+            .padding(.horizontal, 4).frame(minHeight: 24)
+            .background(RoundedRectangle(cornerRadius: 6).fill(selected ? CF.machine.opacity(0.13) : (hovering ? CF.ink.opacity(0.07) : Color.clear)))
+            .contentShape(Rectangle())
+            .routed(control).onHover { hovering = $0 }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(tab): \(title)").accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// "if reset is over [−] 12 h [+] away": the hours the natural reset must be off before Auto spends a held reset.
+struct HoursStepper: View {
+    let hours: Int
+    @ObservedObject var state: MenuState
+
+    var body: some View {
+        let range = PanelPrefs.LimitPolicy.hoursRange
+        HStack(spacing: 4) {
+            Text("if reset is over").font(CF.face(11.5)).foregroundStyle(CF.quiet)
+            StepButton(symbol: "minus", label: "Fewer hours", enabled: hours > range.lowerBound, control: .limitHours(max(range.lowerBound, hours - 1)), state: state)
+            Text("\(hours) h").font(CF.face(12, .semibold)).monospacedDigit().frame(minWidth: 34)
+                .accessibilityLabel("\(hours) hours")
+            StepButton(symbol: "plus", label: "More hours", enabled: hours < range.upperBound, control: .limitHours(min(range.upperBound, hours + 1)), state: state)
+            Text("away").font(CF.face(11.5)).foregroundStyle(CF.quiet)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 8 + SettingRow<EmptyView>.labelWidth)
+    }
+}
+
+struct StepButton: View {
+    let symbol: String
+    let label: String
+    let enabled: Bool
+    let control: MenuControl
+    @ObservedObject var state: MenuState
+    @State private var hovering = false
+
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(enabled ? (hovering ? CF.ink : CF.machineText) : CF.quiet.opacity(0.3))
+            .frame(width: 24, height: 24)
+            .background(RoundedRectangle(cornerRadius: 6).fill(hovering && enabled ? CF.ink.opacity(0.07) : CF.machine.opacity(enabled ? 0.10 : 0.04)))
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .routed(control)
+            .accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityAddTraits(.isButton)
     }
 }
 
@@ -432,7 +518,7 @@ struct ArrowButton: View {
     var body: some View {
         Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
             .foregroundStyle(enabled ? (hovering ? CF.ink : CF.quiet) : CF.quiet.opacity(0.3))
-            .frame(width: 24, height: 24)
+            .frame(width: 18, height: 24)
             .background(RoundedRectangle(cornerRadius: 5).fill(hovering && enabled ? CF.ink.opacity(0.07) : Color.clear))
             .contentShape(Rectangle())
             .onHover { hovering = $0 }

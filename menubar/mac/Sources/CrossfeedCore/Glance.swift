@@ -283,6 +283,35 @@ public struct Readings: Decodable, Equatable {
     enum CodingKeys: String, CodingKey { case measuredPools = "measured_pools", newestAgeS = "newest_age_s" }
 }
 
+/// One entry of the glance's `notices`. `auto_reset` is the line an automatic reset use leaves; a `used_up` entry names the window
+/// and what can help (resets held, credits). Every field but `kind` and `text` may be missing.
+public struct GlanceNotice: Decodable, Equatable {
+    public var kind: String
+    public var text: String
+    public var at: String?
+    public var pool: String?
+    public var window: String?
+    public var resetsHeld: Int?
+    public var credits: String?
+
+    enum CodingKeys: String, CodingKey { case kind, text, at, pool, window, resetsHeld = "resets_held", credits }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(String.self, forKey: .kind)
+        text = (try? c.decode(String.self, forKey: .text)) ?? ""
+        at = try? c.decodeIfPresent(String.self, forKey: .at)
+        pool = try? c.decodeIfPresent(String.self, forKey: .pool)
+        window = try? c.decodeIfPresent(String.self, forKey: .window)
+        resetsHeld = try? c.decodeIfPresent(Int.self, forKey: .resetsHeld)
+        credits = (try? c.decodeIfPresent(String.self, forKey: .credits)) ?? (try? c.decodeIfPresent(Double.self, forKey: .credits)).map { String(Int($0)) }
+    }
+
+    public init(kind: String, text: String, at: String? = nil, pool: String? = nil, window: String? = nil, resetsHeld: Int? = nil, credits: String? = nil) {
+        self.kind = kind; self.text = text; self.at = at; self.pool = pool; self.window = window; self.resetsHeld = resetsHeld; self.credits = credits
+    }
+}
+
 public struct Glance: Decodable, Equatable {
     public var schema: Int
     public var title: String
@@ -293,8 +322,11 @@ public struct Glance: Decodable, Equatable {
     public var spend: Spend?
     /// Tiles the enabled plugins drew, already validated by fleetctl and checked again here.
     public var plugins: [PluginEntry]
+    /// What fleetctl wants said: the line an automatic reset use leaves ("Used the weekly reset automatically"), and for a window
+    /// that is used up the resets held and the credits left. Empty when the reading has none.
+    public var notices: [GlanceNotice]
 
-    enum CodingKeys: String, CodingKey { case schema, title, pools, subscriptions, readings, spend = "subscription_spend", plugins }
+    enum CodingKeys: String, CodingKey { case schema, title, pools, subscriptions, readings, spend = "subscription_spend", plugins, notices }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -306,6 +338,7 @@ public struct Glance: Decodable, Equatable {
         readings = try? c.decodeIfPresent(Readings.self, forKey: .readings)
         spend = try? c.decodeIfPresent(Spend.self, forKey: .spend)
         plugins = (try? c.decodeIfPresent([PluginEntry].self, forKey: .plugins)) ?? []
+        notices = Array(((try? c.decodeIfPresent([GlanceNotice].self, forKey: .notices)) ?? []).prefix(16))
     }
 
     public func policyLevel(for id: String) -> String? {
