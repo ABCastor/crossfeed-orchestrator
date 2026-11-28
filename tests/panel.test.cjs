@@ -465,9 +465,124 @@ test("the header has the Castor theme switch next to refresh and settings, showi
   assert.match(source, /system: "light", light: "dark", dark: "system"/);   // System -> Light -> Dark -> System
 });
 
-test("Settings > General has Resets: Ask first / Use when used up, kept in panel.json beside Appearance", () => {
+test("Settings > General has When a limit runs out: Notify / Quiet / Auto with an hours stepper, kept in panel.json", () => {
   const source = fs.readFileSync(path.join(PANEL, "panel.js"), "utf8");
-  assert.match(source, /field\("Resets", seg\("auto_use_resets"[^\n]*\["off", "Ask first"\], \["when_used_up", "Use when used up"\]/);
-  assert.match(source, /name === "auto_use_resets"\) p\.auto_use_resets = value === "when_used_up" \? "when_used_up" : "off"/);
-  assert.match(source, /field\("Appearance"/);   // the Appearance row stays
+  assert.match(source, /field\("When a limit runs out", seg\("limit_mode", limit\.mode, \[\["notify", "Notify"\], \["quiet", "Quiet"\], \["auto", "Auto"\]\]/);
+  assert.match(source, /if reset is over/);
+  assert.match(source, /name === "limit_mode"\) p\.limit_policy = \{ \.\.\.limitPolicy\(\), mode:/);
+  assert.doesNotMatch(source, /auto_use_resets/);                    // the old Resets row is gone
+  assert.match(source, /field\("Appearance"/);                       // the Appearance row stays
+});
+
+const moreDoc = () => { const doc = glance(); doc.pools.push(OPENROUTER, { pool: "mystery-pool", label: "Mystery pool", measured: false, limits: [] }); return doc; };
+const morePrefs = (extra) => ({ show: "used", tabs: ["overview", "claude", "codex", "copilot", "openrouter-free", "other"],
+  tiles: {}, hidden_tiles: {}, hidden_tabs: [], more_tabs: ["copilot", "openrouter-free"], ...extra });
+
+test("the strip ends with one More tab; the tabs in More are not on it", () => {
+  const model = build(moreDoc(), morePrefs()).window.VM;
+  assert.deepEqual([...model.stripOrder], ["claude", "codex"]);
+  assert.deepEqual([...model.moreIds], ["copilot", "openrouter-free"]);
+  assert.deepEqual([...model.order].sort(), ["claude", "codex", "copilot", "openrouter-free"].sort());   // the model keeps every placeable tab; the Overview cards use the strip only (next test)
+  const html = render(build(moreDoc(), morePrefs()), "claude", []);
+  const ids = [...html.matchAll(/data-tab-id="([a-z-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(ids, ["overview", "claude", "codex", "more"]);
+  assert.match(html, /data-tab-id="more"[^>]*>.*?<span class="tl">More<\/span>/s);
+  assert.doesNotMatch(html, /data-tab-id="other"/);                  // Other is no separate tab any more
+  assert.match(html, /class="tab fixed" data-tab-id="more"|class="tab fixed on" data-tab-id="more"/);
+});
+
+test("Overview draws a card only for the Shown tabs; what is In More stays out of the first view", () => {
+  const html = render(build(moreDoc(), morePrefs()), "overview", ["providers"]);
+  const cards = [...html.matchAll(/data-goto="([a-z-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(cards, ["claude", "codex"]);
+  const all = render(build(moreDoc(), morePrefs({ more_tabs: [] })), "overview", ["providers"]);
+  assert.deepEqual([...all.matchAll(/data-goto="([a-z-]+)"/g)].map((m) => m[1]), ["claude", "codex", "copilot", "openrouter-free"]);
+  const empty = render(build(moreDoc(), morePrefs({ more_tabs: ["claude", "codex", "copilot", "openrouter-free"] })), "overview", ["providers"]);
+  assert.match(empty, /Your providers are in More\./);
+});
+
+test("More is selected while its list or anything in it is open", () => {
+  const context = build(moreDoc(), morePrefs());
+  const selected = (tab) => [...render(context, tab, []).matchAll(/aria-selected="(true|false)" class="tab[^"]*" data-tab-id="([a-z-]+)"/g)]
+    .filter((m) => m[1] === "true").map((m) => m[2]);
+  assert.deepEqual(selected("more"), ["more"]);
+  assert.deepEqual(selected("copilot"), ["more"]);
+  assert.deepEqual(selected("other"), ["more"]);
+  assert.deepEqual(selected("claude"), ["claude"]);
+  assert.deepEqual(selected("overview"), ["overview"]);
+});
+
+test("the More list has a row per tab (logo, name, tightest window), the Other pools, and Add provider last", () => {
+  const html = render(build(moreDoc(), morePrefs()), "more");
+  const rows = [...html.matchAll(/<(?:button|a) [^>]*class="(?:mrow|addp mrow)"[^>]*>(.*?)<\/(?:button|a)>/gs)].map((m) => m[1]);
+  assert.equal(rows.length, 5);                                       // Copilot, OpenRouter, two Other pools (Gemini API has no tab here), Add provider
+  assert.match(rows[0], /class="logo"[\s\S]*Copilot[\s\S]*37% used/);
+  assert.match(rows[1], /OpenRouter/);
+  assert.match(rows[2] + rows[3], /Mystery pool/);
+  assert.match(rows[4], /Add provider/);
+  assert.match(html, /data-more-id="copilot" data-goto="copilot"/);
+  assert.match(html, /data-goto="other"/);
+  assert.match(html, /<a class="addp mrow" href="\/#provider-setup"/);
+  assert.doesNotMatch(html, /data-grip="morelist"/);                  // the list itself is not a movable tile
+  assert.match(html, /<span class="name">More<\/span>/);
+});
+
+test("Add provider is the last tile on Overview and links to the console's form", () => {
+  const html = render(build(moreDoc(), morePrefs()), "overview");
+  assert.match(html, /<a class="addp addtile" href="\/#provider-setup" data-add-provider>/);
+  assert.ok(html.indexOf("addtile") > html.lastIndexOf('data-block='));
+  assert.doesNotMatch(render(build(moreDoc(), morePrefs()), "claude"), /addtile/);
+});
+
+test("an empty More list says how to fill it, and the tab is still there to drop on", () => {
+  const bare = moreDoc(); bare.pools = bare.pools.filter((p) => ["claude", "codex", "github-copilot-student"].includes(p.pool));
+  const context = build(bare, morePrefs({ more_tabs: [] }));
+  assert.match(render(context, "more"), /Drag a tab here to tuck it away\./);
+  assert.match(render(context, "claude"), /data-tab-id="more"/);
+});
+
+test("with no more_tabs in the file the default More list applies; Off tabs are never in it", () => {
+  const prefs = morePrefs(); delete prefs.more_tabs;
+  const model = build(moreDoc(), prefs).window.VM;
+  assert.deepEqual([...model.moreIds], ["copilot", "openrouter-free"]);   // the default names also gemini and chat; this document has no reading for them
+  const off = build(moreDoc(), morePrefs({ hidden_tabs: ["copilot"] })).window.VM;
+  assert.deepEqual([...off.moreIds], ["openrouter-free"]);
+  assert.ok(!off.tabIds.includes("copilot"));
+});
+
+test("every tab the panel can open is named: Overview, the strip, the list, what is in it, and Other", () => {
+  const model = build(moreDoc(), morePrefs()).window.VM;
+  assert.deepEqual([...model.tabIds], ["overview", "claude", "codex", "more", "copilot", "openrouter-free", "other"]);
+  assert.equal(model.tabTitle("more"), "More");
+});
+
+test("the strip's More tick follows the tightest tab inside it", () => {
+  const model = build(moreDoc(), morePrefs()).window.VM;
+  assert.equal(model.moreRow.used, 37);
+});
+
+test("used-up notices ride the glance for the clients that announce them; the panel's alert tile shows only the automatic-use line", () => {
+  const doc = heldGlance(100, 1);
+  doc.notices = [{ kind: "used_up", id: "claude/weekly/x", text: "Claude weekly used up · 🎟️ 1 reset" },
+                 { kind: "auto_reset", text: "Used the weekly reset automatically", at: "2026-11-28T10:00:00Z" }];
+  const html = render(build(doc), "overview", ["alert"]);
+  assert.match(html, /Used the weekly reset automatically/);
+  assert.doesNotMatch(html, /weekly used up ·/);
+});
+
+test("Crossfeed Chat has its own colour mark, light and dark, not the chat bubble", () => {
+  const context = build(moreDoc(), morePrefs({ more_tabs: [] }));
+  const model = context.window.VM;
+  assert.equal(model.tabs["chatgpt-work"], undefined);                 // no reading in this document
+  const doc = glance(); doc.pools.push({ pool: "chatgpt-work", label: "Crossfeed Chat", measured: true, used_percent: 20,
+    limits: [{ name: "weekly", title: "Weekly", minutes: 10080, used_percent: 20, active: true, resets: "Thu" }] });
+  const chat = build(doc, morePrefs({ more_tabs: [], tabs: ["overview", "claude", "chatgpt-work", "other"] }));
+  const lightHtml = vm.runInContext('window.renderPanel("B","chatgpt-work","light",{order:[]})', chat);
+  const darkHtml = vm.runInContext('window.renderPanel("B","chatgpt-work","dark",{order:[]})', chat);
+  assert.match(lightHtml, /stroke="#14130F"/);
+  assert.match(darkHtml, /stroke="#E9E6DF"/);
+  assert.doesNotMatch(lightHtml + darkHtml, /M5 3h14a3 3 0 013 3v9/);  // the placeholder bubble
+  const logos = vm.runInContext("window.LOGOS", chat);
+  assert.match(logos.chat, /#C4552A/);
+  assert.match(logos["chat-dark"], /#141311/);
 });

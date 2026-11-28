@@ -17,6 +17,7 @@
     updown: '<svg viewBox="0 0 10 12" width="8" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5L5 2l2.5 2.5M2.5 7.5L5 10l2.5-2.5"/></svg>',
     grid: '<svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="5.5" height="5.5" rx="1.4"/><rect x="10" y="2.5" width="5.5" height="5.5" rx="1.4"/><rect x="2.5" y="10" width="5.5" height="5.5" rx="1.4"/><rect x="10" y="10" width="5.5" height="5.5" rx="1.4"/></svg>',
     dots: '<svg viewBox="0 0 18 18" width="17" height="17" fill="currentColor"><circle cx="4" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="14" cy="9" r="1.6"/></svg>',
+    plus: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
     grip: '<svg viewBox="0 0 6 10" width="6" height="10" fill="currentColor"><circle cx="1" cy="1" r="1"/><circle cx="5" cy="1" r="1"/><circle cx="1" cy="5" r="1"/><circle cx="5" cy="5" r="1"/><circle cx="1" cy="9" r="1"/><circle cx="5" cy="9" r="1"/></svg>',
   };
   // The Castor theme toggle (theme-toggle.html): one drawing per choice; the icon shows the choice, never the resolution.
@@ -27,10 +28,15 @@
   };
   const THEME_NEXT = { system: "light", light: "dark", dark: "system" };
   let APPEARANCE = "system";
-  const logo = (name, size) => name && L[name] ? `<span class="logo" style="width:${size}px;height:${size}px">${L[name]}</span>` : "";
+  // Crossfeed Chat's own mark is a colour logo with a light and a dark drawing; the panel's theme picks one.
+  let THEME = "light";
+  const themed = (name) => (name === "chat" && THEME === "dark" ? "chat-dark" : name);
+  window.logoMarkup = (name) => (name && L[themed(name)]) || "";
+  const logo = (name, size) => name && L[name] ? `<span class="logo" style="width:${size}px;height:${size}px">${L[themed(name)]}</span>` : "";
   const NAMES = { limits: "Limits", resets: "Resets", credits: "Credits", tokens: "Tokens", policy: "Spend policy",
     links: "Links", alert: "Alert", providers: "Providers", subscriptions: "Subscriptions", other: "Other",
-    status: "Status", spend: "Spend", balance: "Balance", models: "Models", activity: "Activity" };
+    status: "Status", spend: "Spend", balance: "Balance", models: "Models", activity: "Activity", morelist: "More" };
+  const ADD_PROVIDER_HREF = "/#provider-setup";
   // Everything clickable carries its address and is a link to the keyboard: one delegated handler (panel.js) follows it.
   const hit = (href) => `data-href="${esc(href)}" role="link" tabindex="0"`;
   const sectionHref = (t) => t.pool === "antigravity-gemini" || (t.pools || []).some((p) => p.startsWith("antigravity")) ? "/#provider-antigravity" : "/#pool-" + encodeURIComponent(t.pool);
@@ -179,8 +185,22 @@
     return `<div class="alertblk line l1"><span class="verdict ${v.tone}"><i></i>${esc(v.words)}</span>${use}</div>${notes}`;
   }
   function providersBlock() {
-    if (!VM.order.length) return `<div class="q">No provider has a limit to show yet.</div>`;
-    return `<div class="olist">${VM.order.filter((id) => VM.overview[id]).map(overviewCard).join("")}</div>`;
+    // Only the Shown tabs get a card: what is In More stays out of the first view (the alert line still speaks for it).
+    const ids = VM.stripOrder.filter((id) => VM.overview[id]);
+    if (!ids.length) return `<div class="q">${VM.moreIds.length ? "Your providers are in More." : "No provider has a limit to show yet."}</div>`;
+    return `<div class="olist">${ids.map(overviewCard).join("")}</div>`;
+  }
+  // Add provider: the console's form, which opens on arrival (a quiet row, never an accent).
+  const addProvider = (cls) => `<a class="addp ${cls}" href="${ADD_PROVIDER_HREF}" data-add-provider><span class="plus">${ICON.plus}</span><span>Add provider</span></a>`;
+  // More: the tabs folded behind the strip's last tab. Each row opens its tab; a row dragged onto the strip moves it back.
+  function moreBlock() {
+    const rows = VM.moreIds.map((id) => {
+      const t = VM.tabs[id], o = VM.overview[id], r = o && o.row;
+      return `<button type="button" class="mrow" data-more-id="${esc(id)}" data-goto="${esc(id)}" title="Drag onto the tabs to show it there">${logo(t.logo, 17)}<span class="mn">${esc(t.title === "Chat" ? "Crossfeed Chat" : t.fullTitle || t.title)}</span><span class="sp"></span>${r ? `<span class="fig num ${r.hot ? "hot" : ""}">${esc(fig(r))}</span>` : `<span class="q">No reading</span>`}</button>`;
+    }).join("");
+    const others = (VM.otherPools || []).map((o) => `<button type="button" class="mrow" data-goto="other"><span class="glyph">${ICON.dots}</span><span class="mn">${esc(o.name)}</span><span class="sp"></span><span class="q num">${esc(o.note || "Not metered")}</span></button>`).join("");
+    const hint = !rows && !others ? `<div class="q mhint">Drag a tab here to tuck it away.</div>` : "";
+    return `<div class="mlist">${rows}${others}${hint}${addProvider("mrow")}</div>`;
   }
   function otherBlock() {
     return `<div class="other"><div class="t">Not metered</div><div class="q">${esc(VM.other.join(" · ") || "Nothing outside a quota pool")}</div></div>`;
@@ -219,6 +239,7 @@
       return ["alert", "providers", "subscriptions", "tokens", "links"].includes(id);
     }
     if (tabId === "other") return id === "other";
+    if (tabId === "more") return id === "morelist";
     const t = VM.tabs[tabId];
     if (!t) return false;
     if (id === "limits") return t.sections.some((s) => s.rows.length || s.note);
@@ -238,6 +259,7 @@
   const RELAY = ["chatgpt-work"];
   window.defaultTiles = (tabId) => tabId === "overview" ? ["alert", "providers", "subscriptions", "tokens", "links"]
     : tabId === "other" ? ["other"]
+    : tabId === "more" ? ["morelist"]
     : RELAY.includes(tabId) ? ["limits", "activity", "models", "status", "links"]
     : ["openrouter-free", "gemini-metered"].includes(tabId) || (VM.tabs[tabId] && VM.tabs[tabId].isApi)
       ? ["limits", "spend", "balance", "models", "activity", "status", "links"]
@@ -253,6 +275,7 @@
   };
   window.blocksFor = function (tabId, dir) {
     if (tabId === "other") return ["other"];
+    if (tabId === "more") return ["morelist"];
     const prefs = VM.prefs || {};
     const listed = window.tileList(tabId);
     const off = new Set(((prefs.hidden_tiles || {})[tabId]) || []);
@@ -277,6 +300,8 @@
       else if (id === "links") inner = linksBlock([{ label: "Usage and cost", href: "/usage" }]);
     } else if (tabId === "other") {
       inner = otherBlock();
+    } else if (tabId === "more") {
+      inner = moreBlock();
     } else {
       const t = VM.tabs[tabId];
       if (id === "limits") inner = limitsBlock(t);
@@ -297,18 +322,21 @@
       }
     }
     const kind = tabId === "overview" && id === "providers" ? " prov" : "";
-    return `<div class="blk${isHalf("B", id) ? " half" : ""}${kind}" data-block="${esc(id)}"><div class="lift">${grip(id)}<div class="inner">${inner}</div></div></div>`;
+    return `<div class="blk${isHalf("B", id) ? " half" : ""}${kind}" data-block="${esc(id)}"><div class="lift">${id === "morelist" ? "" : grip(id)}<div class="inner">${inner}</div></div></div>`;
   }
 
   // ---------- frame ----------
   function tabsHTML(sel, order) {
+    // The strip: Overview, the Shown tabs, then one More. More is the selected tab while its list or anything in it is open.
+    const inMore = sel === "more" || sel === "other" || VM.moreIds.includes(sel);
     const all = [{ id: "overview", title: "Overview", icon: "grid" },
       ...order.filter((id) => VM.tabs[id]).map((id) => ({ id, title: VM.tabs[id].title, logo: VM.tabs[id].logo })),
-      { id: "other", title: "Other", icon: "dots" }];
+      { id: "more", title: "More", icon: "dots" }];
     return `<nav class="tabs${all.length > 7 ? " dense" : ""}" role="tablist">` + all.map((t) => {
-      const on = t.id === sel, r = VM.overview[t.id] && VM.overview[t.id].row;
+      const on = t.id === "more" ? inMore : t.id === sel;
+      const r = t.id === "more" ? VM.moreRow : VM.overview[t.id] && VM.overview[t.id].row;
       const mark = t.logo ? logo(t.logo, 17) : `<span class="glyph">${ICON[t.icon]}</span>`;
-      const fixed = t.id === "overview" || t.id === "other";
+      const fixed = t.id === "overview" || t.id === "more";
       const tick = r ? `<i class="qt"><b class="${r.hot ? "hot" : ""}" style="width:${Math.max(2, MODE === "left" ? 100 - r.used : r.used)}%"></b></i>` : `<i class="qt"></i>`;
       return `<button type="button" role="tab" aria-selected="${on}" class="tab${on ? " on" : ""}${fixed ? " fixed" : ""}" data-tab-id="${esc(t.id)}"><span class="tlift">${mark}<span class="tl">${esc(t.title)}</span>${tick}</span></button>`;
     }).join("") + `</nav>`;
@@ -322,6 +350,7 @@
     if (tabId === "overview") {
       return `<header class="hd ov"><div class="line l1"><span class="name">Overview</span><span class="sp"></span>${iconBtns()}</div></header>`;
     }
+    if (tabId === "more") return `<header class="hd"><div class="line l1"><span class="name">More</span><span class="sp"></span>${iconBtns()}</div></header>`;
     if (tabId === "other") return `<header class="hd"><div class="line l1"><span class="name">Other</span><span class="sp"></span>${iconBtns()}</div><div class="line sub"><span class="q">Not metered</span></div></header>`;
     const t = VM.tabs[key || tabId];
     if (!t) return `<header class="hd"><div class="line l1"><span class="name">${esc(tabId)}</span><span class="sp"></span>${iconBtns()}</div></header>`;
@@ -333,10 +362,11 @@
   window.renderPanel = function (dir, tabId, theme, o = {}) {
     MODE = o.mode || "used";
     APPEARANCE = o.appearance || "system";
-    const tabOrder = o.tabOrder || VM.order;
+    THEME = theme === "dark" ? "dark" : "light";
+    const tabOrder = o.tabOrder || VM.stripOrder;
     const order = o.order || blocksFor(tabId, dir);
     const blocks = order.map((id) => blockHTML(dir, tabId, id, { ...o, tabOrder })).join("");
-    return `<div class="panel dir${dir} ${theme}" data-dir="${dir}" data-tab="${esc(tabId)}" data-theme="${theme}" data-mode="${MODE}">${tabsHTML(tabId, tabOrder)}<div class="body">${header(tabId, o.tabKey)}<div class="blocks" data-scope="${tabId === "overview" ? "overview" : "provider"}">${blocks}</div></div><div class="live" aria-live="polite"></div></div>`;
+    return `<div class="panel dir${dir} ${theme}" data-dir="${dir}" data-tab="${esc(tabId)}" data-theme="${theme}" data-mode="${MODE}">${tabsHTML(tabId, tabOrder)}<div class="body">${header(tabId, o.tabKey)}<div class="blocks" data-scope="${tabId === "overview" ? "overview" : "provider"}">${blocks}</div>${tabId === "overview" ? addProvider("addtile") : ""}</div><div class="live" aria-live="polite"></div></div>`;
   };
   window.blockHTML = blockHTML;
   window.ICONS = ICON;

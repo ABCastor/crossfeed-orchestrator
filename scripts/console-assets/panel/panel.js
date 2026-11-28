@@ -19,11 +19,14 @@
   const defaultTiles = (tab) => (window.defaultTiles ? window.defaultTiles(tab) : ["limits", "links"]);
   const tilesFor = (tab) => window.tileList(tab);
   const offFor = (tab) => new Set(((prefs().hidden_tiles || {})[tab]) || []);
-  const tabIds = () => {
-    const hidden = new Set(prefs().hidden_tabs || []);
-    return (window.VM.tabIds || []).filter((id) => id !== "other" && (id === "overview" || !hidden.has(id)));
+  // Every tab is Shown, In More or Off. `tabIds` is Overview and every tab that is not Off; `selectable` is everything the
+  // panel can open: those, the More list (`more`) and Other (the pools no tab names), which lives in More.
+  const tabIds = () => ["overview", ...(window.VM.placeable || [])];
+  const selectable = () => window.VM.tabIds || ["overview"];
+  const tabState = (id) => {
+    const p = prefs();
+    return (p.hidden_tabs || []).includes(id) ? "off" : (p.more_tabs || []).includes(id) ? "more" : "shown";
   };
-  const tabsWithOther = () => [...tabIds(), "other"];
 
   // ---- appearance: System follows the browser; Light and Dark override it -------------------------
   function themeOf() {
@@ -45,7 +48,7 @@
     const order = window.blocksFor(S.tab, "B");
     host.innerHTML = window.renderPanel("B", S.tab, S.theme, {
       order: S.order && S.orderTab === S.tab ? S.order : order,
-      tabOrder: S.tabOrder.length ? S.tabOrder : window.VM.order,
+      tabOrder: S.tabOrder.length ? S.tabOrder : window.VM.stripOrder,
       confirm: S.confirm, used: S.used, confirmError: S.confirmError, mode: S.mode,
       appearance: prefs().appearance || "system",
     });
@@ -68,6 +71,8 @@
         save("Tiles reordered.");
       },
       onSelect: (id) => { if (id !== S.tab) selectTab(id); },
+      onMore: (id) => setTabState(id, "more", "Moved into More."),
+      onFromMore: (id, index) => bringBack(id, index),
     });
     window.__api = api;
     bind(panel);
@@ -76,19 +81,38 @@
 
   // A tab drag changes the provider order, here and in the Overview cards (one order, two handles).
   function reorderTabs(ord) {
-    const known = new Set((prefs().tabs || []));
-    const rest = (prefs().tabs || []).filter((id) => !known.has(id) || !ord.includes(id) && id !== "overview" && id !== "other");
-    const next = ["overview", ...ord, ...rest.filter((id) => id !== "overview" && id !== "other" && !ord.includes(id)), "other"];
-    prefs().tabs = next;
+    const rest = (prefs().tabs || []).filter((id) => id !== "overview" && id !== "other" && !ord.includes(id));
+    prefs().tabs = ["overview", ...ord, ...rest, "other"];
     S.tabOrder = ord.slice();
   }
+
+  // The three states of a tab: Shown (on the strip), In More (behind its last tab), Off. One tab is in exactly one.
+  function setTabState(id, state, note, at) {
+    const p = prefs(), hidden = new Set(p.hidden_tabs || []), more = (p.more_tabs || []).filter((x) => x !== id);
+    hidden.delete(id);
+    if (state === "off") hidden.add(id);
+    if (state === "more") more.push(id);
+    if (state === "shown") {
+      // On the strip at `at` (a drop position among the shown tabs), else where its place in the order already is.
+      const strip = (window.VM.stripOrder || []).filter((x) => x !== id);
+      strip.splice(at == null ? strip.length : Math.max(0, Math.min(strip.length, at)), 0, id);
+      const rest = (p.tabs || []).filter((x) => x !== "overview" && x !== "other" && !strip.includes(x));
+      p.tabs = ["overview", ...strip, ...rest, "other"];
+    }
+    p.hidden_tabs = [...hidden];
+    p.more_tabs = more;
+    if (state === "off" && S.tab === id) S.tab = "overview";
+    if (S.settings) persist(note || "Saved.", `[data-tab-state="${id}"][data-state="${state}"]`);
+    else { rebuild(); S.order = null; S.orderTab = null; render(); save(note || "Saved.", true); }
+  }
+  // A row dragged out of the More list onto the strip.
+  function bringBack(id, index) { setTabState(id, "shown", "Moved back to the tabs.", index); }
 
   function selectTab(id) {
     S.tab = id;
     S.confirm = null; S.confirmError = null; closeMenu();
     location.hash = "#tab=" + encodeURIComponent(id);
-    prefs().last_tab = id;
-    change({ last_tab: id });
+    if (id !== "more") { prefs().last_tab = id; change({ last_tab: id }); }   // the list is a place to pass through, never one to reopen on
     render();
   }
 
@@ -268,9 +292,9 @@
   }
 
   // ---- settings: General, Menu bar, Tiles, Budgets. Every control saves as it is touched. -----------
-  const PAGES = [["general", "General"], ["menubar", "Menu bar"], ["tiles", "Tiles"], ["budgets", "Budgets"]];
+  const PAGES = [["general", "General"], ["menubar", "Menu bar"], ["tabs", "Tabs"], ["tiles", "Tiles"], ["budgets", "Budgets"]];
   function openSettings(page) {
-    const tab = S.tab === "other" ? "overview" : S.tab;
+    const tab = S.tab === "other" || S.tab === "more" ? "overview" : S.tab;
     S.settings = { tab, page: page || (S.settings && S.settings.page) || "general", note: null, error: false };
     location.hash = "#settings";
     renderSheet(true);
@@ -279,7 +303,7 @@
   }
 
   function settingTabs() {
-    return ["overview", ...tabIds().filter((id) => id !== "overview"), ...(window.VM.other.length ? ["other"] : [])];
+    return [...tabIds(), ...(window.VM.other.length ? ["other"] : [])];
   }
 
   const seg = (name, value, choices, label) => `<div class="seg2" role="group" aria-label="${escAttr(label)}">${choices.map(([id, text]) =>
@@ -289,13 +313,26 @@
   // Off, 1, 5 and 15 minutes; a value another writer saved (up to a day) is shown too, so the row never lies.
   const everyChoices = (current) => [[0, "Off"], [1, "1 min"], [5, "5 min"], [15, "15 min"]]
     .concat([0, 1, 5, 15].includes(current) || current == null ? [] : [[current, current >= 60 && current % 60 === 0 ? `${current / 60} h` : `${current} min`]]);
+  const LIMIT_HINT = {
+    notify: "A notification says when a limit is used up, and what can help: a held reset or credits.",
+    quiet: "No notification when a limit runs low or out. The panel still shows everything.",
+    auto: "Uses a held reset by itself when a limit is used up and its own reset is that far away. Otherwise it notifies.",
+  };
+  // The policy as the preferences hold it, with the same defaults the file fills.
+  function limitPolicy() {
+    const raw = prefs().limit_policy || {};
+    const hours = Number.isInteger(raw.min_hours) && raw.min_hours >= 1 && raw.min_hours <= 168 ? raw.min_hours : 12;
+    return { ...raw, mode: ["notify", "quiet", "auto"].includes(raw.mode) ? raw.mode : "notify", min_hours: hours };
+  }
+  const stepHours = (hours, direction) => direction > 0 ? (hours < 24 ? hours + 1 : Math.min(168, hours + 12)) : (hours <= 24 ? Math.max(1, hours - 1) : Math.max(24, hours - 12));
   function generalPage() {
-    const p = prefs(), r = p.refresh || {}, open = p.open_on || "last";
+    const p = prefs(), r = p.refresh || {}, open = p.open_on || "last", limit = limitPolicy();
     const opens = [["last", "Last used"], ["overview", "Overview"], ...tabIds().filter((id) => id !== "overview").map((id) => [id, window.VM.tabTitle(id)])];
     return field("Appearance", seg("appearance", p.appearance || "system", [["system", "System"], ["light", "Light"], ["dark", "Dark"]], "Appearance"))
       + field("Show", seg("show", S.mode, [["used", "Used"], ["left", "Left"]], "Show used or left"))
-      + field("Resets", seg("auto_use_resets", p.auto_use_resets === "when_used_up" ? "when_used_up" : "off", [["off", "Ask first"], ["when_used_up", "Use when used up"]], "Resets"),
-        "Use when used up spends one held reset by itself when a limit is used up and its own reset is more than 12 hours away. Off asks you first.")
+      + field("When a limit runs out", seg("limit_mode", limit.mode, [["notify", "Notify"], ["quiet", "Quiet"], ["auto", "Auto"]], "When a limit runs out")
+        + (limit.mode === "auto" ? `<div class="trow stepper-row"><span class="tn">if reset is over</span><span class="stepper" role="group" aria-label="Hours the natural reset must be away"><button type="button" data-hours="-1" aria-label="Fewer hours"${limit.min_hours <= 1 ? " disabled" : ""}>−</button><output class="num" aria-live="polite">${limit.min_hours} h</output><button type="button" data-hours="1" aria-label="More hours"${limit.min_hours >= 168 ? " disabled" : ""}>+</button></span><span class="tn q">away</span></div>` : ""),
+        LIMIT_HINT[limit.mode])
       + field("Refresh", `<div class="trow"><span class="tn">When opened<span class="q"> · if older than 1 min</span></span><button type="button" data-toggle-refresh="on_open" class="${r.on_open === false ? "" : "on"}" aria-pressed="${r.on_open !== false}">${r.on_open === false ? "Off" : "On"}</button></div>
         <div class="trow"><span class="tn">Every</span>${seg("every", r.every_minutes == null ? 5 : r.every_minutes, everyChoices(r.every_minutes), "Refresh every")}</div>`)
       + field("Open on", `<select data-set-select="open_on" aria-label="Open on">${opens.map(([id, text]) => `<option value="${escAttr(id)}"${open === id ? " selected" : ""}>${esc(text)}</option>`).join("")}</select>`,
@@ -323,7 +360,6 @@
 
   function tilesPage() {
     const tab = S.settings.tab;
-    const hidden = new Set(prefs().hidden_tabs || []);
     const listed = tilesFor(tab);
     const off = offFor(tab);
     const rows = listed.map((id, index) => {
@@ -340,11 +376,21 @@
     const addable = candidateTiles(tab).filter((id) => !listed.includes(id));
     const add = addable.length ? `<div class="add">${addable.map((id) => `<button type="button" data-add="${escAttr(id)}">Add ${esc(window.tileLabel ? window.tileLabel(id) : id)}</button>`).join("")}</div>` : "";
     const picker = settingTabs().map((id) => `<button type="button" data-settings-tab="${escAttr(id)}" aria-pressed="${id === tab}">${esc(window.VM.tabTitle ? window.VM.tabTitle(id) : id)}</button>`).join("");
-    return field("Tabs", `<div class="trow"><span class="tn">Overview<span class="q"> · always shown</span></span><button type="button" class="on" aria-pressed="true" disabled>On</button></div>
-        ${tabIds().filter((id) => id !== "overview").map((id) => `<div class="trow"><span class="tn">${esc(window.VM.tabTitle(id))}</span><button type="button" data-tab-toggle="${escAttr(id)}" class="${hidden.has(id) ? "" : "on"}" aria-pressed="${!hidden.has(id)}">${hidden.has(id) ? "Off" : "On"}</button></div>`).join("")}
-        ${[...hidden].filter((id) => id !== "other").map((id) => `<div class="trow"><span class="tn">${esc(window.VM.tabTitle(id))}</span><button type="button" data-tab-toggle="${escAttr(id)}" aria-pressed="false">Off</button></div>`).join("")}
-        <div class="trow"><span class="tn">Other<span class="q"> · always shown</span></span><button type="button" class="on" aria-pressed="true" disabled>On</button></div>`)
-      + field("Tiles on this tab", `<div class="tabs2" role="group" aria-label="Tab to edit">${picker}</div>${rows}${add}`);
+    return field("Tiles on this tab", `<div class="tabs2" role="group" aria-label="Tab to edit">${picker}</div>${rows}${add}`);
+  }
+
+  // Every tab is Shown on the strip, In More behind its last tab, or Off.
+  function tabsPage() {
+    const hidden = new Set(prefs().hidden_tabs || []);
+    const states = [["shown", "Shown"], ["more", "In More"], ["off", "Off"]];
+    const stateRow = (id) => `<div class="trow" data-tab-row="${escAttr(id)}"><span class="tn">${esc(window.VM.tabTitle(id))}</span><div class="seg2" role="group" aria-label="${escAttr(window.VM.tabTitle(id))} tab">${states.map(([state, text]) =>
+      `<button type="button" data-tab-state="${escAttr(id)}" data-state="${state}" aria-pressed="${tabState(id) === state}">${text}</button>`).join("")}</div></div>`;
+    const placed = new Set(window.VM.placeable || []);
+    const offIds = [...hidden].filter((id) => !placed.has(id) && id !== "other");
+    return field("Tabs", `<div class="trow"><span class="tn">Overview<span class="q"> · always shown</span></span></div>
+        ${[...(window.VM.placeable || []), ...offIds].map(stateRow).join("")}
+        <div class="trow"><span class="tn">Other<span class="q"> · in More</span></span></div>`,
+      "Drag a tab onto More to tuck it away, or a row out of the More list to bring it back.");
   }
 
   function budgetsPage() {
@@ -363,7 +409,7 @@
     if (!S.settings && !force) { sheetHost.innerHTML = ""; return; }
     if (!S.settings) { sheetHost.innerHTML = ""; return; }
     const page = S.settings.page;
-    const body = page === "menubar" ? menubarPage() : page === "tiles" ? tilesPage() : page === "budgets" ? budgetsPage() : generalPage();
+    const body = page === "menubar" ? menubarPage() : page === "tabs" ? tabsPage() : page === "tiles" ? tilesPage() : page === "budgets" ? budgetsPage() : generalPage();
     const chips = PAGES.map(([id, text]) => `<button type="button" data-page="${id}" aria-pressed="${id === page}">${text}</button>`).join("");
     sheetHost.innerHTML = `<section class="sheet ${S.theme}" id="settings" aria-label="Settings" data-sheetpage="${page}">
       <h2>Settings</h2>
@@ -385,13 +431,11 @@
       prefs().refresh = r;
       persist("Saved.", '[data-toggle-refresh]');
     });
-    on("[data-tab-toggle]", (el) => {
-      const id = el.dataset.tabToggle, hiddenTabs = new Set(prefs().hidden_tabs || []);
-      if (hiddenTabs.has(id)) hiddenTabs.delete(id); else hiddenTabs.add(id);
-      prefs().hidden_tabs = [...hiddenTabs];
-      rebuild();
-      if (S.tab === id && hiddenTabs.has(id)) S.tab = "overview";
-      persist("Saved.", `[data-tab-toggle="${id}"]`);
+    on("[data-tab-state]", (el) => setTabState(el.dataset.tabState, el.dataset.state));
+    on("[data-hours]", (el) => {
+      const limit = limitPolicy();
+      prefs().limit_policy = { ...limit, min_hours: stepHours(limit.min_hours, Number(el.dataset.hours)) };
+      persist("Saved.", `[data-hours="${el.dataset.hours}"]`);
     });
     on("[data-toggle]", (el) => {
       const id = el.dataset.toggle, set = offFor(S.settings.tab);
@@ -439,7 +483,7 @@
       // The console's own pages keep their theme in this browser under the same three words: follow the choice.
       try { window.localStorage.setItem("crossfeed-theme", value); } catch (error) { /* a browser that keeps nothing */ }
     }
-    else if (name === "auto_use_resets") p.auto_use_resets = value === "when_used_up" ? "when_used_up" : "off";
+    else if (name === "limit_mode") p.limit_policy = { ...limitPolicy(), mode: ["notify", "quiet", "auto"].includes(value) ? value : "notify" };
     else if (name === "show") { p.show = value; S.mode = value; window.setMode(value); }
     else if (name === "every") p.refresh = { on_open: true, ...(p.refresh || {}), every_minutes: Number(value) };
     else if (name === "open_on") p.open_on = value;
@@ -457,7 +501,7 @@
   function rebuild() {
     window.PREFS = S.prefs;
     window.buildModel(window.GLANCE, S.prefs);
-    S.tabOrder = window.VM.order.slice();
+    S.tabOrder = window.VM.stripOrder.slice();
   }
   function persist(note, focus) {
     rebuild();
@@ -528,10 +572,10 @@
     S.prefs = window.PREFS;
     S.mode = S.prefs.show === "left" ? "left" : "used";
     window.setMode(S.mode);
-    S.tabOrder = window.VM.order.slice();
+    S.tabOrder = window.VM.stripOrder.slice();
     S.order = null; S.orderTab = null;
     S.refreshedAt = data.refreshed_at ? Date.parse(data.refreshed_at) : null;
-    if (!tabsWithOther().includes(S.tab)) S.tab = "overview";
+    if (!selectable().includes(S.tab)) S.tab = "overview";
   }
 
   async function reload() {
@@ -575,7 +619,7 @@
   // The tab to show: the one the link names, else where the operator chose to open (the last one used, or a fixed one).
   function startTab() {
     const hash = new URLSearchParams(location.hash.replace(/^#/, ""));
-    const allowed = tabsWithOther();
+    const allowed = selectable();
     const named = hash.get("tab");
     if (named && allowed.includes(named)) return named;
     const open = prefs().open_on || "last";
@@ -583,10 +627,18 @@
     return allowed.includes(wanted) ? wanted : "overview";
   }
 
+  // `use=<key>` (a "Use" button on a used-up notification) opens that reset's own confirmation on its tab; it never spends it.
+  function applyUse(hash) {
+    const key = hash.get("use");
+    const resets = (window.VM.tabs[S.tab] || {}).resets || [];
+    S.confirm = key && resets.some((row) => row.key === key) ? key : null;
+    S.used = null; S.confirmError = null;
+  }
   function readHash() {
     const hash = new URLSearchParams(location.hash.replace(/^#/, ""));
     if (hash.get("settings") !== null) { openSettings(); return; }
     S.tab = startTab();
+    applyUse(hash);
   }
 
   // Escape and the header buttons are one place, so a keyboard user never gets stuck.
@@ -603,8 +655,9 @@
     }
     if (S.settings) { S.settings = null; renderSheet(true); }
     const tab = hash.get("tab");
-    if (tab && tabsWithOther().includes(tab) && tab !== S.tab) {
+    if (tab && selectable().includes(tab) && (tab !== S.tab || hash.get("use"))) {
       S.tab = tab; S.confirm = null; S.confirmError = null;
+      applyUse(hash);
       render();
     }
   });

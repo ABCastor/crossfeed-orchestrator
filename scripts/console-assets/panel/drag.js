@@ -96,7 +96,7 @@
     function local(e) { const r = box.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
     box.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || drag) return;
-      const blk = e.target.closest(".blk"); if (!blk || blk.dataset.block === "other") return;
+      const blk = e.target.closest(".blk"); if (!blk || blk.dataset.block === "other" || blk.dataset.block === "morelist") return;
       if (e.target.closest("button:not(.grip), a, .segc, .popup")) return;
       press = { id: blk.dataset.block, p0: local(e), pid: e.pointerId };
     });
@@ -160,7 +160,7 @@
       setTimeout(() => document.addEventListener("pointerdown", function off(ev) { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener("pointerdown", off); } }), 0);
     }
     box.addEventListener("contextmenu", (e) => {
-      const blk = e.target.closest(".blk"); if (!blk || blk.dataset.block === "other") return; e.preventDefault();
+      const blk = e.target.closest(".blk"); if (!blk || blk.dataset.block === "other" || blk.dataset.block === "morelist") return; e.preventDefault();
       const id = blk.dataset.block, i = order.indexOf(id);
       menu(e.clientX, e.clientY, [
         { t: "Move up", off: i === 0, f: () => keyMove(id, i - 1) }, { t: "Move down", off: i === order.length - 1, f: () => keyMove(id, i + 1) },
@@ -172,7 +172,9 @@
     // ================= tabs =================
     const nav = panel.querySelector(".tabs");
     const tels = {}; for (const t of nav.querySelectorAll(".tab")) tels[t.dataset.tabId] = t;
-    let torder = [...nav.querySelectorAll(".tab")].map((t) => t.dataset.tabId).filter((id) => id !== "overview" && id !== "other");
+    // Overview stays first and More stays last; the tabs between them are the operator's order. A tab dropped on
+    // More goes into its list (opts.onMore), and a row dragged out of the list onto the strip comes back (opts.onFromMore).
+    let torder = [...nav.querySelectorAll(".tab")].map((t) => t.dataset.tabId).filter((id) => id !== "overview" && id !== "more");
     const TW = {};
     (function measureTabs() {
       const total = panel.clientWidth - 12, gap = 2, ids = Object.keys(tels);
@@ -182,7 +184,7 @@
     })();
     function tview(ord) {
       const out = {}; let x = 6;
-      for (const id of ["overview", ...ord, "other"]) { out[id] = { x, y: 8, w: TW[id], h: 44 }; x += TW[id] + 2; }
+      for (const id of ["overview", ...ord, "more"]) { if (!TW[id]) continue; out[id] = { x, y: 8, w: TW[id], h: 44 }; x += TW[id] + 2; }
       return out;
     }
     function tpaint(nodes) { for (const id in tels) { const n = nodes[id]; tels[id].style.transform = `translateX(${n.x}px)`; tels[id].style.width = n.w + "px"; } }
@@ -193,6 +195,9 @@
       const i = torder.indexOf(id); live.textContent = `${tels[id].textContent.trim()} tab moved to position ${i + 2}.`; log(`${how}: tabs ${torder.join(" · ")}`);
     }
     let tpress = null, tdrag = null, tnear = -1;
+    // Over More: the pointer is inside its tab, so releasing there files the tab in the More list.
+    const overMore = (x) => { const m = tview(torder).more; return !!m && x >= m.x && x <= m.x + m.w; };
+    const markMore = (on) => { if (tels.more) tels.more.classList.toggle("drop", !!on); };
     const tlocal = (e) => { const r = nav.getBoundingClientRect(); return { x: e.clientX - r.left, y: 8 }; };
     nav.addEventListener("pointerdown", (e) => { const t = e.target.closest(".tab"); if (!t || e.button !== 0) return; tpress = { id: t.dataset.tabId, p0: tlocal(e), pid: e.pointerId, fixed: t.classList.contains("fixed") }; });
     nav.addEventListener("pointermove", (e) => {
@@ -205,14 +210,20 @@
           paint: (nodes, st, info) => { tpaint(nodes); tcur = nodes; if (info.nearIdx !== tnear) { if (tnear !== -1) { log("tick: tab order changes"); opts.onTick && opts.onTick(); } tnear = info.nearIdx; live.textContent = `Release: ${tels[id].textContent.trim()} goes to position ${st.indexOf(id) + 2}`; } } }) };
         log(`lift tab ${id}`);
       }
-      tdrag.eng.move(tlocal(e));
+      const at = tlocal(e);
+      tdrag.eng.move(at);
+      tdrag.toMore = overMore(at.x); markMore(tdrag.toMore);
+      if (tdrag.toMore) live.textContent = `Release: ${tels[tdrag.id].textContent.trim()} goes into More`;
     });
     function tfinish(cancel) {
       if (!tdrag) { const p = tpress; tpress = null; if (p && !cancel && opts.onSelect) opts.onSelect(p.id); return; }
-      const { id, from } = tdrag, A = tdrag.eng.last().nodes, next = cancel ? from : tdrag.eng.end();
-      tels[id].classList.remove("lifted"); panel.classList.remove("dragging");
-      if (cancel) { live.textContent = "Move cancelled."; log("cancel tab"); } else tcommit(next, id, "drop");
+      const { id, from } = tdrag, A = tdrag.eng.last().nodes, toMore = !cancel && tdrag.toMore, next = cancel || toMore ? from : tdrag.eng.end();
+      tels[id].classList.remove("lifted"); panel.classList.remove("dragging"); markMore(false);
+      if (cancel) { live.textContent = "Move cancelled."; log("cancel tab"); }
+      else if (toMore) { live.textContent = `${tels[id].textContent.trim()} moved into More.`; log(`drop: ${id} into More`); }
+      else tcommit(next, id, "drop");
       tcur = tview(next); tdrag = null; tpress = null; tsettle(A, tcur);
+      if (toMore && opts.onMore) opts.onMore(id);
     }
     nav.addEventListener("pointerup", () => tfinish(false));
     nav.addEventListener("pointercancel", () => tfinish(true));
@@ -229,8 +240,51 @@
       const t = e.target.closest(".tab"); if (!t || t.classList.contains("fixed")) return; e.preventDefault();
       const id = t.dataset.tabId, i = torder.indexOf(id);
       const mv = (k) => { const next = moveTo(torder, id, k), A = tcur; tcur = tview(next); tcommit(next, id, "menu"); tsettle(A, tcur); };
-      menu(e.clientX, e.clientY, [{ t: "Move left", off: i === 0, f: () => mv(i - 1) }, { t: "Move right", off: i === torder.length - 1, f: () => mv(i + 1) }]);
+      menu(e.clientX, e.clientY, [{ t: "Move left", off: i === 0, f: () => mv(i - 1) }, { t: "Move right", off: i === torder.length - 1, f: () => mv(i + 1) }, "-",
+        { t: "Move to More", off: !opts.onMore, f: () => opts.onMore && opts.onMore(id) }]);
     });
+
+    // ================= More list: a row dragged onto the strip comes back to it =================
+    // The row follows the pointer; over the strip the tabs open a gap where it would land, and releasing there calls
+    // opts.onFromMore(id, index). Anywhere else the row settles back. A press without a drag stays a click (opens the tab).
+    let mpress = null, mdrag = null;
+    const stripIndex = (x) => { let k = 0; for (const id of torder) { const n = tview(torder)[id]; if (x > n.x + n.w / 2) k++; } return k; };
+    const navBox = () => nav.getBoundingClientRect();
+    box.addEventListener("pointerdown", (e) => {
+      const row = e.button === 0 && e.target.closest && e.target.closest(".mrow[data-more-id]");
+      if (!row) return;
+      mpress = { id: row.dataset.moreId, row, x0: e.clientX, y0: e.clientY, pid: e.pointerId };
+    });
+    box.addEventListener("pointermove", (e) => {
+      if (!mpress) return;
+      if (!mdrag) {
+        if (Math.hypot(e.clientX - mpress.x0, e.clientY - mpress.y0) < M.slop) return;
+        mdrag = { id: mpress.id, row: mpress.row, over: false, index: 0 };
+        try { box.setPointerCapture(mpress.pid); } catch (error) { /* a scripted drag has no pointer to capture */ }
+        mpress.row.classList.add("mlifted"); panel.classList.add("dragging");
+      }
+      mdrag.row.style.transform = `translate(${e.clientX - mpress.x0}px, ${e.clientY - mpress.y0}px)`;
+      const r = navBox(), over = e.clientY <= r.bottom && e.clientY >= r.top - 10 && e.clientX >= r.left && e.clientX <= r.right;
+      mdrag.over = over; nav.classList.toggle("dropin", over);
+      mdrag.index = over ? stripIndex(e.clientX - r.left) : 0;
+      if (over) live.textContent = `Release: ${mdrag.row.textContent.trim()} goes to position ${mdrag.index + 2}`;
+    });
+    function mfinish(cancel) {
+      if (!mpress) return;
+      const press = mpress, drag = mdrag; mpress = null; mdrag = null;
+      if (!drag) return;
+      press.row.classList.remove("mlifted"); press.row.style.transform = ""; panel.classList.remove("dragging"); nav.classList.remove("dropin");
+      // The click that follows a drag must not open the tab.
+      const swallow = (ev) => { ev.preventDefault(); ev.stopImmediatePropagation(); };
+      press.row.addEventListener("click", swallow, true);
+      setTimeout(() => press.row.removeEventListener("click", swallow, true), 80);
+      if (!cancel && drag.over && opts.onFromMore) { live.textContent = `${press.row.textContent.trim()} moved to the tabs.`; opts.onFromMore(drag.id, drag.index); }
+      else live.textContent = cancel ? "Move cancelled." : "Not moved.";
+    }
+    box.addEventListener("pointerup", () => mfinish(false));
+    box.addEventListener("pointercancel", () => mfinish(true));
+    box.addEventListener("lostpointercapture", () => { if (mdrag) mfinish(true); });
+    panel.addEventListener("keydown", (e) => { if (e.key === "Escape" && mdrag) { e.preventDefault(); mfinish(true); } });
 
     // ================= scripted drags (renders, film strip, tests) =================
     const api = {
@@ -241,6 +295,7 @@
       release() { finish(false); }, cancel() { finish(true); },
       tabDragBy(id, dx) { if (!tdrag) { const n = tcur[id]; tpress = { id, p0: { x: n.x + 10, y: 8 }, fixed: false }; nav.setPointerCapture = () => {}; tels[id].classList.add("lifted"); const states = torder.map((_, k) => moveTo(torder, id, k)); tdrag = { id, from: torder, eng: D2.begin({ from: torder, view: tview, spec: D2.closest(states), id, anchor: (n) => ({ x: n.x, y: n.y }), axis: "x", float: (x) => x === id, p0: tpress.p0, paint: (nodes) => { tpaint(nodes); tcur = nodes; } }) }; } tdrag.eng.move({ x: tpress.p0.x + dx, y: 8 }); },
       tabRelease() { tfinish(false); },
+      moreHit: overMore,
       setOrder(next) { if (same(next, order)) return; const A = current; order = next.slice(); current = view(order); settle(A, current); },
       setTabOrder(next) { if (same(next, torder)) return; const A = tcur; torder = next.slice(); tcur = tview(torder); tsettle(A, tcur); },
       relayout() { const A = current; measure(); const B = view(order); current = B; settle(A, B); },

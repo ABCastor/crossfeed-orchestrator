@@ -194,16 +194,17 @@ class AutoUseTests(unittest.TestCase):
         return {"claude": {"available": True, "windows": windows,
                            "resets": [grant(("weekly",))] if resets is None else resets}}
 
-    def run_auto(self, reading, mode="when_used_up", at=NOW, claim=None):
-        return fleetctl.auto_use_resets(self.state, reading, now=at, prefs={"auto_use_resets": mode},
+    def run_auto(self, reading, mode="auto", at=NOW, claim=None, hours=12):
+        return fleetctl.auto_use_resets(self.state, reading, now=at, prefs={"limit_policy": {"mode": mode, "min_hours": hours}},
                                         claim=claim or self.claim())
 
     # BR-QUOTA-006
     def test_off_is_the_default_and_spends_nothing(self):
-        self.assertEqual(panel_prefs.normalize({})["auto_use_resets"], "off")
-        self.assertEqual(self.run_auto(self.reading(), mode="off"), [])
-        self.assertEqual(panel_prefs.normalize({"auto_use_resets": "always"})["auto_use_resets"], "off")
-        self.assertEqual(panel_prefs.normalize({"auto_use_resets": "when_used_up"})["auto_use_resets"], "when_used_up")
+        self.assertEqual(panel_prefs.normalize({})["limit_policy"]["mode"], "notify")
+        self.assertEqual(self.run_auto(self.reading(), mode="notify"), [])
+        self.assertEqual(self.run_auto(self.reading(), mode="quiet"), [])
+        self.assertEqual(panel_prefs.normalize({"limit_policy": {"mode": "always"}})["limit_policy"]["mode"], "notify")
+        self.assertEqual(panel_prefs.normalize({"limit_policy": {"mode": "auto"}})["limit_policy"]["mode"], "auto")
         self.assertEqual(self.calls, [])
 
     def test_a_used_up_window_far_from_its_reset_spends_exactly_one_reset_and_leaves_a_notice(self):

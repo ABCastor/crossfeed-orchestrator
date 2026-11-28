@@ -128,6 +128,15 @@ class PanelServerTests(unittest.TestCase):
         self.assertEqual(status, 303)
         self.assertEqual(headers.get("Location"), "/")
 
+    def test_the_sign_in_link_may_land_on_the_add_provider_form_and_on_no_other_fragment(self):
+        # Round 13: the menu's Add provider row. The one allowed fragment opens the console's `#provider-setup` form.
+        import urllib.parse
+        for target, landing in (("/#provider-setup", "/#provider-setup"), ("/#settings", "/"), ("/#provider-setup-x", "/"),
+                                ("/panel#provider-setup", "/"), ("//evil.example/#provider-setup", "/")):
+            quoted = urllib.parse.quote(target, safe="")
+            status, _body, headers = self.request("GET", f"/login?key={self.app.login_key}&next={quoted}")
+            self.assertEqual((status, headers.get("Location")), (303, landing), target)
+
     # ---- preferences ----------------------------------------------------------------------------
     def test_saving_preferences_writes_the_same_file_fleetctl_reads(self):
         document = {"show": "left", "tiles": {"claude": ["limits", "plugin:hello-tile/bar", "links"]},

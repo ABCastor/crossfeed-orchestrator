@@ -12,7 +12,7 @@ read fills the defaults the operator has not set; nothing is invented beyond the
     {"schema": 1, "show": "used", "appearance": "system",
      "tabs": ["overview", "claude", "codex", "copilot", "antigravity", "opencode",
               "openrouter-free", "gemini-metered", "chatgpt-work", "other"],
-     "hidden_tabs": [],
+     "hidden_tabs": [], "more_tabs": ["copilot", "openrouter-free", "gemini-metered", "chatgpt-work"],
      "tiles": {"overview": ["alert", "providers", "subscriptions", "tokens", "links"],
                "claude": ["limits", "resets", "credits", "tokens", "policy", "status", "links"]},
      "hidden_tiles": {"claude": ["credits"]},
@@ -20,14 +20,20 @@ read fills the defaults the operator has not set; nothing is invented beyond the
                  "text": "window", "extra": "none", "reset": "countdown",
                  "notify_low": false, "notify_reset": false},
      "refresh": {"on_open": true, "every_minutes": 5},
-     "auto_use_resets": "off",
+     "limit_policy": {"mode": "notify", "min_hours": 12},
      "open_on": "last", "last_tab": "overview",
      "budgets": {"openrouter-free": 20},
      "tile_options": {"claude/tokens": {"metric": "tokens", "days": 14}}}
 
 `appearance` is system, light or dark; the header's theme switch and the Appearance row in Settings write the same value.
-`auto_use_resets` is `off` (ask first, the default) or `when_used_up` (BR-QUOTA-006: a held Claude limit reset is
-used on its own when its window is used up and its natural reset is far away); only the operator turns it on. `menubar` is what the menu bar item draws: its icon (the
+Every tab is Shown, In More or Off. `tabs` is the order of the tabs; `hidden_tabs` are Off; `more_tabs` (order kept)
+are the ones the strip folds behind its last "More" tab, and "other" (the pools no tab names) always lives there.
+A tab that is Off is never also In More. With no `more_tabs` key the default list applies; an empty list is kept.
+`limit_policy` is what happens when a limit runs out (BR-QUOTA-006, BR-QUOTA-007): `mode` is `notify` (the default: one
+notification naming the resets and credits that can help), `quiet` (no running-out or used-up notification) or `auto`
+(a held Claude limit reset is used on its own when its window is used up and its natural reset is more than `min_hours`
+away, 1 to 168, default 12; otherwise it notifies). Only the operator turns `auto` on. The older `auto_use_resets`
+(`when_used_up`) is read as `auto` and dropped on the next write. `menubar` is what the menu bar item draws: its icon (the
 Crossfeed mark, the logo of the provider the title is about, or none) and its text. `refresh` says
 whether opening the menu reads again when the data is older than a minute, and how often a background
 reading runs in minutes (0 is off, at most 1440). `open_on` is `last` (the tab used last, kept in `last_tab`) or a tab id.
@@ -64,8 +70,11 @@ BUILTIN_TILES = ("alert", "providers", "subscriptions", "tokens", "links", "stat
                  "spend", "balance", "models", "activity")
 APPEARANCES = ("system", "light", "dark")
 DEFAULT_APPEARANCE = "system"
-AUTO_USE_RESETS = ("off", "when_used_up")
-DEFAULT_AUTO_USE_RESETS = "off"
+LIMIT_MODES = ("notify", "quiet", "auto")
+MIN_HOURS_RANGE = (1, 168)
+DEFAULT_LIMIT_POLICY = {"mode": "notify", "min_hours": 12}
+# Tabs the strip folds behind "More" until the operator chooses otherwise (the old "Other" pools live there too).
+DEFAULT_MORE_TABS = ["copilot", *API_TABS]
 MENUBAR_ICONS = ("crossfeed", "provider", "none")
 MENUBAR_TEXTS = ("full", "window", "number", "none")
 MENUBAR_EXTRAS = ("none", "reset", "pace", "cost")
@@ -136,6 +145,24 @@ def _tab_list(value: Any) -> list[str]:
             tab = _tab(item)
             if tab and tab not in out:
                 out.append(tab)
+    return out
+
+
+def limit_policy(doc: Any) -> dict[str, Any]:
+    """What happens when a limit runs out: mode and the hours that make an automatic reset worth it.
+
+    Reads a whole document, so the older `auto_use_resets: when_used_up` still means `auto` until the next write
+    drops it. Unknown keys inside the block are kept, as in `menubar`.
+    """
+    given = doc.get("limit_policy") if isinstance(doc, dict) and isinstance(doc.get("limit_policy"), dict) else {}
+    out: dict[str, Any] = dict(given)
+    mode = given.get("mode")
+    if mode not in LIMIT_MODES:
+        mode = "auto" if isinstance(doc, dict) and doc.get("auto_use_resets") == "when_used_up" else DEFAULT_LIMIT_POLICY["mode"]
+    hours = given.get("min_hours")
+    low, high = MIN_HOURS_RANGE
+    out["mode"] = mode
+    out["min_hours"] = hours if type(hours) is int and low <= hours <= high else DEFAULT_LIMIT_POLICY["min_hours"]
     return out
 
 
@@ -223,6 +250,10 @@ def normalize(doc: Any, *, keep_unknown: bool = True) -> dict[str, Any]:
 
     hidden = [tab for tab in _tab_list(doc.get("hidden_tabs")) if tab in tabs and tab != "overview"]
     out["hidden_tabs"] = hidden
+    # In More: a listed tab that is not Overview, not "other" (always in More) and not Off.
+    more_source = DEFAULT_MORE_TABS if "more_tabs" not in doc else doc.get("more_tabs")
+    out["more_tabs"] = [tab for tab in _tab_list(more_source)
+                        if tab in tabs and tab not in ("overview", "other") and tab not in hidden]
 
     tiles: dict[str, list[str]] = {}
     raw_tiles = doc.get("tiles") if isinstance(doc.get("tiles"), dict) else {}
@@ -247,7 +278,8 @@ def normalize(doc: Any, *, keep_unknown: bool = True) -> dict[str, Any]:
     out["hidden_tiles"] = hidden_tiles
 
     out["appearance"] = doc.get("appearance") if doc.get("appearance") in APPEARANCES else DEFAULT_APPEARANCE
-    out["auto_use_resets"] = doc.get("auto_use_resets") if doc.get("auto_use_resets") in AUTO_USE_RESETS else DEFAULT_AUTO_USE_RESETS
+    out.pop("auto_use_resets", None)  # replaced by limit_policy; the migration is in limit_policy()
+    out["limit_policy"] = limit_policy(doc)
     out["menubar"] = _menubar(doc.get("menubar"))
     out["refresh"] = _refresh(doc.get("refresh"))
     open_on = doc.get("open_on")
@@ -308,12 +340,14 @@ def apply_change(doc: dict[str, Any], change: dict[str, Any]) -> dict[str, Any]:
     wants to move one thing (a reorder, a toggle) and cannot race another writer's edit.
     """
     merged = dict(doc)
-    for key in ("show", "tabs", "hidden_tabs", "tiles", "hidden_tiles", "appearance", "menubar", "refresh",
-                "auto_use_resets", "open_on", "last_tab", "budgets", "tile_options"):
+    if "auto_use_resets" in change and "limit_policy" not in change:  # an older writer's one-word choice
+        change = {**change, "limit_policy": {"mode": "auto" if change["auto_use_resets"] == "when_used_up" else "notify"}}
+    for key in ("show", "tabs", "hidden_tabs", "more_tabs", "tiles", "hidden_tiles", "appearance", "menubar", "refresh",
+                "limit_policy", "open_on", "last_tab", "budgets", "tile_options"):
         if key not in change:
             continue
         value = change[key]
-        if key in ("tiles", "hidden_tiles", "menubar", "refresh", "budgets", "tile_options") \
+        if key in ("tiles", "hidden_tiles", "menubar", "refresh", "limit_policy", "budgets", "tile_options") \
                 and isinstance(value, dict) and isinstance(merged.get(key), dict):
             merged[key] = {**merged[key], **value}
         else:

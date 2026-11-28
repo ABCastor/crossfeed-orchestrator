@@ -67,6 +67,8 @@ type snapshot struct {
 	Title  string `json:"title"`
 	Pools  []pool `json:"pools"`
 	Spend  *spend `json:"subscription_spend"`
+	// Notices carry the used-up windows to announce (notify.go) beside the automatic-use line.
+	Notices []glanceNotice `json:"notices"`
 	// Bar is the same document read again for the menu bar title, which needs the numbers as fractions.
 	Bar barView `json:"-"`
 }
@@ -509,6 +511,9 @@ func (menu *menu) run(ctx context.Context, c config) {
 			}
 		}()
 	}
+	// Used-up windows are announced through the desktop's notification service when there is one (notify.go).
+	var told announcer
+	notifier := newSender(open)
 	refresh()
 	poll() // the first reading on start-up: a fresh install has nothing cached yet
 	ticker := time.NewTicker(time.Minute)
@@ -554,6 +559,7 @@ func (menu *menu) run(ctx context.Context, c config) {
 			}
 			setTitle(barTitle(u.data.Bar, prefs.Menubar, time.Now()))
 			menu.paint(menuRows(u.data))
+			announce(&told, notifier, u.data.Notices, prefs)
 		}
 	}
 }
