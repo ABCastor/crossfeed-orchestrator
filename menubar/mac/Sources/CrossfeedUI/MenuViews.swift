@@ -443,9 +443,17 @@ struct OverviewPageView: View {
         }
     }
 
+    /// Cards only for tabs in the strip; the alert line still weighs tabs In More, so bad news is never hidden.
+    func overviewPage() -> OverviewPage {
+        let visible = state.shownTabs.map(\.id).filter { $0 != Presenter.overviewID && $0 != "other" }
+        var page = presenter.overviewPage(order: visible.filter { state.panel.placement(of: $0) == .shown },
+                                          show: state.panel.show)
+        page.alert = presenter.overviewPage(order: visible, show: state.panel.show).alert
+        return page
+    }
+
     var body: some View {
-        let shown = state.shownTabs.map(\.id).filter { $0 != Presenter.overviewID && $0 != "other" }
-        let page = presenter.overviewPage(order: shown, show: state.panel.show)
+        let page = overviewPage()
         let ids = orderIDs(page)
         let tiles = items(page, ids: ids)
         VStack(alignment: .leading, spacing: 0) {
