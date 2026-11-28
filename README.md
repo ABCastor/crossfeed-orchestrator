@@ -8,8 +8,6 @@ It runs each vendor's own command-line tool (Claude Code, Codex, Antigravity, Op
 
 <p><img src="docs/menu.png" width="310" alt="The Crossfeed menu: Claude 96% used with a 40% deficit against its weekly pace, Codex used up until Sunday, Copilot 0% used, Antigravity 93% used on its Gemini weekly window, OpenCode 48% used, and two metered APIs with this month's spend. The header warns that Gemini runs out in 1 hour 52 minutes."></p>
 
-> **Why I built this:** [EMANUELE'S WORDS. One short paragraph, written by him before this goes public.]
-
 ## What it does
 
 When one plan is nearly used up, the next job goes to a plan that still has room, and Crossfeed says why. Here Codex had spent its weekly allowance, so an implementation job went to Antigravity:

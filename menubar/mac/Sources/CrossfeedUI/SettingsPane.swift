@@ -242,9 +242,10 @@ struct TabsEditor: View {
                 ForEach(shown + more + other + off) { tab in
                     let place = panel.placement(of: tab.id)
                     let group = place == .shown ? shown : (place == .more ? more : [])
-                    let index = group.firstIndex { $0.id == tab.id }
-                    TabEditRow(tab: tab, placement: place,
-                               canUp: (index ?? 0) > 0, canDown: index.map { $0 + 1 < group.count } ?? false, state: state)
+                    let index: Int = group.firstIndex { $0.id == tab.id } ?? -1
+                    let canUp: Bool = index > 0
+                    let canDown: Bool = index >= 0 && index + 1 < group.count
+                    TabEditRow(tab: tab, placement: place, canUp: canUp, canDown: canDown, state: state)
                 }
             }
             .padding(.horizontal, 6).padding(.bottom, 10)

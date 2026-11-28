@@ -379,6 +379,14 @@ class NoTrace(unittest.TestCase):
             self.assertIn('no trace:', output.getvalue())
             self.assertIn('codex:', output.getvalue())
 
+    def test_transcripts_are_found_without_ripgrep(self):
+        """Most machines have no ripgrep; transcript cleanup must still see its own sessions."""
+        self.transcript(self.home / '.claude/projects/p/marked.jsonl', [{'type': 'user', 'message': {'content': MARK}}])
+        with patch.object(self.n.shutil, 'which', return_value=None):
+            row = self.census(['claude'])['surfaces']['claude']
+        self.assertEqual((row['crossfeed_total'], row['leftover']), (1, 1))
+        self.assertFalse(any(argv[0] == 'rg' for argv in self.calls))
+
     def test_marker_boundaries_meta_and_wrong_protobuf_field(self):
         self.assertTrue(self.n.marked(MARK))
         self.assertFalse(self.n.marked('owner quoted ' + MARK))

@@ -466,14 +466,32 @@ class Census:
             return
         # Fast literal prefilter, including ignored paths. Parse only hits and
         # still inspect FIRST user content rather than trusting a substring hit.
-        result = self.command(['rg', '-l', '-0', '-uuu', '-F', MARKER, '--glob', '*.jsonl', str(root)])
-        if result.returncode not in (0, 1):
-            raise CannotCheck('transcript prefilter could not run')
-        for name in result.stdout.split('\0'):
+        for name in self.marker_hits(root):
             if name:
                 path = Path(name)
                 if self.safe_path(path) and marked(first_user(path, surface)):
                     self.file_item(row, targets, [path])
+
+    def marker_hits(self, root):
+        """Transcript files under root that contain the marker: ripgrep when it is installed, else a plain scan."""
+        if shutil.which('rg'):
+            result = self.command(['rg', '-l', '-0', '-uuu', '-F', MARKER, '--glob', '*.jsonl', str(root)])
+            if result.returncode not in (0, 1):
+                raise CannotCheck('transcript prefilter could not run')
+            return result.stdout.split('\0')
+        needle = MARKER.encode()
+        hits = []
+        for dirpath, _dirs, files in os.walk(root):
+            for file in files:
+                if file.endswith('.jsonl'):
+                    path = os.path.join(dirpath, file)
+                    try:
+                        with open(path, 'rb') as handle:
+                            if needle in handle.read():
+                                hits.append(path)
+                    except OSError:
+                        continue
+        return hits
 
     def opencode(self, row, targets):
         for path in glob_checked(self.state / 'oc-homes', 'run.*'):

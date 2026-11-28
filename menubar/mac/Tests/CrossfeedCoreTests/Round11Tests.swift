@@ -198,11 +198,11 @@ final class PanelPrefsTests: XCTestCase {
     }
 
     func testTheEnvironmentChoosesTheFile() {
-        let home = URL(fileURLWithPath: "/home/someone")
-        XCTAssertEqual(PanelPrefsStore.defaultURL(environment: [:], home: home).path, "/home/someone/.config/orchestrator/panel.json")
+        let home = URL(fileURLWithPath: "/tmp/home")
+        XCTAssertEqual(PanelPrefsStore.defaultURL(environment: [:], home: home).path, "/tmp/home/.config/orchestrator/panel.json")
         XCTAssertEqual(PanelPrefsStore.defaultURL(environment: ["XDG_CONFIG_HOME": "/x"], home: home).path, "/x/orchestrator/panel.json")
         XCTAssertEqual(PanelPrefsStore.defaultURL(environment: ["XDG_CONFIG_HOME": "/x", "FLEET_PANEL_PREFS": "/y/p.json"], home: home).path, "/y/p.json")
-        XCTAssertEqual(PanelPrefsStore.defaultURL(environment: ["FLEET_PANEL_PREFS": "relative.json"], home: home).path, "/home/someone/.config/orchestrator/panel.json", "a relative override is ignored")
+        XCTAssertEqual(PanelPrefsStore.defaultURL(environment: ["FLEET_PANEL_PREFS": "relative.json"], home: home).path, "/tmp/home/.config/orchestrator/panel.json", "a relative override is ignored")
     }
 
     func testTabsKeepOtherLastAndMoveOntoEachOther() {
