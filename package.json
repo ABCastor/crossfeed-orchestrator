@@ -49,6 +49,7 @@
     "!skill/references/delegated-decisions.md",
     "docs/",
     "!docs/*.png",
+    "!docs/adr/",
     "examples/",
     "menubar/install-macos.sh",
     "BUSINESS-RULES.md",
