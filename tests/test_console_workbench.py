@@ -31,7 +31,7 @@ class WorkbenchTests(unittest.TestCase):
         roster.pop('chatgpt_gateway', None)
         roster.pop('provider_sources', None)
         # The frozen fixture predates the model-scoped Argon pool.
-        argon = json.loads((test_console.ROOT / 'examples/access-overlay.example.json').read_text())
+        argon = json.loads((test_console.ROOT / 'tests/fixtures/access-overlay.full-example.json').read_text())
         roster['quota_pools']['antigravity-argon'] = argon['quota_pools']['antigravity-argon']
         roster['model_cards'][self.model]['context_length'] = 123000
         self.overlay = self.state / 'overlay.json'

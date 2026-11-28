@@ -30,8 +30,8 @@ SCRIPTS = ROOT / "scripts"
 HOOK = SCRIPTS / "hooks" / "model-switch-guard.py"
 # The source tree ships an example roster; an installed copy of the skill tests with its fixture instead.
 EXAMPLE = next((path for path in (ROOT / "tests" / "fixtures" / "access-overlay.test.json",
-                                  ROOT / "examples" / "access-overlay.example.json") if path.exists()),
-               ROOT / "examples" / "access-overlay.example.json")
+                                  ROOT / "tests" / "fixtures" / "access-overlay.full-example.json") if path.exists()),
+               ROOT / "tests" / "fixtures" / "access-overlay.full-example.json")
 NOTICE = "Crossfeed: this run used gpt-6.1-sol, not gpt-6-astra (switched off in the console). Say gpt-6.1-sol when you report it."
 
 

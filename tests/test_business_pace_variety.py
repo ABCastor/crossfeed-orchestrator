@@ -62,7 +62,7 @@ class PaceReadingTests(unittest.TestCase):
         self.assertIsNone(fleetctl.window_pace({"used_percent": 50, "seconds_to_reset": 60}))
 
     def overview(self, runtime, roster=None):
-        roster = roster or json.loads((ROOT / "examples" / "access-overlay.example.json").read_text())
+        roster = roster or json.loads((ROOT / "tests" / "fixtures" / "access-overlay.full-example.json").read_text())
         roster.pop("provider_sources", None)
         roster.pop("chatgpt_gateway", None)
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp, mock.patch.object(fleetctl, "utc_now", return_value=NOW):
@@ -112,7 +112,7 @@ class PaceReadingTests(unittest.TestCase):
 
     # BR-SELECT-002
     def test_glance_command_prints_pace(self):
-        roster = json.loads((ROOT / "examples" / "access-overlay.example.json").read_text())
+        roster = json.loads((ROOT / "tests" / "fixtures" / "access-overlay.full-example.json").read_text())
         roster.pop("provider_sources", None)
         roster.pop("chatgpt_gateway", None)
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:

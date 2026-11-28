@@ -47,7 +47,7 @@ if [ -z "${ACCESS_OVERLAY:-}" ]; then
   jq --arg key "$TEST_ROOT/gateway-key" '
     .chatgpt_gateway.lane_template.auth.key_file = $key |
     .chatgpt_gateway.lane_template.transport.api_base = "http://127.0.0.1:1/v1"
-  ' "$SCRIPT_DIR/examples/access-overlay.example.json" >"$ACCESS_OVERLAY"
+  ' "$SCRIPT_DIR/tests/fixtures/access-overlay.full-example.json" >"$ACCESS_OVERLAY"
 fi
 chmod +x "$FIXTURE_DIR/opencode-agent.sh"
 WRAPPER="$FIXTURE_DIR/opencode-agent.sh"

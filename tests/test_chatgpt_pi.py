@@ -55,7 +55,7 @@ class PiRelayTests(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.overlay = self.root / 'overlay.json'
-        self.roster = json.loads((ROOT / 'examples/access-overlay.example.json').read_text())
+        self.roster = json.loads((ROOT / 'tests/fixtures/access-overlay.full-example.json').read_text())
         gateway = self.roster['chatgpt_gateway']
         gateway['pi_coding'] = True
         template = gateway['lane_template']

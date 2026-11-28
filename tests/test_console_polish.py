@@ -202,7 +202,7 @@ class ResearchSeatTests(unittest.TestCase):
             self.assertFalse((self.work / f'refuse-{i}/summary.tsv').exists())
 
     def test_validator_uses_saved_label_contract_for_added_gateways(self):
-        roster = json.loads((ROOT / 'examples/access-overlay.example.json').read_text())
+        roster = json.loads((ROOT / 'tests/fixtures/access-overlay.full-example.json').read_text())
         roster['provider_sources'] = {'chat': {'kind': 'crossfeed-chat'}}
         roster.pop('chatgpt_gateway')
         # Static route families use the gateway slot, so clear these unrelated rankings here.
@@ -219,7 +219,7 @@ class ResearchSeatTests(unittest.TestCase):
         self.assertEqual(result.returncode, 3, result.stderr)
 
     def test_research_profile_reserves_pro_in_every_band_and_can_exclude_openai(self):
-        example = json.loads((ROOT / 'examples/access-overlay.example.json').read_text())
+        example = json.loads((ROOT / 'tests/fixtures/access-overlay.full-example.json').read_text())
         profile = example['swarm_profiles']['research']
         for band in profile['bands'].values():
             pro = next(w for w in band['workers'] if w.get('selector') == 'chatgpt:latest-pro')

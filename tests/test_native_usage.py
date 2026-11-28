@@ -698,7 +698,7 @@ class FleetWiringTests(unittest.TestCase):
                              ["usage", "--provider", "claude", "--format", "json"])
 
     def setUp(self):
-        self.roster = json.loads((ROOT / "examples" / "access-overlay.example.json").read_text())
+        self.roster = json.loads((ROOT / "tests" / "fixtures" / "access-overlay.full-example.json").read_text())
         self.tmp = tempfile.TemporaryDirectory(dir="/tmp")
         self.addCleanup(self.tmp.cleanup)
         self.state = Path(self.tmp.name)

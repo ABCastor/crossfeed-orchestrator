@@ -441,7 +441,7 @@ class PiTests(unittest.TestCase):
             fleet.acquire_lease(self.root/'state',roster,'test-lane',60)
 
     def test_example_lane_uses_capped_metered_pool(self):
-        example=json.loads((ROOT/'examples'/'access-overlay.example.json').read_text())
+        example=json.loads((ROOT/'tests'/'fixtures'/'access-overlay.full-example.json').read_text())
         lanes=[lane for lane in example['lanes'] if lane['harness']=='pi']
         self.assertTrue(lanes)
         self.assertEqual(lanes[0]['quota_pool'],'gemini-metered')

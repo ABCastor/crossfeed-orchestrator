@@ -381,7 +381,7 @@ def _pool_price(roster: dict, runtime: dict, pool: str, policy: dict, fleet: Any
     if fleet.pool_has_no_known_limit(roster, pool):
         state, _ = fleet.current_pool_state(runtime, pool, roster=roster)
         return {"lambda": 0.0, "state": state, "binding_window": None, "window": {},
-                "window_minutes": None, "projected_used_percent_at_reset": None,
+                "window_minutes": None, "pressure_percent": None, "projected_used_percent_at_reset": None,
                 "projection_unknown": False, "projection_basis": "none-known"}
 
     state, _ = fleet.current_pool_state(runtime, pool, roster=roster, model_key=model_key)
@@ -407,7 +407,7 @@ def _pool_price(roster: dict, runtime: dict, pool: str, policy: dict, fleet: Any
         # (lambda0), rather than the half-price unmeasured fallback or surplus's
         # zero: prefer similarly capable measured pools, but keep this eligible.
         return {"lambda": max(unknown_price, lambda0), "state": state,
-                "binding_window": None, "window": {}, "window_minutes": None,
+                "binding_window": None, "window": {}, "window_minutes": None, "pressure_percent": None,
                 "projected_used_percent_at_reset": None, "projection_unknown": True,
                 "projection_basis": "gauge_error", "gauge_error": evidence["gauge_error"]}
     for name, window in evidence.get("windows", {}).items():
@@ -586,7 +586,8 @@ def _relay_fallback(scored, stakes):
     native = next((item for item in scored if not item.get("chatgpt_pi")), scored[0])
     if stakes not in {"low", "normal"} or native["pool"] != "codex":
         return None
-    projected = native["pool_price"]["pressure_percent"]
+    # A failed or absent gauge has no pressure reading, so it never triggers the relay.
+    projected = native["pool_price"].get("pressure_percent")
     if projected is None or projected < 100:
         return None
     relays = [item for item in scored if item.get("chatgpt_pi") and not item["q"]["unknown"]

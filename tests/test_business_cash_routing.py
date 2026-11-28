@@ -104,7 +104,7 @@ class CashVisibilityTests(unittest.TestCase):
 
     # BR-CASH-001 / BR-CASH-002
     def test_example_enrolls_no_account_and_only_shows_inert_paid_templates(self):
-        example = json.loads((ROOT / "examples/access-overlay.example.json").read_text())
+        example = json.loads((ROOT / "tests/fixtures/access-overlay.full-example.json").read_text())
         self.assertEqual(example["cash_accounts"], {})
         self.assertNotIn("daily_usd_cap", example["quota_pools"]["openrouter-mimo"])
         routes = [lane for lane in example["lanes"] if lane.get("paid_mimo")]

@@ -6,7 +6,7 @@ import unittest
 from scripts import daily_model_refresh as daily, fleetctl, selector
 
 
-EXAMPLE = Path(__file__).resolve().parents[1] / 'examples/access-overlay.example.json'
+EXAMPLE = Path(__file__).resolve().parents[1] / 'tests/fixtures/access-overlay.full-example.json'
 
 
 class AgyXhighTests(unittest.TestCase):

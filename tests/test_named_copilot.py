@@ -16,7 +16,7 @@ class NamedCopilotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             w = Path(tmp)
             command = [sys.executable, S/'configure-copilot-models.py', '--roster',
-                       ROOT/'examples/access-overlay.example.json', '--pool', 'github-copilot-company',
+                       ROOT/'tests/fixtures/access-overlay.full-example.json', '--pool', 'github-copilot-company',
                        '--max-credits', '3', '--verified-model', 'worker-a']
             missing = subprocess.run(command, capture_output=True, text=True, timeout=30)
             self.assertEqual(missing.returncode, 2)
@@ -53,7 +53,7 @@ class NamedCopilotTests(unittest.TestCase):
                             "printf '%s\\n' '{\"type\":\"assistant.message\",\"data\":{\"content\":\"ok\"}}' '{\"type\":\"result\",\"exitCode\":0}'\n")
             stub.chmod(0o755)
             roster = w / 'roster.json'
-            example = ROOT / 'examples/access-overlay.example.json'
+            example = ROOT / 'tests/fixtures/access-overlay.full-example.json'
             raw = subprocess.check_output([sys.executable, S/'configure-copilot-models.py', '--roster', example,
                                            '--pool', 'github-copilot-company', '--max-credits', '3',
                                            '--funding', 'included', '--verified-model', 'worker-a', '--verified-model', 'worker-b'])

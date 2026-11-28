@@ -114,7 +114,7 @@ class HeldResetsRoutingTests(unittest.TestCase):
 
 class HeldResetsGlanceTests(unittest.TestCase):
     def setUp(self):
-        self.roster = json.loads((ROOT / "examples" / "access-overlay.example.json").read_text())
+        self.roster = json.loads((ROOT / "tests" / "fixtures" / "access-overlay.full-example.json").read_text())
         self.roster.pop("provider_sources", None)
         self.roster.pop("chatgpt_gateway", None)
         folder = tempfile.TemporaryDirectory(dir="/tmp")

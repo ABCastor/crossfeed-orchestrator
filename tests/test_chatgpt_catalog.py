@@ -27,7 +27,7 @@ class CatalogTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.roster = json.loads((ROOT / 'examples/access-overlay.example.json').read_text())
+        self.roster = json.loads((ROOT / 'tests/fixtures/access-overlay.full-example.json').read_text())
         self.gateway = self.roster['chatgpt_gateway']
         self.template = self.gateway['lane_template']
         self.key = 'private-catalog-fixture-key'

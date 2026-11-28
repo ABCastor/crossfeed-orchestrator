@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def value_fixture():
     """Start from the checked-in schema example and add the current shortlist lanes."""
-    roster = json.loads((ROOT / "examples/access-overlay.example.json").read_text())
+    roster = json.loads((ROOT / "tests/fixtures/access-overlay.full-example.json").read_text())
     template = copy.deepcopy(next(lane for lane in roster["lanes"]
                                   if lane.get("provider") == "opencode-go"
                                   and lane.get("model_key") == "deepseek-v4-flash"))

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def demo_overlay():
-    roster = json.loads((ROOT / "examples/access-overlay.example.json").read_text())
+    roster = json.loads((ROOT / "tests/fixtures/access-overlay.full-example.json").read_text())
     pools = ("claude", "codex", "opencode-go", "chatgpt-work")
     roster["quota_pools"] = {p: roster["quota_pools"][p] for p in pools}
     for pool, price in zip(pools, (35, 25, 15, 45)):

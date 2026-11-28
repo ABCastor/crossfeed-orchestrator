@@ -22,7 +22,7 @@ NOW = fleetctl.parse_iso('2026-10-16T13:03:00Z')
 
 class QuotaPoolTests(unittest.TestCase):
     def setUp(self):
-        self.roster = json.loads((ROOT/'examples/access-overlay.example.json').read_text())
+        self.roster = json.loads((ROOT/'tests/fixtures/access-overlay.full-example.json').read_text())
         self.roster.pop('provider_sources', None)
         self.roster.pop('chatgpt_gateway', None)
         self.tmp = tempfile.TemporaryDirectory()
@@ -155,7 +155,7 @@ class QuotaPoolTests(unittest.TestCase):
             self.assertIn('EXHAUSTED',benchmarks)
 
     def test_patch_cli_validates_applies_and_is_idempotent(self):
-        source = json.loads((ROOT/'examples/access-overlay.example.json').read_text())
+        source = json.loads((ROOT/'tests/fixtures/access-overlay.full-example.json').read_text())
         path = self.state/'access-overlay.json'; path.write_text(json.dumps(source))
         before = path.read_bytes()
         output = self.state/'live.patch'
@@ -209,7 +209,7 @@ class WrapperQuotaTests(Sandbox):
 
     def setUp(self):
         super().setUp()
-        data = json.loads((ROOT/'examples/access-overlay.example.json').read_text())
+        data = json.loads((ROOT/'tests/fixtures/access-overlay.full-example.json').read_text())
         data.pop('chatgpt_gateway',None)
         data.pop('provider_sources',None)
         data['swarm_profiles']={}

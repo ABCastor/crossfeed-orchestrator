@@ -255,7 +255,7 @@ class AvailabilityTests(unittest.TestCase):
         self.assertEqual(picks(cards['rows'], 'coding'), [])
 
     def test_pool_authority_ignores_legacy_ledger_and_recovers_at_reset(self):
-        roster = json.loads((Path(__file__).parents[1] / 'examples/access-overlay.example.json').read_text())
+        roster = json.loads((Path(__file__).parents[1] / 'tests/fixtures/access-overlay.full-example.json').read_text())
         from scripts.agy_quota_pools import migrate
         roster = migrate(roster)
         until = dt.datetime(2026, 10, 23, 9, 18, tzinfo=dt.timezone.utc)
