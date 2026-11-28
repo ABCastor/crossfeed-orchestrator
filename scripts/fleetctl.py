@@ -5150,14 +5150,14 @@ def doctor_command(overlay_path: Path, state_dir: Path, *, opencode_db: Path | N
 
     print()
     if problems:
-        print(f"{problems} thing(s) to fix (the lines marked EFFORT, MISSING, FAIL or BROKEN). "
+        print(f"{problems} thing(s) to fix, marked above. "
               "Missing effort refuses wrapper dispatch; a failed gauge routes that plan at a cautious price.")
     elif warnings:
         print("No blocking problems found.")
     else:
         print("No problems found.")
     if warnings:
-        print(f"{warnings} worth knowing (the lines marked NONE or note): routing still works.")
+        print(f"{warnings} worth knowing (marked NONE or note): routing still works.")
     return 1 if problems else 0
 
 
