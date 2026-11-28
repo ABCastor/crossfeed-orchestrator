@@ -6461,11 +6461,11 @@ def _trial_task_id(value):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--overlay", type=Path, default=DEFAULT_OVERLAY)
     parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
     api = sub.add_parser("serve-api", help="serve read-only text lanes as a loopback OpenAI-compatible API")
     api.add_argument("--port", type=int, default=4320)
     api.add_argument("--key-file", type=Path, help="0600 bearer key file; otherwise CROSSFEED_API_KEY")
