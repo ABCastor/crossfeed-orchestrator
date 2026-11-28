@@ -185,8 +185,10 @@
     return `<div class="alertblk line l1"><span class="verdict ${v.tone}"><i></i>${esc(v.words)}</span>${use}</div>${notes}`;
   }
   function providersBlock() {
-    if (!VM.order.length) return `<div class="q">No provider has a limit to show yet.</div>`;
-    return `<div class="olist">${VM.order.filter((id) => VM.overview[id]).map(overviewCard).join("")}</div>`;
+    // Only the Shown tabs get a card: what is In More stays out of the first view (the alert line still speaks for it).
+    const ids = VM.stripOrder.filter((id) => VM.overview[id]);
+    if (!ids.length) return `<div class="q">${VM.moreIds.length ? "Your providers are in More." : "No provider has a limit to show yet."}</div>`;
+    return `<div class="olist">${ids.map(overviewCard).join("")}</div>`;
   }
   // Add provider: the console's form, which opens on arrival (a quiet row, never an accent).
   const addProvider = (cls) => `<a class="addp ${cls}" href="${ADD_PROVIDER_HREF}" data-add-provider><span class="plus">${ICON.plus}</span><span>Add provider</span></a>`;

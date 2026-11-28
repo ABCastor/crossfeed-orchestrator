@@ -395,6 +395,21 @@ function startServer(work) {
     await context.close();
   });
 
+  await flow("a used-up notification's Use opens the reset's own confirmation (and never spends it); an unknown key opens nothing", async () => {
+    resetPrefs();
+    const spent = [];
+    let { page, context } = await open({}, "#tab=claude&use=weekly");
+    await page.route("**/use-reset", (route) => { spent.push(route.request().postData()); route.fulfill({ status: 200, body: "ok" }); });
+    assert.equal(await page.getAttribute(".panel", "data-tab"), "claude");
+    assert.equal(await page.locator('.confirm [data-act="use"]').count(), 1, "the confirmation is open");
+    assert.match(await text(page, ".confirm"), /Use the weekly reset\?/);
+    assert.equal(spent.length, 0, "opening the confirmation spends nothing");
+    await context.close();
+    ({ page, context } = await open({}, "#tab=claude&use=nope"));
+    assert.equal(await page.locator(".confirm").count(), 0);
+    await context.close();
+  });
+
   await flow("Add provider: the Overview tile and the last More row open the console's form, open, on arrival", async () => {
     resetPrefs();
     const { page, context } = await open();

@@ -121,7 +121,7 @@ operator turns it on. The tray shows the notifications through the freedesktop n
 it opens a compact list of the tabs in More (logo, name, tightest window), the pools no tab names
 (the old Other tab) and, last, Add provider, which opens the console's Add provider form. Drag a tab onto
 More to tuck it away, or a row out of the list onto the strip to bring it back. By default Copilot,
-OpenRouter, Gemini API and Crossfeed Chat are in More. Add provider is also the last tile on Overview;
+OpenRouter, Gemini API and Crossfeed Chat are in More. Overview draws a card only for the Shown tabs, so what is In More stays out of the first view. Add provider is also the last tile on Overview;
 `/login?key=…&next=/#provider-setup` signs in and lands on the form, open.
 
 What `panel.json` holds, besides the tabs and tiles: `appearance` (`system`, `light`, `dark`),

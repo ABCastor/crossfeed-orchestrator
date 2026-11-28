@@ -482,13 +482,23 @@ test("the strip ends with one More tab; the tabs in More are not on it", () => {
   const model = build(moreDoc(), morePrefs()).window.VM;
   assert.deepEqual([...model.stripOrder], ["claude", "codex"]);
   assert.deepEqual([...model.moreIds], ["copilot", "openrouter-free"]);
-  assert.deepEqual([...model.order].sort(), ["claude", "codex", "copilot", "openrouter-free"].sort());   // Overview still lists every provider
+  assert.deepEqual([...model.order].sort(), ["claude", "codex", "copilot", "openrouter-free"].sort());   // the model keeps every placeable tab; the Overview cards use the strip only (next test)
   const html = render(build(moreDoc(), morePrefs()), "claude", []);
   const ids = [...html.matchAll(/data-tab-id="([a-z-]+)"/g)].map((m) => m[1]);
   assert.deepEqual(ids, ["overview", "claude", "codex", "more"]);
   assert.match(html, /data-tab-id="more"[^>]*>.*?<span class="tl">More<\/span>/s);
   assert.doesNotMatch(html, /data-tab-id="other"/);                  // Other is no separate tab any more
   assert.match(html, /class="tab fixed" data-tab-id="more"|class="tab fixed on" data-tab-id="more"/);
+});
+
+test("Overview draws a card only for the Shown tabs; what is In More stays out of the first view", () => {
+  const html = render(build(moreDoc(), morePrefs()), "overview", ["providers"]);
+  const cards = [...html.matchAll(/data-goto="([a-z-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(cards, ["claude", "codex"]);
+  const all = render(build(moreDoc(), morePrefs({ more_tabs: [] })), "overview", ["providers"]);
+  assert.deepEqual([...all.matchAll(/data-goto="([a-z-]+)"/g)].map((m) => m[1]), ["claude", "codex", "copilot", "openrouter-free"]);
+  const empty = render(build(moreDoc(), morePrefs({ more_tabs: ["claude", "codex", "copilot", "openrouter-free"] })), "overview", ["providers"]);
+  assert.match(empty, /Your providers are in More\./);
 });
 
 test("More is selected while its list or anything in it is open", () => {
