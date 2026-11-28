@@ -301,6 +301,8 @@ def report(found: list[dict[str, Any]]) -> list[str]:
 
 def init_command(overlay_path: Path, *, force: bool = False, dry_run: bool = False,
                  env: Mapping[str, str] | None = None) -> int:
+    # Name the command the person typed: `crossfeed` from npm, fleetctl.py from a clone.
+    me = "crossfeed" if (env or os.environ).get("CROSSFEED_COMMAND") else "fleetctl.py"
     found = detect(env)
     for line in report(found):
         print(line)
@@ -311,10 +313,10 @@ def init_command(overlay_path: Path, *, force: bool = False, dry_run: bool = Fal
     if not ready:
         print("No signed-in coding CLI found, so there is nothing to route to yet.")
         if signed_out:
-            print("Sign in to one of the CLIs above, then run init again.")
+            print(f"Sign in to one of the CLIs above, then run `{me} init` again.")
         else:
             print("Install and sign in to at least one of: Claude Code, Codex CLI, Antigravity CLI, "
-                  "OpenCode or GitHub Copilot CLI, then run init again.")
+                  f"OpenCode or GitHub Copilot CLI, then run `{me} init` again.")
         return 1
     pools = ", ".join(overlay["quota_pools"])
     if dry_run:
@@ -324,7 +326,7 @@ def init_command(overlay_path: Path, *, force: bool = False, dry_run: bool = Fal
         backup = write_overlay(overlay_path, overlay, force=force)
     except FileExistsError:
         print(f"An overlay already exists at {overlay_path}. Nothing was changed.")
-        print("Run init with --force to replace it (the current file is kept as a dated backup).")
+        print(f"Run `{me} init --force` to replace it (the current file is kept as a dated backup).")
         return 1
     if backup:
         print(f"Backed up the previous overlay to {backup}")
@@ -332,6 +334,6 @@ def init_command(overlay_path: Path, *, force: bool = False, dry_run: bool = Fal
           f"{len(overlay['effort'])} model(s).")
     if signed_out:
         names = ", ".join(row["name"] for row in signed_out)
-        print(f"Left out until signed in: {names}. Sign in, then run init --force.")
-    print("Next: fleetctl doctor")
+        print(f"Left out until signed in: {names}. Sign in, then run `{me} init --force`.")
+    print(f"Next: {me} doctor")
     return 0

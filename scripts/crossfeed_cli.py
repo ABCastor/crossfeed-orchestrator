@@ -437,6 +437,7 @@ Docs: {REPO_URL}
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    os.environ["CROSSFEED_COMMAND"] = "crossfeed"  # messages name `crossfeed`, not fleetctl.py
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(HELP.replace("{version}", version()), end="")
         return 0
