@@ -7724,6 +7724,13 @@ def main() -> int:
                     print(f"{option['pool']}/{option['model_key']}/{option['level']}: "
                           f"{option['score']:.6f} | cash {funding.summary(option['cash'])}")
                 print("Pool prices: " + json.dumps(selection["lambdas"], sort_keys=True))
+                # Why the other plans did not get the job, one line per pool and reason.
+                skipped = {}
+                for line in selection.get("rejected", []):
+                    route, _, reason = str(line).partition(": ")
+                    skipped.setdefault((route.split("/")[0], reason or "refused"), []).append(route)
+                for (pool, reason), routes in skipped.items():
+                    print(f"skipped {pool}: {reason} ({len(routes)} route{'s' if len(routes) != 1 else ''})")
             return 0
         if args.command == "route":
             # Every pool a candidate lane could spend from, not just the primary:

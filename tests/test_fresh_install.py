@@ -172,6 +172,22 @@ class FirstSelectTests(FreshHome):
         choice = json.loads(run.stdout)["choice"]
         self.assertEqual((choice["pool"], choice["pool_state"]), ("codex", "GAUGE_ERROR"))
 
+    def test_a_used_up_plan_is_skipped_and_the_reason_is_printed(self):
+        found = [{"id": cli, "path": f"/bin/{cli}", "signed_in": True, "supported": True}
+                 for cli in ("codex", "agy")]
+        self.overlay.parent.mkdir(parents=True)
+        self.overlay.write_text(json.dumps(overlay_init.build_overlay(found, which=lambda _: None)))
+        now = fleetctl.utc_now()
+        weekly = {"used_percent": 100, "window_minutes": 10080,
+                  "reset_at": fleetctl.iso(now + fleetctl.dt.timedelta(days=2))}
+        self.state.mkdir(parents=True)
+        fleetctl.atomic_json(self.state / "runtime.json", {"quota_snapshots": {"codex": {
+            "source": "codex", "observed_at": fleetctl.iso(now), "windows": {"weekly": weekly}}}})
+        run = self.cli("select", "--role", "implementation")
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        self.assertIn("agy-agent.sh", run.stdout.splitlines()[0])
+        self.assertIn("skipped codex: pool exhausted or switched off (3 routes)", run.stdout)
+
     def test_every_pool_price_shape_carries_pressure(self):
         shapes = []
         fleet = mock.Mock(wraps=fleetctl)
