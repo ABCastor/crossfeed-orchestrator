@@ -2629,32 +2629,25 @@ def _onboarding():
                 f'<pre tabindex="0"><code>{esc(body)}</code></pre><button type="button" class="wb-add" data-copy-block>'
                 f'{label}</button><span role="status" class="copy-status"></span></div>')
 
-    install = (f'git clone {PUBLIC_REPO} "$HOME/crossfeed-orchestrator"\n'
-               'cd "$HOME/crossfeed-orchestrator"\n'
-               'mkdir -p "$HOME/.config/orchestrator"\n'
-               'cfg="$HOME/.config/orchestrator/access-overlay.json"\n'
-               '[ -e "$cfg" ] || cp examples/access-overlay.example.json "$cfg"\n'
-               'python3 scripts/fleetctl.py doctor\n'
-               'python3 scripts/fleetctl.py console')
+    install = ('npx -y @abcastor/crossfeed setup\n'
+               'crossfeed doctor\n'
+               'crossfeed console')
     assistants = {'Claude Code': '$HOME/.claude/skills', 'Codex': '$HOME/.agents/skills',
                   'Pi': '${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/skills'}
     commands = []
     for name, directory in assistants.items():
-        command = (f'skill="{directory}/crossfeed-orchestrator"\n'
-                   'mkdir -p "$skill"\n'
-                   'cd "$HOME/crossfeed-orchestrator"\n'
-                   'ln -s "$PWD/skill/SKILL.md" "$PWD/skill/references" "$PWD/skill/readers" \\\n'
-                   '      "$PWD/scripts" "$PWD/docs" "$skill/"')
+        command = f'crossfeed setup --skills-dir "{directory}"'
         commands.append(copy('Copy command', command, name))
     prompt = ('Use the Crossfeed Orchestrator skill. Read my configured routes and current allowances. '
               'Show which model and thinking level you would use for code review and why. '
               'Do not run a model, change settings, or spend anything.')
     return ('<section class="connect" aria-labelledby="connect-heading"><h2 id="connect-heading">Use your AI assistant</h2>'
             '<p>Crossfeed runs on your machine, with the accounts you already use. Install Python 3.9+, bash, jq, '
-            'and the provider command-line tools you want, then sign in to those tools.</p>'
+            'Node.js for npx, and the provider command-line tools you want, then sign in to those tools. '
+            'Setup writes your overlay from the tools it finds signed in.</p>'
             + copy('Copy setup commands', install, 'Install Crossfeed')
             + '<p>In Provider setup, add your own routes and verify only the lanes you can use. '
-            'Connect the skill for your assistant, then restart that assistant.</p><div class="connect-tools">'
+            'Setup links the skill for each assistant it finds; to add one later, run its command and restart it.</p><div class="connect-tools">'
             + ''.join(commands) + '</div>' + copy('Copy prompt', prompt, 'Try this prompt')
             + f'<p><a href="{PUBLIC_REPO}/blob/main/docs/PORTABLE-USAGE.md">Portable setup guide</a> · '
             f'<a href="{PUBLIC_REPO}/blob/main/docs/SKILL-INSTALL.md">Skill installation guide</a></p></section>'

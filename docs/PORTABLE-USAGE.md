@@ -13,18 +13,15 @@ The screenshots use fictional plans, prices and usage. [Run the demo](DEMO.md) t
 
 ## Install
 
-You need Python 3.9+, bash, [jq](https://jqlang.org) and the vendor CLIs you want to use, each installed and signed in. Crossfeed uses the Python standard library.
+You need Python 3.9+, bash, [jq](https://jqlang.org), Node.js 18+ for `npx`, and the vendor CLIs you want to use, each installed and signed in. Crossfeed uses the Python standard library.
 
 ```bash
-git clone https://github.com/ABCastor/crossfeed-orchestrator ~/crossfeed-orchestrator
-cd ~/crossfeed-orchestrator
-mkdir -p ~/.config/orchestrator
-cp examples/access-overlay.example.json ~/.config/orchestrator/access-overlay.json
-python3 scripts/fleetctl.py doctor
-python3 scripts/fleetctl.py console
+npx -y @abcastor/crossfeed setup
+crossfeed doctor
+crossfeed console
 ```
 
-The *overlay* is your machine's roster of plans, models and roles. The example has illustrative settings: replace them with your own, keep only signed-in, tested CLI lanes `verified`, and mark the rest `unverified`. `doctor` reports missing tools and setup gaps. In the console, **Add provider** connects a supported CLI or API endpoint without hand-editing the roster. API and CLI lanes still need verification before dispatch.
+`setup` writes your *overlay*, the machine's roster of plans, models and roles, from the CLIs it finds signed in, and links the agent skill. `doctor` reports missing tools and setup gaps. In the console, **Add provider** connects a supported CLI or API endpoint without hand-editing the roster. API and CLI lanes still need verification before dispatch.
 
 Agents can read [the skill](../skill/SKILL.md) from the checkout; [skill installation](SKILL-INSTALL.md) covers Claude Code, Codex, OpenCode and Pi. Linux setup is in [docs/LINUX.md](LINUX.md).
 
@@ -39,9 +36,9 @@ Set `chatgpt_gateway.pi_coding` to `true` to add Pi coding routes with local too
 ## Give it work
 
 ```bash
-python3 scripts/fleetctl.py brief
-python3 scripts/fleetctl.py select --role implementation --json
-python3 scripts/fleetctl.py dispatch --role review --mode read-only \
+crossfeed brief
+crossfeed select --role implementation --json
+crossfeed dispatch --role review --mode read-only \
   --prompt "Review the retry paths and report concrete defects." --dir "$PWD" \
   --last /tmp/review.txt
 ```

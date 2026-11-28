@@ -23,7 +23,7 @@ class MeterTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.roster = json.loads((ROOT / "examples/access-overlay.example.json").read_text())
+        self.roster = json.loads((ROOT / "tests/fixtures/access-overlay.full-example.json").read_text())
         self.roster["quota_pools"]["chatgpt-work"]["pro_weekly_allowance"] = 200
         self.template = self.roster["chatgpt_gateway"]["lane_template"]
         self.template["auth"]["key_file"] = str(self.root / "key")
@@ -112,7 +112,7 @@ class MeterTests(unittest.TestCase):
             self.assertIn("2 answered requests", rendered)
 
     def test_pro_falls_back_within_the_current_row_whatever_its_name(self):
-        roster = json.loads((ROOT / "examples/access-overlay.example.json").read_text())
+        roster = json.loads((ROOT / "tests/fixtures/access-overlay.full-example.json").read_text())
         roster["chatgpt_gateway"]["current_rows"] = ["GPT-6"]
         roster["chatgpt_gateway"]["lane_template"]["auth"]["key_file"] = str(self.root / "key")
         levels = ("instant", "medium", "high", "xhigh", "pro")

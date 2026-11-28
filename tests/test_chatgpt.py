@@ -200,7 +200,7 @@ subprocess.Popen=popen
             self.addCleanup(self.gateway.server_close)
             self.addCleanup(self.gateway.shutdown)
         (self.work / "key").write_text(KEY)
-        example = json.loads((ROOT / "examples/access-overlay.example.json").read_text())
+        example = json.loads((ROOT / "tests/fixtures/access-overlay.full-example.json").read_text())
         self.roster = copy.deepcopy(example)
         self.lane = self.roster['chatgpt_gateway']['lane_template']
         self.lane.update(lane_id='chatgpt:fixture-medium', model_key='chatgpt:fixture-medium',

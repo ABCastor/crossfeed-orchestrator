@@ -1263,7 +1263,7 @@ class QuotaSourceRegistryTests(unittest.TestCase):
         # The overlay shipped in THIS repo, not whatever the current machine happens to
         # have in its own config: the assertion is about the config we ship, and reading the
         # live path made the test pass or fail on one user's private setup.
-        overlay_path = Path(__file__).resolve().parents[1] / "examples" / "access-overlay.example.json"
+        overlay_path = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "access-overlay.full-example.json"
         if not overlay_path.exists():
             self.skipTest("no shipped overlay")
         overlay = json.loads(overlay_path.read_text(encoding="utf-8"))

@@ -44,7 +44,7 @@ def base_overlay():
     is added here so the estimate marking is exercised whichever base is present.
     """
     for candidate in (ROOT / "tests" / "fixtures" / "access-overlay.test.json",
-                      ROOT / "examples" / "access-overlay.example.json"):
+                      ROOT / "tests" / "fixtures" / "access-overlay.full-example.json"):
         if candidate.exists():
             data = json.loads(candidate.read_text(encoding="utf-8"))
             break

@@ -14,7 +14,7 @@ import admit_chatgpt_roles as admission
 
 class RoleMigrationTests(unittest.TestCase):
     def old_overlay(self):
-        roster = json.loads((ROOT / "examples/access-overlay.example.json").read_text())
+        roster = json.loads((ROOT / "tests/fixtures/access-overlay.full-example.json").read_text())
         roster["chatgpt_gateway"]["lane_template"]["roles"] = ["default", "lookup", "hard-reasoning", "review", "long-context"]
         roster["routing"]["roles"]["writing"] = {"quality_first": ["antigravity-gemini-4-argon-high"], "conserve": [], "critical": ["x"]}
         return roster

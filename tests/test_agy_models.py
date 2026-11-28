@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AgyModelsTests(unittest.TestCase):
     def setUp(self):
-        self.roster = json.loads((ROOT/'examples/access-overlay.example.json').read_text())
+        self.roster = json.loads((ROOT/'tests/fixtures/access-overlay.full-example.json').read_text())
         # Disable unrelated discovery while preserving all admitted roster metadata.
         self.roster.pop('provider_sources', None)
         self.tmp = tempfile.TemporaryDirectory()
@@ -151,7 +151,7 @@ from tests.test_switch_respected import Sandbox
 
 class AgyWrapperModelsTests(Sandbox):
     def test_claude_suffix_explicit_effort_and_pool_receipt(self):
-        data = json.loads((ROOT/'examples/access-overlay.example.json').read_text())
+        data = json.loads((ROOT/'tests/fixtures/access-overlay.full-example.json').read_text())
         data.pop('chatgpt_gateway',None)
         data['swarm_profiles'] = {}
         for rule in data['routing']['roles'].values():

@@ -160,7 +160,7 @@ class ThePages(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.state = Path(cls.tmp.name)
-        overlay = json.loads((ROOT / "examples" / "access-overlay.example.json").read_text(encoding="utf-8"))
+        overlay = json.loads((ROOT / "tests" / "fixtures" / "access-overlay.full-example.json").read_text(encoding="utf-8"))
         overlay["quota_pools"].setdefault("claude", {})["plan"] = {"name": "Claude Max 20x", "price": 200, "currency": "USD", "billing": "subscription", "allowance": "an unpublished weekly allowance"}
         cls.overlay = cls.state / "overlay.json"
         cls.overlay.write_text(json.dumps(overlay), encoding="utf-8")

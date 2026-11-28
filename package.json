@@ -1,0 +1,67 @@
+{
+  "name": "@abcastor/crossfeed",
+  "version": "0.1.0",
+  "description": "Crossfeed Orchestrator: menu bar meters and a router for your AI coding plans. Sends each agent job to the plan that has room, through Claude Code, Codex, Antigravity, OpenCode and Copilot's own CLIs.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/ABCastor/crossfeed-orchestrator#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ABCastor/crossfeed-orchestrator.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ABCastor/crossfeed-orchestrator/issues"
+  },
+  "keywords": [
+    "crossfeed-orchestrator",
+    "ai-coding",
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "codex-cli",
+    "antigravity",
+    "opencode",
+    "github-copilot",
+    "llm-routing",
+    "rate-limits",
+    "usage-tracker",
+    "quota",
+    "menu-bar",
+    "agent-skills",
+    "cli"
+  ],
+  "bin": {
+    "crossfeed": "npm/crossfeed.js"
+  },
+  "files": [
+    "npm/",
+    "scripts/",
+    "!scripts/runs/",
+    "!scripts/.sabotage-mirror/",
+    "!scripts/.sabotage-work/",
+    "!scripts/model-cards.json",
+    "!**/__pycache__/",
+    "!**/*.pyc",
+    "!**/.DS_Store",
+    "skill/",
+    "!skill/LIVE-RULES.md",
+    "!skill/references/operator.md",
+    "!skill/references/afk-mode.md",
+    "!skill/references/delegated-decisions.md",
+    "docs/",
+    "!docs/*.png",
+    "examples/",
+    "menubar/install-macos.sh",
+    "BUSINESS-RULES.md",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "scripts": {
+    "test": "python3 -m unittest tests.test_npm_package tests.test_fresh_install"
+  }
+}

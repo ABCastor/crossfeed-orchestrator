@@ -170,7 +170,7 @@ class RosterRules:
 class SyntheticRosterTests(RosterRules, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        example = json.loads((ROOT / "examples/access-overlay.example.json").read_text())
+        example = json.loads((ROOT / "tests/fixtures/access-overlay.full-example.json").read_text())
         example.pop("provider_sources", None)
         cls.roster = after_round8(example)
 

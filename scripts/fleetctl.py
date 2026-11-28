@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Quality-first model routing and honest OpenCode Go usage telemetry.
+"""Crossfeed Orchestrator: routes AI coding jobs to the plan that has room.
 
-The Go dashboard is the only authoritative quota source. OpenCode's local event
-cost is retained as an estimated equivalent cost and is never converted into a
-remaining-quota percentage.
+It reads how much is left on each AI coding plan you pay for (Claude, Codex,
+Antigravity, OpenCode, Copilot and more), picks a plan, model and thinking level
+for each job, and runs the job through that vendor's own CLI.
+
+Start with `init` (writes your overlay from the CLIs you have), then `doctor`,
+`brief` and `console`.
 """
 
 from __future__ import annotations
@@ -4993,8 +4996,10 @@ def doctor_command(overlay_path: Path, state_dir: Path, *, opencode_db: Path | N
         roster = read_overlay(overlay_path, state_dir)
     except (FleetError, OSError, json.JSONDecodeError) as exc:
         print(f"  BROKEN: {exc}")
-        print("  fix: cp examples/access-overlay.example.json "
-              f"{overlay_path}")
+        if not overlay_path.exists():
+            print("  fix: run `fleetctl.py init` (or `crossfeed init`) to write one from the CLIs you have")
+        else:
+            print("  fix: correct the file, or run `fleetctl.py init --force` to rewrite it (keeps a backup)")
         return 1
     lanes = roster.get("lanes", [])
     print(f"  ok, {len(lanes)} lanes, {len(roster.get('quota_pools', {}))} pools")
@@ -5005,12 +5010,19 @@ def doctor_command(overlay_path: Path, state_dir: Path, *, opencode_db: Path | N
         print("  " + line)
     problems += int(trace_result["exit_code"] != 0)
     effort_issues = effort_problems(roster, state_dir)
+    # Only effort data a wrapper needs to launch blocks dispatch. A missing or old evidence
+    # date, or a missing source note, asks for a recheck; the wrappers still run.
+    effort_notes = [issue for issue in effort_issues if _effort_issue_is_note(issue)]
+    effort_blocks = [issue for issue in effort_issues if issue not in effort_notes]
     print("effort evidence:")
-    for issue in effort_issues:
+    for issue in effort_blocks:
         print(f"  EFFORT   {issue}")
+    for issue in effort_notes:
+        print(f"  note     {issue}")
     if not effort_issues:
         print("  ok       all routed and direct models have current effort data")
-    problems += len(effort_issues)
+    problems += len(effort_blocks)
+    warnings += len(effort_notes)
     print(f"state dir: {state_dir}")
 
     drift_issues = (cli_version_problems(roster) + opencode_whitelist_problems(roster)
@@ -5040,6 +5052,16 @@ def doctor_command(overlay_path: Path, state_dir: Path, *, opencode_db: Path | N
         problems += int(gateway_problem)
     binaries = {"opencode": "opencode", "codex": "codex", "claude": "claude",
                 "agy": "agy", "copilot": "copilot"}
+    # Claude and Codex plans run their models directly, with no lanes: name their CLIs too.
+    for pool in sorted(DIRECT_POOLS):
+        if pool in roster.get("quota_pools", {}) and pool_is_direct(roster, pool) and pool not in harnesses:
+            models = len(choosable_models(roster, pool))
+            found = shutil.which(binaries[pool])
+            if found:
+                print(f"  ok       {pool:10s} -> {found} ({models} models)")
+            else:
+                problems += 1
+                print(f"  MISSING  {pool:10s} -> `{binaries[pool]}` not on PATH ({models} models unusable)")
     for harness in harnesses:
         binary = binaries.get(harness, harness)
         used_by = sum(1 for lane in lanes if lane.get("harness") == harness)
@@ -5089,6 +5111,9 @@ def doctor_command(overlay_path: Path, state_dir: Path, *, opencode_db: Path | N
         if pool_has_no_known_limit(roster, pool):
             print(f"  ok       {pool:24s} no known limit, no quota oracle needed")
             continue
+        if _pool_has_only_candidates(roster, pool):
+            print(f"  skip     {pool:24s} no admitted lane yet; its gauge is read once a lane is verified")
+            continue
         cfg = (roster["quota_pools"][pool] or {}).get("quota_refresh")
         if pool not in sources or not cfg:
             if (roster["quota_pools"][pool] or {}).get("daily_usd_cap") is not None:
@@ -5125,15 +5150,30 @@ def doctor_command(overlay_path: Path, state_dir: Path, *, opencode_db: Path | N
 
     print()
     if problems:
-        print(f"{problems} thing(s) to fix. Missing effort refuses wrapper dispatch; "
-              "unmeasured quota pools route at full quality.")
+        print(f"{problems} thing(s) to fix, marked above. "
+              "Missing effort refuses wrapper dispatch; a failed gauge routes that plan at a cautious price.")
     elif warnings:
         print("No blocking problems found.")
     else:
         print("No problems found.")
     if warnings:
-        print(f"{warnings} warning(s): quota is unmeasured; routing remains available.")
+        print(f"{warnings} worth knowing (marked NONE or note): routing still works.")
     return 1 if problems else 0
+
+
+def _effort_issue_is_note(issue: str) -> bool:
+    """Evidence bookkeeping that asks for a recheck but never refuses a wrapper launch."""
+    return any(marker in issue for marker in (
+        "stale effort evidence", "effort evidence recheck due", "missing/invalid effort evidence read_on",
+        "effort evidence needs source", "measured effort evidence missing index_version",
+        "effort index version changed", "snapshot ambiguous", "score changed by more than"))
+
+
+def _pool_has_only_candidates(roster: dict[str, Any], pool: str) -> bool:
+    """A lane pool none of whose lanes is verified and active: nothing routes to it yet."""
+    lanes = [lane for lane in roster.get("lanes", []) if lane.get("quota_pool") == pool]
+    return bool(lanes) and not any(lane.get("access_status") == "verified"
+                                   and lane.get("admission_status") == "active" for lane in lanes)
 
 
 # --- The overview: levels, plans and quota in one structure -----------------------------
@@ -6421,11 +6461,11 @@ def _trial_task_id(value):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--overlay", type=Path, default=DEFAULT_OVERLAY)
     parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
     api = sub.add_parser("serve-api", help="serve read-only text lanes as a loopback OpenAI-compatible API")
     api.add_argument("--port", type=int, default=4320)
     api.add_argument("--key-file", type=Path, help="0600 bearer key file; otherwise CROSSFEED_API_KEY")
@@ -6632,6 +6672,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     traces = sub.add_parser("traces", help="census Crossfeed leftovers; disposal requires --purge --yes")
     traces_module().add_arguments(traces)
+    init = sub.add_parser("init", help="write an overlay from the coding CLIs installed and signed in here")
+    init.add_argument("--force", action="store_true", help="replace an existing overlay (kept as a dated backup)")
+    init.add_argument("--dry-run", action="store_true", help="print the overlay instead of writing it")
     sub.add_parser("doctor", help="report what this machine can run and what is missing")
     switch = sub.add_parser(
         "switch", help="older three-way form of `level`: off = off, on = forced, auto = normal"
@@ -7372,6 +7415,12 @@ def main() -> int:
                 cmd_roster = None
             codexbar_snapshot_command(args, state_dir, cmd_roster)
             return 0
+        if args.command == "init":
+            try:
+                import overlay_init
+            except ImportError:
+                from scripts import overlay_init
+            return overlay_init.init_command(args.overlay.expanduser(), force=args.force, dry_run=args.dry_run)
         if args.command == "doctor":
             return doctor_command(args.overlay.expanduser(), state_dir, opencode_db=args.db.expanduser())
         if args.command == "policy":
@@ -7675,6 +7724,13 @@ def main() -> int:
                     print(f"{option['pool']}/{option['model_key']}/{option['level']}: "
                           f"{option['score']:.6f} | cash {funding.summary(option['cash'])}")
                 print("Pool prices: " + json.dumps(selection["lambdas"], sort_keys=True))
+                # Why the other plans did not get the job, one line per pool and reason.
+                skipped = {}
+                for line in selection.get("rejected", []):
+                    route, _, reason = str(line).partition(": ")
+                    skipped.setdefault((route.split("/")[0], reason or "refused"), []).append(route)
+                for (pool, reason), routes in skipped.items():
+                    print(f"skipped {pool}: {reason} ({len(routes)} route{'s' if len(routes) != 1 else ''})")
             return 0
         if args.command == "route":
             # Every pool a candidate lane could spend from, not just the primary:

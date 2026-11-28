@@ -40,30 +40,20 @@ How much of each plan you have used is read from each provider through its own t
 
 ## Install
 
-You need Python 3.9 or newer, bash and [jq](https://jqlang.org), plus the CLIs you want to route to, installed from their vendors' own instructions (linked under [Works with](#works-with)) and each signed in with its own login; [roster admission](../skill/references/roster-admission.md) lists the sign-in commands. No Python packages beyond the standard library.
+You need Python 3.9 or newer, bash and [jq](https://jqlang.org), Node.js 18 or newer for `npx`, plus the CLIs you want to route to, installed from their vendors' own instructions (linked under [Works with](#works-with)) and each signed in with its own login; [roster admission](../skill/references/roster-admission.md) lists the sign-in commands. No Python packages beyond the standard library.
 
 ```bash
-git clone https://github.com/ABCastor/crossfeed-orchestrator ~/crossfeed-orchestrator
-cd ~/crossfeed-orchestrator
-mkdir -p ~/.config/orchestrator
-cp examples/access-overlay.example.json ~/.config/orchestrator/access-overlay.json
-python3 scripts/fleetctl.py doctor
+npx -y @abcastor/crossfeed setup
+crossfeed doctor
 ```
 
-`doctor` lists which CLIs are on your PATH, which pools have no quota source and which lanes you have not verified, and ends with the number of things to fix. It exits nonzero when setup gaps remain. The example thinking-level evidence has placeholder dates; verify the controls, record the source and date in `effort`, and rerun `doctor` before dispatch. The copied file is your *overlay*: the roster of lanes, pools, plans and roles for your machine.  Most are marked `"access_status": "verified"` for illustration; the Pi candidate starts unverified. Before you dispatch real work, keep `verified` only on lanes whose CLI you have signed in to and tried, and set the rest to `unverified`: the router refuses any lane that is not verified, so it never picks a tool you do not have.
+`setup` installs Crossfeed in `~/.local/share/crossfeed`, puts a `crossfeed` command in `~/.local/bin`, links the agent skill for the agents it finds ([skill installation](SKILL-INSTALL.md)), then runs `init` and `doctor`. From a clone, run `python3 scripts/crossfeed_cli.py setup --link` instead; `python3 scripts/fleetctl.py <command>` works everywhere `crossfeed <command>` does.
 
-To give Claude Code the skill, link it into your skills folder:
+`init` writes your *overlay*, `~/.config/orchestrator/access-overlay.json`: the plans, models and lanes for your machine. It includes each CLI that is on your PATH and has its own sign-in state (a file the CLI keeps, or its macOS Keychain item; it checks that the sign-in exists and never reads it). A CLI that is installed but signed out is left out, with the command that signs it in; run `crossfeed init --force` after signing in, and the old overlay is kept as a dated backup. OpenCode lanes start `unverified`, because an OpenCode sign-in can belong to any provider: set them to `verified` if yours is an OpenCode Go plan. The router refuses any lane that is not verified, so it never picks a tool you do not have. [examples/access-overlay.example.json](../examples/access-overlay.example.json) is a small example to read.
 
-```bash
-mkdir -p ~/.claude/skills/crossfeed-orchestrator
-ln -s ~/crossfeed-orchestrator/skill/SKILL.md ~/.claude/skills/crossfeed-orchestrator/SKILL.md
-ln -s ~/crossfeed-orchestrator/scripts ~/.claude/skills/crossfeed-orchestrator/scripts
-ln -s ~/crossfeed-orchestrator/skill/references ~/.claude/skills/crossfeed-orchestrator/references
-ln -s ~/crossfeed-orchestrator/skill/readers ~/.claude/skills/crossfeed-orchestrator/readers
-ln -s ~/crossfeed-orchestrator/docs ~/.claude/skills/crossfeed-orchestrator/docs
-```
+`doctor` lists which CLIs are on your PATH, which plans have no quota source and which lanes you have not verified. Lines marked `EFFORT`, `MISSING`, `FAIL` or `BROKEN` are things to fix, and `doctor` exits nonzero while any remain; lines marked `NONE` or `note` are worth knowing and leave routing working. A `note` on effort evidence means the dated record of which thinking levels a CLI accepts is older than 30 days: check the levels and update `effort.<model>.evidence.read_on`.
 
-Other agents can read `skill/SKILL.md` as plain instructions and load their file from `skill/readers/`. [Skill installation](SKILL-INSTALL.md) covers preserving operator files when refreshing an existing install. Optionally, register `scripts/hooks/model-switch-guard.py` as a Claude Code `PreToolUse` hook (matcher `Bash|Agent|Task`), so an agent that tries to start a model you switched off is told what to run instead.
+Optionally, register `scripts/hooks/model-switch-guard.py` as a Claude Code `PreToolUse` hook (matcher `Bash|Agent|Task`), so an agent that tries to start a model you switched off is told what to run instead.
 
 On Linux, read [Linux setup](LINUX.md): what has been tested there, where quota numbers come from, and a systemd timer for the daily model-data refresh.
 

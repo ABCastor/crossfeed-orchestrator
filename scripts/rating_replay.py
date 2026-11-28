@@ -1,5 +1,6 @@
 """Read-only replay of historical selector receipts; never import fleetctl."""
 
+from __future__ import annotations
 import argparse
 import csv
 import heapq
