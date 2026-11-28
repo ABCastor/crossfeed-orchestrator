@@ -5,6 +5,10 @@
 //       --out menu.png [--appearance light|dark] [--theme system|light|dark] [--tab codex] [--side-by-side mockup.png] [--bare]
 //       [--mode used|left] [--panel panel.json] [--confirm] [--middrag] [--settings [--settings-page 0|1|2|3] [--settings-tab ID]]
 //       (pages: 0 General, 1 Tiles, 2 Tabs, 3 Menu bar; --icon crossfeed|provider|none)
+//       [--crop-bottom POINTS] (keep only the bottom of the image)
+//       [--footer] (with --bare: draw Open console, About and Quit in the panel) [--more-open] (the More list)
+//       [--notification claude|codex] (a mock banner of the used-up notice the engine makes for that pool)
+//       [--before-footer] (the pre-round-13 footer, approximated, beside the panel's own)
 import AppKit
 import CrossfeedCore
 import CrossfeedUI
@@ -113,11 +117,31 @@ do {
         state.policyOpen = CommandLine.arguments.contains("--policy-open")
         let confirm = CommandLine.arguments.contains("--confirm")
         let drag = CommandLine.arguments.contains("--middrag")
-        let menu = Compose.menuImage(state: state, appearance: appearance, scale: scale, showsActions: !bare) { state in
+        state.moreOpen = CommandLine.arguments.contains("--more-open")
+        let footer = !bare || CommandLine.arguments.contains("--footer")
+        let menu = Compose.menuImage(state: state, appearance: appearance, scale: scale, showsActions: footer) { state in
             if confirm, let key = presenter.providerPage(for: state.current, show: panel.show)?.resets.first(where: \.canUse)?.id {
                 state.resetFlow = ResetFlow(key: key, phase: .confirm)
             }
             if drag { state.simulateDrag(tab: state.current, index: Int(argument("--drag-index") ?? "") ?? 0, dx: 0, dy: CGFloat(Double(argument("--drag-dy") ?? "") ?? 70)) }
+        }
+        if let pool = argument("--notification") {
+            // Two readings through the real engine: the window was at 80%, now it is used up.
+            let used = AlertEngine.windows(of: presenter).filter { $0.key.hasPrefix(pool + "|") && $0.used >= AlertEngine.usedUpAt }
+            var before = used
+            for index in before.indices { before[index].used = 80 }
+            let first = AlertEngine.step(AlertState(), before, now: now, low: false, reset: false, policy: panel.limitPolicy).state
+            let events = AlertEngine.step(first, used, now: now.addingTimeInterval(60), low: false, reset: false, policy: panel.limitPolicy).events
+            var tanks = prefs
+            tanks.icon = .tanks
+            let icon = MenuBarIcon.image(for: presenter.barSummary(tanks))
+            let image = Compose.notification(events, icon: icon, appearance: appearance, scale: scale)
+            panels.append(("Notification (mock banner, the engine's own words), \(pool), \(panel.limitPolicy.mode.rawValue)", image))
+            continue
+        }
+        if CommandLine.arguments.contains("--before-footer") {
+            let before = Compose.beforeFooter(menu: Compose.menuImage(state: state, appearance: appearance, scale: scale, showsActions: false), appearance: appearance, scale: scale)
+            panels.append(("Before (native rows, approximated)", before))
         }
         let name = state.current == Presenter.overviewID ? "Overview" : (presenter.tabs.first { $0.id == state.current }?.title ?? "menu")
         if bare {
@@ -133,7 +157,14 @@ do {
         all.append((argument("--reference-title") ?? "Mockup (B+ Tiles)", other))
     }
     all += panels
-    let final = all.count == 1 ? all[0].image : Compose.row(all, scale: scale)
+    var final = all.count == 1 ? all[0].image : Compose.row(all, scale: scale)
+    if let keep = argument("--crop-bottom").flatMap({ Double($0) }).map({ CGFloat($0) }), keep > 0, keep < final.size.height {
+        // Only the last `keep` points of the image, at the same scale (the bottom of a tall tab).
+        let whole = final
+        final = Compose.bitmap(points: NSSize(width: whole.size.width, height: keep), scale: scale) {
+            whole.draw(in: NSRect(x: 0, y: 0, width: whole.size.width, height: whole.size.height))
+        }
+    }
     guard let tiff = final.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
           let png = rep.representation(using: .png, properties: [:]) else { exit(1) }
     try png.write(to: URL(fileURLWithPath: out))

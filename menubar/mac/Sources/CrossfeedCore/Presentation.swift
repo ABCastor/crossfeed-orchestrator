@@ -65,7 +65,7 @@ public struct PolicyModel: Equatable {
 public enum ProviderLogo: String, CaseIterable {
     case claude = "claude-color", openai, copilot = "githubcopilot", gemini = "gemini-color"
     case antigravity = "antigravity-color", opencode, openrouter
-    /// Crossfeed Chat's own one-colour mark, so its tab is not a second OpenAI logo beside Codex.
+    /// Crossfeed Chat's own colour mark (light and dark variants), so its tab is not a second OpenAI logo beside Codex.
     case chat
 
     static func forPool(_ id: String) -> Self? {

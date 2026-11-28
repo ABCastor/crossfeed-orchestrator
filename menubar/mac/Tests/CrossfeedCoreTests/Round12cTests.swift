@@ -136,16 +136,18 @@ final class Round12cAlertTests: XCTestCase {
         XCTAssertFalse((event.title + event.body).lowercased().contains("runs out"))
     }
 
-    func testUsedUpWithAHeldResetSaysSoAndWithoutOneNothingChanges() {
+    func testUsedUpWithAHeldResetNamesItAndWithoutOneSaysWhenTheWindowResets() {
         var window = AlertWindow(key: "claude|weekly|", label: "Claude weekly", used: 96, resetAt: nil, resetText: "Resets in 3d 4h", held: 1, tab: "claude")
         let first = AlertEngine.step(AlertState(), [window], now: now, low: true, reset: false)
         window.used = 100
         let held = AlertEngine.step(first.state, [window], now: now, low: true, reset: false).events.first!
-        XCTAssertEqual(held.title, "Claude weekly used up · 🎟️ 1 held")
+        XCTAssertEqual(held.title, "Claude weekly used up")
+        XCTAssertEqual(held.body, "🎟️ 1 reset")
         XCTAssertTrue(held.offersUse)
         window.held = 0
         let plain = AlertEngine.step(first.state, [window], now: now, low: true, reset: false).events.first!
         XCTAssertEqual(plain.title, "Claude weekly used up")
+        XCTAssertEqual(plain.body, "Resets in 3d 4h")
         XCTAssertFalse(plain.offersUse)
     }
 
@@ -162,24 +164,25 @@ final class Round12cPanelTests: XCTestCase {
         FileManager.default.temporaryDirectory.appendingPathComponent("crossfeed-r12c-\(UUID().uuidString)").appendingPathComponent("panel.json")
     }
 
-    func testAutoUseResetsDefaultsToOffAndSurvivesARestart() throws {
-        XCTAssertEqual(PanelPrefs().autoUseResets, .off)
+    func testALimitPolicyDefaultsToNotifyAndTwelveHoursAndSurvivesARestart() throws {
+        XCTAssertEqual(PanelPrefs().limitPolicy, PanelPrefs.LimitPolicy(mode: .notify, minHours: 12))
         let store = PanelPrefsStore(url: tempFile())
         var panel = store.load()
-        panel.autoUseResets = .whenUsedUp
+        panel.limitPolicy = PanelPrefs.LimitPolicy(mode: .auto, minHours: 24)
         store.save(panel)
-        XCTAssertEqual(PanelPrefsStore(url: store.url).load().autoUseResets, .whenUsedUp)
+        XCTAssertEqual(PanelPrefsStore(url: store.url).load().limitPolicy, PanelPrefs.LimitPolicy(mode: .auto, minHours: 24))
         let json = try JSONSerialization.jsonObject(with: Data(contentsOf: store.url)) as! [String: Any]
-        XCTAssertEqual(json["auto_use_resets"] as? String, "when_used_up")
+        XCTAssertEqual((json["limit_policy"] as? [String: Any])?["mode"] as? String, "auto")
+        XCTAssertEqual((json["limit_policy"] as? [String: Any])?["min_hours"] as? Int, 24)
+        XCTAssertNil(json["auto_use_resets"])
     }
 
-    func testABadAutoUseValueIsOffAndTheWordsReadAsChips() throws {
+    func testABadModeIsNotifyAndTheWordsReadAsChips() throws {
         let url = tempFile()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(#"{"schema":1,"auto_use_resets":"always"}"#.utf8).write(to: url)
-        XCTAssertEqual(PanelPrefsStore(url: url).load().autoUseResets, .off)
-        XCTAssertEqual(PanelPrefs.AutoUseResets.off.title, "Ask first")
-        XCTAssertEqual(PanelPrefs.AutoUseResets.whenUsedUp.title, "Use when used up")
+        try Data(#"{"schema":1,"limit_policy":{"mode":"always","min_hours":0}}"#.utf8).write(to: url)
+        XCTAssertEqual(PanelPrefsStore(url: url).load().limitPolicy, PanelPrefs.LimitPolicy(mode: .notify, minHours: 1))
+        XCTAssertEqual(PanelPrefs.LimitPolicy.Mode.allCases.map(\.title), ["Notify", "Quiet", "Auto"])
     }
 
     func testTheThemeSwitchCyclesSystemLightDarkAndWritesAppearance() throws {

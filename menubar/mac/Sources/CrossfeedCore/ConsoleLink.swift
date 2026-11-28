@@ -5,6 +5,8 @@ public enum ConsolePage: Equatable {
     case about
     /// The cost and usage page, at one provider's section when a pool id is given (CONTRACT: /usage#<pool>).
     case usage(pool: String?)
+    /// The console's Add provider form: `/login?next=/#provider-setup`. The one fixed target; the form opens on arrival.
+    case addProvider
 
     /// Accept only the startup link from fleetctl's localhost console. Never log the line or URL.
     public static func signedURL(from line: String) -> URL? {
@@ -25,6 +27,12 @@ public enum ConsolePage: Equatable {
         switch self {
         case .providers: parts?.fragment = nil
         case .about: parts?.fragment = "about"
+        case .addProvider:
+            // The next target and its fragment are fixed here, never taken from a reading. The `#` is escaped in `next`
+            // (the console reads next=/#provider-setup and sends the browser to that fragment).
+            let items = (parts?.queryItems ?? []) + [URLQueryItem(name: "next", value: Self.addProviderNext)]
+            parts?.queryItems = items
+            parts?.fragment = nil
         case .usage(let pool):
             // `next` names the page the console lands on after sign-in; it is a fixed path, never taken from a reading.
             let items = (parts?.queryItems ?? []) + [URLQueryItem(name: "next", value: "/usage")]
@@ -34,6 +42,8 @@ public enum ConsolePage: Equatable {
         }
         return parts?.url
     }
+
+    public static let addProviderNext = "/#provider-setup"
 
     /// A pool id is lowercase letters, digits and hyphens; anything else is dropped rather than put in a link.
     static func safeFragment(_ id: String) -> String? {
