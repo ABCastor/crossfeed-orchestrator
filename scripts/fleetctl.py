@@ -6801,7 +6801,6 @@ def _claude_grant_for_key(payload: dict, key: str) -> dict | None:
 AUTO_RESET_FILE = "auto-resets.json"
 AUTO_RESET_LOG = "auto-resets.log"
 AUTO_RESET_USED_PERCENT = 99.5
-AUTO_RESET_MIN_AWAY_S = 12 * 3600
 AUTO_RESET_COOLDOWN_S = 12 * 3600
 AUTO_RESET_NOTICE_S = 24 * 3600
 
@@ -6841,6 +6840,88 @@ def auto_reset_notice(state_dir: Path | None, now: dt.datetime | None = None) ->
     return notice if 0 <= age <= AUTO_RESET_NOTICE_S else None
 
 
+def choose_reset(resets: Any, window: str, now: dt.datetime) -> dict[str, Any] | None:
+    """The held Claude reset to spend on a window: Claude Code's own next grant if it clears it, else the one expiring soonest."""
+    usable = [row for row in resets or []
+              if isinstance(row, dict) and row.get("kind") == native_usage.CLAUDE_GRANT_KIND and row.get("key")
+              and resets_held_for([row], window, now)]
+    if not usable:
+        return None
+    return next((row for row in usable if row.get("next")), None) or min(
+        usable, key=lambda row: (row.get("expires_at") is None, row.get("expires_at") or ""))
+
+
+# BR-QUOTA-007
+def used_up_notices(pools: list[dict[str, Any]], state_dir: Path | None, now: dt.datetime | None = None,
+                    prefs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """One entry per window that is used up (99.5% or more of the provider's own figure), for a client to announce.
+
+    Each names what can help: held resets (with the key of the one to use) and the pool's funded credits.
+    `id` is the window and the natural reset it is waiting for, so a client announces each id once and forgets it
+    when it leaves the list. Quiet mode has no entries; auto mode leaves a window out while a reset it just spent
+    is still being read back. No claim, id or secret is carried: only the key a grant is chosen by.
+    """
+    now = now or utc_now()
+    policy = panel_prefs.limit_policy(panel_prefs.load() if prefs is None else prefs)
+    if policy["mode"] == "quiet":
+        return []
+    spent = (load_json(state_dir / AUTO_RESET_FILE, {}) or {}).get("windows") if state_dir else None
+    spent = spent if isinstance(spent, dict) else {}
+    out: list[dict[str, Any]] = []
+    for pool in pools:
+        for limit in pool.get("limits") or []:
+            if limit.get("kind") != "window" or limit.get("active") is False or limit.get("retired"):
+                continue
+            try:
+                used = float(limit.get("raw_used_percent", limit.get("used_percent")))
+            except (TypeError, ValueError):
+                continue
+            if used < AUTO_RESET_USED_PERCENT:
+                continue
+            name = str(limit.get("name") or "")
+            if policy["mode"] == "auto" and name in spent:
+                try:
+                    if (now - parse_iso(spent[name])).total_seconds() < AUTO_RESET_COOLDOWN_S:
+                        continue
+                except (TypeError, ValueError):
+                    pass
+            grant = choose_reset(pool.get("limit_resets"), name, now)
+            held = resets_held_for(pool.get("limit_resets"), name, now)
+            credit = pool.get("credits") or {}
+            try:
+                balance = float(credit.get("balance"))
+            except (TypeError, ValueError):
+                balance = 0.0
+            credits = ({"balance": int(balance) if balance == int(balance) else balance, "unit": credit.get("unit") or "credits"}
+                       if balance > 0 else None)
+            scope = str(limit.get("scope") or "").removesuffix(" only").strip()
+            window = " ".join(part for part in (scope, str(limit.get("title") or name)) if part).lower()
+            title = f"{pool.get('name') or pool.get('pool')} {window} used up"
+            help_words = ([f"{TICKET_EMOJI} {held} reset" + ("s" if held > 1 else "")] if held else []) + (
+                [f"\U0001FA99 {credits['balance']:,} {credits['unit']}"] if credits else [])
+            reset_at = limit.get("reset_at")
+            out.append({"kind": "used_up", "id": f"{pool.get('pool')}/{name}/{reset_at or 'unknown'}",
+                        "pool": pool.get("pool"), "tab": tab_for_pool(str(pool.get("pool"))), "window": name,
+                        "title": title, "text": " · ".join([title, *help_words]), "at": iso(now), "reset_at": reset_at,
+                        "resets": {"count": held, "key": grant["key"]} if held and grant else None,
+                        "credits": credits})
+    return out
+
+
+TICKET_EMOJI = "\U0001F39F\uFE0F"
+
+
+def tab_for_pool(pool: str) -> str:
+    """The panel tab a pool belongs to (the ids panel.json names)."""
+    if pool.startswith("antigravity"):
+        return "antigravity"
+    if pool.startswith("github-copilot"):
+        return "copilot"
+    if pool.startswith("opencode-go"):
+        return "opencode"
+    return pool
+
+
 # BR-QUOTA-006
 def auto_use_resets(state_dir: Path, readings: dict[str, dict[str, Any]], *, now: dt.datetime | None = None,
                     prefs: dict[str, Any] | None = None, claim: Callable[..., dict[str, Any]] | None = None,
@@ -6848,14 +6929,18 @@ def auto_use_resets(state_dir: Path, readings: dict[str, dict[str, Any]], *, now
     """Spend one held Claude reset on a window that is used up with its own reset far away, if the operator allows it.
 
     `readings` are fresh readings by pool. At most one reset is spent per call, never twice for one
-    window within AUTO_RESET_COOLDOWN_S, and only when `panel.json` says `auto_use_resets: when_used_up`.
+    window within AUTO_RESET_COOLDOWN_S, and only when `panel.json` says `limit_policy.mode: auto`; the window's
+    own reset must be more than `limit_policy.min_hours` away. Without a usable reset nothing is spent and the
+    window is announced as in notify mode (`used_up_notices`).
     Claude Code's own next grant goes first when it clears the window, else the one expiring soonest.
     """
     if os.environ.get("FLEET_NO_AUTO_USE_RESETS", "").strip().lower() not in {"", "0", "false", "no"}:
         return []
     now = now or utc_now()
-    if (panel_prefs.load() if prefs is None else prefs).get("auto_use_resets") != "when_used_up":
+    policy = panel_prefs.limit_policy(panel_prefs.load() if prefs is None else prefs)
+    if policy["mode"] != "auto":
         return []
+    min_away_s = policy["min_hours"] * 3600
     path = state_dir / AUTO_RESET_FILE
     record = load_json(path, {}) or {}
     last = record.get("windows") if isinstance(record.get("windows"), dict) else {}
@@ -6865,20 +6950,16 @@ def auto_use_resets(state_dir: Path, readings: dict[str, dict[str, Any]], *, now
                 used, reset = float(window["used_percent"]), parse_iso(window["reset_at"])
             except (KeyError, TypeError, ValueError):
                 continue
-            if used < AUTO_RESET_USED_PERCENT or (reset - now).total_seconds() <= AUTO_RESET_MIN_AWAY_S:
+            if used < AUTO_RESET_USED_PERCENT or (reset - now).total_seconds() <= min_away_s:
                 continue
             try:
                 if name in last and (now - parse_iso(last[name])).total_seconds() < AUTO_RESET_COOLDOWN_S:
                     continue
             except (TypeError, ValueError):
                 pass
-            usable = [row for row in reading.get("resets") or []
-                      if isinstance(row, dict) and row.get("kind") == native_usage.CLAUDE_GRANT_KIND and row.get("key")
-                      and resets_held_for([row], name, now)]
-            if not usable:
+            chosen = choose_reset(reading.get("resets"), name, now)
+            if chosen is None:
                 continue
-            chosen = next((row for row in usable if row.get("next")), None) or min(
-                usable, key=lambda row: (row.get("expires_at") is None, row.get("expires_at") or ""))
             outcome = (claim or _claim_reset_by_key)(chosen["key"], state_dir, overlay)
             line = f"{iso(now)} {pool} {name} used {chosen['key']}: " + (
                 "ok" if outcome.get("ok") else str(outcome.get("error") or "not used"))
@@ -7102,7 +7183,7 @@ def refresh_api_usage(state_dir: Path, roster: dict[str, Any], *, force: bool = 
 
 
 def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None,
-                   state_dir: Path | None = None) -> dict:
+                   state_dir: Path | None = None, prefs: dict[str, Any] | None = None) -> dict:
     ledger = subscriptions.view(subscriptions.path_for(overlay), roster, overview, state_dir=state_dir)
     payload = menubar_renderer().as_json(overview, lead, subscriptions.tray_summary(ledger))
     payload["subscriptions"] = overview.get("subscriptions", [])
@@ -7149,7 +7230,10 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
                              "archived": True, "retired_on": option["retired_on"]}
                             for option in pool.get("options", []) if option.get("retired_on") and not option.get("current")]
     # The API pools' spend blocks come from the cache the refresh path wrote; the operator's budgets are shown, never enforced.
-    api_usage.attach(payload["pools"], state_dir, panel_prefs.load().get("budgets"))
+    prefs = panel_prefs.load() if prefs is None else prefs
+    api_usage.attach(payload["pools"], state_dir, prefs.get("budgets"))
+    # BR-QUOTA-007: used-up windows with what can help, for the clients that announce them; the policy decides who is told.
+    payload["notices"] += used_up_notices(payload["pools"], state_dir, prefs=prefs)
     return payload
 
 
