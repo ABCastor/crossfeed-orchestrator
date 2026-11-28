@@ -803,7 +803,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         var steps: [() -> Void] = []
         func step(_ body: @escaping () -> Void) { steps.append(body) }
         let ids = state.presenter?.tabs.map(\.id) ?? []
-        let providers = state.presenter?.overviewPage(order: ids.filter { $0 != "other" }, show: .used).providers.map(\.id) ?? []
+        // Overview draws a card only for a tab in the strip, so the drag checks use those.
+        let providers = state.presenter?.overviewPage(order: ids.filter { $0 != "other" && state.panel.placement(of: $0) == .shown },
+                                                      show: .used).providers.map(\.id) ?? []
 
         step { settle() }
         step { // Overview: every provider tile opens its tab; the links tile goes to the console
