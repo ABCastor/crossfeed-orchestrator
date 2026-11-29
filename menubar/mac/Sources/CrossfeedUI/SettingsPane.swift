@@ -225,27 +225,48 @@ struct SettingNote: View {
 struct TabsEditor: View {
     @ObservedObject var state: MenuState
 
+    /// One editor row: where the tab sits and whether it can move within its group.
+    struct Row: Identifiable {
+        let tab: TabModel
+        let place: PanelPrefs.Placement
+        let canUp: Bool
+        let canDown: Bool
+        var id: String { tab.id }
+    }
+
+    /// Shown, then More in its own order, then Other when it sits in More, then Off. Kept out of the view
+    /// builder so the compiler checks plain statements.
+    static func rows(tabs: [TabModel], panel: PanelPrefs) -> [Row] {
+        var byID: [String: TabModel] = [:]
+        for tab in tabs { byID[tab.id] = tab }
+        let shown: [TabModel] = tabs.filter { panel.placement(of: $0.id) == .shown }
+        let more: [TabModel] = panel.moreOrdered(tabs.map { $0.id }).compactMap { byID[$0] }
+        let other: [TabModel] = tabs.filter { $0.id == PanelPrefs.fixedLast && panel.placement(of: $0.id) == .more }
+        let off: [TabModel] = tabs.filter { panel.placement(of: $0.id) == .off }
+        var rows: [Row] = []
+        for tab in shown + more + other + off {
+            let place: PanelPrefs.Placement = panel.placement(of: tab.id)
+            let group: [TabModel]
+            switch place {
+            case .shown: group = shown
+            case .more: group = more
+            case .off: group = []
+            }
+            let index: Int = group.firstIndex { $0.id == tab.id } ?? -1
+            rows.append(Row(tab: tab, place: place, canUp: index > 0, canDown: index >= 0 && index + 1 < group.count))
+        }
+        return rows
+    }
+
     var body: some View {
-        let tabs = state.orderedTabs
-        let panel = state.panel
-        let ids = tabs.map(\.id)
-        let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
-        let shown = tabs.filter { panel.placement(of: $0.id) == .shown }
-        let more = panel.moreOrdered(ids).compactMap { byID[$0] }
-        let other = tabs.filter { $0.id == PanelPrefs.fixedLast && panel.placement(of: $0.id) == .more }
-        let off = tabs.filter { panel.placement(of: $0.id) == .off }
+        let rows: [Row] = Self.rows(tabs: state.orderedTabs, panel: state.panel)
         VStack(alignment: .leading, spacing: 0) {
             Text("Overview is always first. More keeps the rest behind one tab.")
                 .font(CF.face(11)).foregroundStyle(CF.quiet).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, MenuMetrics.horizontal).padding(.top, 12).padding(.bottom, 6)
             VStack(spacing: 0) {
-                ForEach(shown + more + other + off) { tab in
-                    let place = panel.placement(of: tab.id)
-                    let group = place == .shown ? shown : (place == .more ? more : [])
-                    let index: Int = group.firstIndex { $0.id == tab.id } ?? -1
-                    let canUp: Bool = index > 0
-                    let canDown: Bool = index >= 0 && index + 1 < group.count
-                    TabEditRow(tab: tab, placement: place, canUp: canUp, canDown: canDown, state: state)
+                ForEach(rows) { row in
+                    TabEditRow(tab: row.tab, placement: row.place, canUp: row.canUp, canDown: row.canDown, state: state)
                 }
             }
             .padding(.horizontal, 6).padding(.bottom, 10)

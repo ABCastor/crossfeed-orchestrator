@@ -2966,6 +2966,13 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
             except ValueError:
                 length = -1
             if length < 0 or length > (65536 if path in {'/order', '/panel/prefs'} or path.startswith('/provider/') else 4096):
+                if 0 < length <= 1048576:
+                    # Read and drop a modest body first: closing on unread bytes resets the socket on macOS,
+                    # and the client then sees a broken connection instead of this refusal.
+                    try:
+                        self.rfile.read(length)
+                    except OSError:
+                        pass
                 self._refuse(413, "Refused", "That request is too large to be a setting.")
                 return
             if path == '/panel/prefs':
