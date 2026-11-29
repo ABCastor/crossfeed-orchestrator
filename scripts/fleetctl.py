@@ -6991,6 +6991,9 @@ PLAN_RESET_KEEP_S = 14 * 86400
 
 
 # BR-QUOTA-008
+PLAN_RESET_MIN_USED = 50.0  # a natural reset is announced only when the window had been at least half used
+
+
 def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now: dt.datetime | None = None,
                        prefs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """One entry per window that just reset, for a client to announce once.
@@ -7031,7 +7034,11 @@ def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now:
                 passed = parse_iso(str(last.get("reset_at"))) <= now
             except (TypeError, ValueError):
                 passed = False
-            if not (passed or now_row["held"] < int(last.get("held") or 0)):
+            spent_held = now_row["held"] < int(last.get("held") or 0)
+            if not (passed or spent_held):
+                continue
+            # A window that was barely used resetting is not news (5-hour windows would announce all day).
+            if not spent_held and float(last["used"]) < PLAN_RESET_MIN_USED:
                 continue
             ident = f"{pool.get('pool')}:{name}:{last.get('reset_at') or iso(now)}"
             if ident not in found:

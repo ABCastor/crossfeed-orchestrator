@@ -87,10 +87,16 @@ class PlanResetNoticeTests(unittest.TestCase):
     def test_a_drop_before_the_reset_time_without_a_used_reset_is_not_a_reset(self):
         # control: the probe sees the same drop as a reset once the reset time has passed
         reset_at = NOW + dt.timedelta(hours=3)
-        self.notices([claude(window(used=40, reset_at=fleetctl.iso(reset_at)))], NOW - dt.timedelta(minutes=10))
-        self.assertEqual(self.notices([claude(window(used=30, reset_at=fleetctl.iso(reset_at)))], NOW), [])
+        self.notices([claude(window(used=70, reset_at=fleetctl.iso(reset_at)))], NOW - dt.timedelta(minutes=10))
+        self.assertEqual(self.notices([claude(window(used=60, reset_at=fleetctl.iso(reset_at)))], NOW), [])
         self.assertEqual(len(self.notices([claude(window(used=0, reset_at=fleetctl.iso(reset_at + dt.timedelta(hours=5))))],
                                           reset_at + dt.timedelta(minutes=1))), 1)
+
+    def test_a_barely_used_window_that_resets_says_nothing(self):
+        # A 5-hour window resets several times a day; only a reset after real use is news.
+        reset_at = fleetctl.iso(NOW - dt.timedelta(hours=1))
+        self.notices([claude(window(used=12, reset_at=reset_at))], NOW - dt.timedelta(hours=2))
+        self.assertEqual(self.notices([claude(window(used=0, reset_at=fleetctl.iso(NOW + dt.timedelta(hours=4))))], NOW), [])
 
     def test_an_unused_window_that_rolls_over_says_nothing(self):
         reset_at = fleetctl.iso(NOW - dt.timedelta(hours=1))
