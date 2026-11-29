@@ -432,10 +432,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         let policy = state.panel.limitPolicy
         let windows = AlertEngine.step(alertState, AlertEngine.windows(of: presenter), now: presenter.now,
                                        low: state.prefs.notifyLow, reset: state.prefs.notifyReset, policy: policy)
-        let notices = AlertEngine.notices(windows.state, presenter.glance.notices, policy: policy)
+        let notices = AlertEngine.notices(windows.state, presenter.glance.notices, policy: policy, now: presenter.now)
         alertState = notices.state
         alertStore.save(notices.state)
-        deliver(windows.events + notices.events)
+        deliver(AlertEngine.withoutRepeatedResets(windows.events, notices: presenter.glance.notices, policy: policy) + notices.events)
     }
 
     /// Posts notices. The first one asks for permission if the system has not been asked yet; a refusal drops them quietly.

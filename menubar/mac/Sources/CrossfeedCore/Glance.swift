@@ -284,22 +284,29 @@ public struct Readings: Decodable, Equatable {
 }
 
 /// One entry of the glance's `notices`. `auto_reset` is the line an automatic reset use leaves; a `used_up` entry names the window
-/// and what can help (resets held, credits). Every field but `kind` and `text` may be missing.
+/// and what can help (resets held, credits); a `plan_reset` entry (`id` "pool:window:reset time", `title` "Claude weekly reset",
+/// `body` "0% used") says a plan's window started over. Every field but `kind` may be missing.
 public struct GlanceNotice: Decodable, Equatable {
     public var kind: String
     public var text: String
+    public var id: String?
+    public var title: String?
+    public var body: String?
     public var at: String?
     public var pool: String?
     public var window: String?
     public var resetsHeld: Int?
     public var credits: String?
 
-    enum CodingKeys: String, CodingKey { case kind, text, at, pool, window, resetsHeld = "resets_held", credits }
+    enum CodingKeys: String, CodingKey { case kind, text, id, title, body, at, pool, window, resetsHeld = "resets_held", credits }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         kind = try c.decode(String.self, forKey: .kind)
         text = (try? c.decode(String.self, forKey: .text)) ?? ""
+        id = try? c.decodeIfPresent(String.self, forKey: .id)
+        title = try? c.decodeIfPresent(String.self, forKey: .title)
+        body = try? c.decodeIfPresent(String.self, forKey: .body)
         at = try? c.decodeIfPresent(String.self, forKey: .at)
         pool = try? c.decodeIfPresent(String.self, forKey: .pool)
         window = try? c.decodeIfPresent(String.self, forKey: .window)
@@ -307,8 +314,9 @@ public struct GlanceNotice: Decodable, Equatable {
         credits = (try? c.decodeIfPresent(String.self, forKey: .credits)) ?? (try? c.decodeIfPresent(Double.self, forKey: .credits)).map { String(Int($0)) }
     }
 
-    public init(kind: String, text: String, at: String? = nil, pool: String? = nil, window: String? = nil, resetsHeld: Int? = nil, credits: String? = nil) {
-        self.kind = kind; self.text = text; self.at = at; self.pool = pool; self.window = window; self.resetsHeld = resetsHeld; self.credits = credits
+    public init(kind: String, text: String = "", id: String? = nil, title: String? = nil, body: String? = nil, at: String? = nil,
+                pool: String? = nil, window: String? = nil, resetsHeld: Int? = nil, credits: String? = nil) {
+        self.kind = kind; self.text = text; self.id = id; self.title = title; self.body = body; self.at = at; self.pool = pool; self.window = window; self.resetsHeld = resetsHeld; self.credits = credits
     }
 }
 

@@ -512,7 +512,7 @@ func (menu *menu) run(ctx context.Context, c config) {
 		}()
 	}
 	// Used-up windows are announced through the desktop's notification service when there is one (notify.go).
-	var told announcer
+	told := announcer{resetFile: planResetState()}
 	notifier := newSender(open)
 	refresh()
 	poll() // the first reading on start-up: a fresh install has nothing cached yet

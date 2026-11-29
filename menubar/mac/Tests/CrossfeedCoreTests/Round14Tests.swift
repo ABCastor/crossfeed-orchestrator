@@ -206,3 +206,89 @@ final class CrossfeedChatPlanTests: XCTestCase {
         XCTAssertEqual(p.providerPage(for: "openrouter-free", show: .used)?.models.first?.usd, "$0.00")
     }
 }
+
+/// `plan_reset` notices: said once per id under Notify and Auto, never under Quiet.
+final class PlanResetNoticeTests: XCTestCase {
+    private let notify = PanelPrefs.LimitPolicy(mode: .notify)
+    private let auto = PanelPrefs.LimitPolicy(mode: .auto)
+    private let quiet = PanelPrefs.LimitPolicy(mode: .quiet)
+    private let clock = ISO8601DateFormatter().date(from: "2026-11-29T11:30:00Z")!
+
+    private func reset(_ window: String = "weekly", at: String = "2026-11-29T11:04:15Z", pool: String = "codex", title: String = "Codex weekly reset") -> GlanceNotice {
+        GlanceNotice(kind: "plan_reset", id: "\(pool):\(window):\(at)", title: title, body: "0% used", pool: pool, window: window)
+    }
+
+    func testTheGlanceNoticeIsDecodedAsContracted() throws {
+        let json = #"""
+        {"schema":1,"title":"x","pools":[],"subscriptions":[],"notices":[
+          {"kind":"plan_reset","id":"claude:weekly:2026-12-01T13:00:00Z","pool":"claude","window":"weekly","title":"Claude weekly reset","body":"0% used"}]}
+        """#
+        let notice = try XCTUnwrap(Glance.decode(Data(json.utf8)).notices.first)
+        XCTAssertEqual(notice.kind, "plan_reset")
+        XCTAssertEqual(notice.id, "claude:weekly:2026-12-01T13:00:00Z")
+        XCTAssertEqual([notice.pool, notice.window, notice.title, notice.body], ["claude", "weekly", "Claude weekly reset", "0% used"])
+    }
+
+    func testNotifyAndAutoSayItOnceAndARelaunchRepeatsNothing() throws {
+        for policy in [notify, auto] {
+            let first = AlertEngine.notices(AlertState(), [reset()], policy: policy, now: clock)
+            XCTAssertEqual(first.events.count, 1)
+            XCTAssertEqual(first.events.first?.kind, .planReset)
+            XCTAssertEqual(first.events.first?.title, "Codex weekly reset")
+            XCTAssertEqual(first.events.first?.body, "0% used")
+            XCTAssertEqual(AlertEngine.notices(first.state, [reset()], policy: policy, now: clock).events.count, 0, "the glance repeats it: once per id")
+            // The memory is saved and read back by the next launch.
+            let saved = try JSONDecoder().decode(AlertState.self, from: JSONEncoder().encode(first.state))
+            XCTAssertEqual(AlertEngine.notices(saved, [reset()], policy: policy, now: clock).events.count, 0)
+            // The next reset has its own id.
+            XCTAssertEqual(AlertEngine.notices(saved, [reset(), reset(at: "2026-12-06T11:04:15Z")], policy: policy,
+                                               now: clock.addingTimeInterval(7 * 86400)).events.count, 1)
+        }
+    }
+
+    func testQuietSaysNothingAndRemembersSoNothingIsReleasedLater() {
+        let quietly = AlertEngine.notices(AlertState(), [reset()], policy: quiet, now: clock)
+        XCTAssertTrue(quietly.events.isEmpty)
+        XCTAssertEqual(AlertEngine.notices(quietly.state, [reset()], policy: notify, now: clock).events.count, 0)
+    }
+
+    func testAnOldResetIsRememberedNotSaid() {
+        let old = reset(at: "2026-11-26T11:04:15Z")
+        let result = AlertEngine.notices(AlertState(), [old], policy: notify, now: clock)
+        XCTAssertTrue(result.events.isEmpty, "three days old: a first run or a long sleep is not news")
+        XCTAssertTrue(result.state.told.contains("plan|codex:weekly:2026-11-26T11:04:15Z"))
+    }
+
+    func testIncompleteNoticesAndOtherKindsAreIgnored() {
+        let notices = [GlanceNotice(kind: "plan_reset", id: "a:b:2026-11-29T11:00:00Z"), GlanceNotice(kind: "plan_reset", title: "No id"),
+                       GlanceNotice(kind: "plan_reset", id: "", title: "Empty id"), GlanceNotice(kind: "mystery", id: "x", title: "Hi")]
+        let result = AlertEngine.notices(AlertState(), notices, policy: notify, now: clock)
+        XCTAssertTrue(result.events.isEmpty)
+        XCTAssertTrue(result.state.told.isEmpty)
+    }
+
+    func testTheAutomaticUseLineStillWorksBesideIt() {
+        let auto = GlanceNotice(kind: "auto_reset", text: "Used the weekly reset automatically", at: "2026-11-29T11:00:00Z")
+        let result = AlertEngine.notices(AlertState(), [auto, reset()], policy: notify, now: clock)
+        XCTAssertEqual(result.events.map(\.kind), [.auto, .planReset])
+    }
+
+    func testManyIdsAreAllRemembered() {
+        var state = AlertState()
+        for day in 1...30 {
+            state = AlertEngine.notices(state, [reset(at: String(format: "2026-11-%02dT11:04:15Z", day))], policy: quiet, now: clock).state
+        }
+        XCTAssertEqual(state.told.count, 30)
+        XCTAssertEqual(AlertEngine.notices(state, [reset(at: "2026-11-01T11:04:15Z")], policy: notify, now: clock).events.count, 0)
+    }
+
+    func testTheAppsOwnResetNoticeStandsDownWhenTheGlanceSaysTheSame() {
+        let own = AlertEvent(kind: .reset, id: "codex|weekly||reset|1796000000", title: "Codex weekly reset", body: "Ready to use again.")
+        let other = AlertEvent(kind: .reset, id: "claude|weekly||reset|1796000000", title: "Claude weekly reset", body: "Ready to use again.")
+        let low = AlertEvent(kind: .low, id: "codex|weekly||low|1", title: "Codex weekly at 90%", body: "")
+        let kept = AlertEngine.withoutRepeatedResets([own, other, low], notices: [reset()], policy: notify)
+        XCTAssertEqual(kept.map(\.id), [other.id, low.id])
+        XCTAssertEqual(AlertEngine.withoutRepeatedResets([own], notices: [reset()], policy: quiet).count, 1, "Quiet: the glance's notice is not said, the switch is the operator's")
+        XCTAssertEqual(AlertEngine.withoutRepeatedResets([own], notices: [], policy: notify).count, 1)
+    }
+}

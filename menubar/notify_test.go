@@ -2,9 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func decodeNotices(t *testing.T, raw string) []glanceNotice {
@@ -140,4 +143,105 @@ func TestUsedUpFragmentsLandOnThePanelLikeTheMacAppsDeepLinks(t *testing.T) {
 	if got != "http://127.0.0.1:8181/login?key=abc&next=%2Fpanel#tab=claude&use=weekly" {
 		t.Fatal(got)
 	}
+}
+
+const planResetRaw = `[
+ {"kind":"plan_reset","id":"codex:weekly:2026-11-29T11:04:15Z","pool":"codex","window":"weekly","title":"Codex weekly reset","body":"0% used"},
+ {"kind":"plan_reset","id":"claude:weekly:2026-11-29T09:00:00Z","pool":"claude","window":"weekly","title":"Claude weekly reset","body":"0% used"},
+ {"kind":"plan_reset","id":"","title":"No id"},
+ {"kind":"plan_reset","id":"x:y:2026-11-29T09:00:00Z","title":""}]`
+
+var resetClock = time.Date(2026, 11, 29, 11, 30, 0, 0, time.UTC)
+
+func TestAPlanResetIsAnnouncedOncePerIdAndTheSecondReadingSaysNothing(t *testing.T) {
+	notices := decodeNotices(t, planResetRaw)
+	var a announcer
+	got := a.freshResets(notices, "notify", resetClock)
+	if len(got) != 2 || got[0].ID != "codex:weekly:2026-11-29T11:04:15Z" {
+		t.Fatalf("two complete notices, the empty ones ignored: %+v", got)
+	}
+	if again := a.freshResets(notices, "notify", resetClock.Add(time.Minute)); len(again) != 0 {
+		t.Fatalf("the glance repeats a notice; the tray does not: %+v", again)
+	}
+	next := decodeNotices(t, strings.ReplaceAll(planResetRaw, "2026-11-29T11:04:15Z", "2026-12-06T11:04:15Z"))
+	if got := a.freshResets(next, "notify", resetClock.Add(7*24*time.Hour)); len(got) != 1 || !strings.HasPrefix(got[0].ID, "codex:") {
+		t.Fatalf("the next reset has its own id: %+v", got)
+	}
+}
+
+func TestPlanResetsFollowTheModeQuietSaysNothingAndRemembers(t *testing.T) {
+	notices := decodeNotices(t, planResetRaw)
+	for _, mode := range []string{"notify", "auto"} {
+		var a announcer
+		if got := a.freshResets(notices, mode, resetClock); len(got) != 2 {
+			t.Fatalf("%s announces: %+v", mode, got)
+		}
+	}
+	var quiet announcer
+	if got := quiet.freshResets(notices, "quiet", resetClock); len(got) != 0 {
+		t.Fatalf("quiet announced: %+v", got)
+	}
+	if got := quiet.freshResets(notices, "notify", resetClock); len(got) != 0 {
+		t.Fatalf("what quiet heard is not released when the mode changes: %+v", got)
+	}
+}
+
+func TestAnOldPlanResetIsRememberedNotAnnounced(t *testing.T) {
+	notices := decodeNotices(t, planResetRaw)
+	var a announcer
+	if got := a.freshResets(notices, "notify", resetClock.Add(72*time.Hour)); len(got) != 0 {
+		t.Fatalf("three days old is not news: %+v", got)
+	}
+	if len(a.resets) != 2 {
+		t.Fatalf("both are remembered: %v", a.resets)
+	}
+}
+
+func TestTheToldIdsSurviveARestartAndAreForgottenAfterTheGlanceDoes(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "crossfeed", "plan-reset-told.json")
+	notices := decodeNotices(t, planResetRaw)
+	first := announcer{resetFile: file}
+	if len(first.freshResets(notices, "notify", resetClock)) != 2 {
+		t.Fatal("first run announces")
+	}
+	info, err := os.Stat(file)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the memory is a private file: %v %v", info, err)
+	}
+	restarted := announcer{resetFile: file}
+	if got := restarted.freshResets(notices, "notify", resetClock.Add(time.Hour)); len(got) != 0 {
+		t.Fatalf("a restart repeats nothing: %+v", got)
+	}
+	later := announcer{resetFile: file}
+	later.freshResets(nil, "notify", resetClock.Add(16*24*time.Hour))
+	if len(later.resets) != 0 {
+		t.Fatalf("ids older than the glance keeps them are dropped: %v", later.resets)
+	}
+}
+
+func TestAPlanResetNotificationIsItsTitleAndBodyWithNoButtons(t *testing.T) {
+	n := notificationFor(decodeNotices(t, planResetRaw)[0])
+	if n.Summary != "Codex weekly reset" || n.Body != "0% used" || len(n.Actions) != 0 {
+		t.Fatalf("%+v", n)
+	}
+}
+
+func TestAnnounceSendsPlanResetsUnderNotifyAndAutoAndNotUnderQuiet(t *testing.T) {
+	recent := strings.NewReplacer("2026-11-29T11:04:15Z", time.Now().UTC().Add(-time.Hour).Format(time.RFC3339),
+		"2026-11-29T09:00:00Z", time.Now().UTC().Add(-2*time.Hour).Format(time.RFC3339)).Replace(planResetRaw)
+	notices := decodeNotices(t, recent)
+	f := &fakeSender{}
+	var quiet panelPrefs
+	quiet.LimitPolicy.Mode = "quiet"
+	announce(&announcer{}, f, notices, quiet)
+	if len(f.sent) != 0 {
+		t.Fatal("quiet sent a plan reset")
+	}
+	var auto panelPrefs
+	auto.LimitPolicy.Mode = "auto"
+	announce(&announcer{}, f, notices, auto)
+	if len(f.sent) != 2 {
+		t.Fatalf("auto sent %d", len(f.sent))
+	}
+	announce(&announcer{}, nil, notices, panelPrefs{}) // no notification service: nothing breaks
 }
