@@ -345,6 +345,33 @@ def _window_projection(window: dict, fleet: Any) -> tuple[float | None, dict]:
 # BR-SELECT-004
 OPUS_HARD_REASONING = "claude-opus-5-5"
 ASTRA_HARD_REASONING = "gpt-6.2-astra"
+# BR-SELECT-013: Crossfeed Chat costs nothing extra, so it takes a text job when its estimated success is
+# within this many points of the best eligible route's and it answers within the job's time.
+CHAT_FIT_MARGIN = 0.05
+CHAT_LATENCY_BUDGET_S = {"easy": 180, "ordinary": 900, "hard": 1800}
+
+
+# BR-SELECT-013
+def _chat_routes(scored: list[dict], state_dir: Path, fleet: Any, difficulty: str) -> list[dict]:
+    """The eligible Crossfeed Chat routes whose measured answer time fits the job (BR-SELECT-013).
+
+    Every hard gate (mode, modality, data class, role, switches, worker pauses, Pro allowance) has already
+    run; this only reads the median answer time of the last 14 days. Fewer than three answers is unmeasured
+    and does not exclude a route."""
+    budget = CHAT_LATENCY_BUDGET_S.get(difficulty, CHAT_LATENCY_BUDGET_S["ordinary"])
+    routes = []
+    for item in scored:
+        if item.get("harness") != "chatgpt-chat" or item.get("funding") != "included" or item.get("chatgpt_pi"):
+            continue
+        try:
+            median = fleet.chatgpt_pro.median_latency(state_dir, item.get("run_as") or item["model_key"])
+        except (OSError, ValueError, TypeError):
+            median = None
+        item["chat_latency"] = {"median_s": None if median is None else round(median), "budget_s": budget,
+                                "basis": "answered runs, 14 days" if median is not None else "unmeasured"}
+        if median is None or median <= budget:
+            routes.append(item)
+    return routes
 
 
 def _opus_quota_refusal(roster, runtime, fleet):
@@ -1524,8 +1551,20 @@ def select_option(roster: dict, runtime: dict, state_dir: Path, role: str, *,
         item["efficient_effort"] = efficient.get((item["pool"], item["model_key"]))
     scored = fit_efforts(scored, difficulty)
     hard_reasoning_preference = None
+    chat_preference = None
     preferred = []
-    if prefer_opus:
+    chat_routes = (_chat_routes(scored, state_dir, fleet, difficulty)
+                   if target is None and stakes != "irreversible" else [])
+    # BR-SELECT-014: GPT-6 Pro through Crossfeed Chat takes hard reasoning and hard reviews first; Opus
+    # (BR-SELECT-004) and then Astra stay the fallbacks when Pro is paused, refused, switched off or too slow.
+    pro_first = (policy.get("prefer_gpt_pro_hard_reasoning", True) is not False
+                 and (role == "hard-reasoning" or (family == "review" and difficulty == "hard")))
+    if pro_first:
+        pro = [o for o in chat_routes if o.get("worker_level") == "pro" and not o["q"]["unknown"]]
+        if pro:
+            preferred = pro
+            hard_reasoning_preference = {"route": "gpt-pro", "latency": pro[0]["chat_latency"]}
+    if prefer_opus and not preferred:
         preferred = [o for o in scored if o.get("hard_reasoning_opus")]
         if preferred:
             hard_reasoning_preference = {"route": "opus"}
@@ -1534,9 +1573,18 @@ def select_option(roster: dict, runtime: dict, state_dir: Path, role: str, *,
             preferred = [o for o in gpt if o["model_identity"] == ASTRA_HARD_REASONING] or gpt
             hard_reasoning_preference = {"route": "gpt-fallback" if preferred else "no-gpt-fallback",
                                          "reason": opus_refusal or "Opus not admitted"}
-        if preferred:
-            ids = {id(o) for o in preferred}
-            scored = preferred + [o for o in scored if id(o) not in ids]
+    if not preferred and chat_routes:
+        # BR-SELECT-013: the included relay wins a text job its model fits.
+        best = max(o["p_success"] for o in scored)
+        fit = [o for o in chat_routes if o["p_success"] >= best - CHAT_FIT_MARGIN]
+        if fit:
+            preferred = sorted(fit, key=lambda o: (o["expected_cost"] is None, o["expected_cost"] or 0, -o["p_success"]))
+            chat_preference = {"route": "crossfeed-chat", "margin": CHAT_FIT_MARGIN,
+                               "best_p_success": round(best, 4), "chat_p_success": round(preferred[0]["p_success"], 4),
+                               "latency": preferred[0]["chat_latency"]}
+    if preferred:
+        ids = {id(o) for o in preferred}
+        scored = preferred + [o for o in scored if id(o) not in ids]
     if target is not None and any(option.get("pro_fallback") for option in scored):
         # An exact ChatGPT Pro request follows its established effort fallback.
         scored.sort(key=lambda option: option.get("worker_level") != "xhigh")
@@ -1585,7 +1633,7 @@ def select_option(roster: dict, runtime: dict, state_dir: Path, role: str, *,
               "calibration_difficulty": difficulty, "effort_fit": choice.get("effort_fit"),
               "cash_preference": cash_preference,
               "quota_fallback": "measured-pi-coding-relay" if relay is not None else None,
-              "hard_reasoning_preference": hard_reasoning_preference,
+              "hard_reasoning_preference": hard_reasoning_preference, "chat_preference": chat_preference,
               "lambdas": {pool: value["lambda"] for pool, value in prices.items()},
               "pool_prices": prices, "pool_cash": pool_cash, "role": role, "family": family, "stakes": stakes,
               "rejected": rejected, "allow": allow_list, "selection_file": str(receipt) if receipt else None,

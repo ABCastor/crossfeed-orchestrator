@@ -250,3 +250,152 @@ class GlancePlanResetTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from tests.test_selector import quality_row, selector  # noqa: E402  (the selector fixtures)
+
+SELECT_NOW = dt.datetime(2026, 11, 29, 12, tzinfo=dt.timezone.utc)
+
+
+class ChatFirstRoutingTests(unittest.TestCase):
+    """BR-SELECT-013 and BR-SELECT-014 on the selector itself; no relay, no model and no reset is ever reached."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.state = Path(folder.name)
+        self.roster = json.loads((ROOT / "tests/fixtures/access-overlay.test.json").read_text())
+        self.roster["policy"]["selector"] = {"allowed_pools_by_role": {"default": ["codex", "claude", "chatgpt-work"]},
+                                             "prefer_opus_hard_reasoning": True}
+        for pool in ("codex", "claude"):
+            self.roster["quota_pools"][pool]["value_capacity"] = {"weekly_usd_equivalent": 50, "source": "test plan"}
+        self.roster["quota_pools"]["chatgpt-work"] = {"plan": {"name": "Included Chat", "limit": "none-known"}}
+        for level, cell in (("high", ("gpt-6-sol", "high")), ("pro", ("gpt-6-astra", "max"))):
+            key = f"chatgpt:latest-{level}"
+            self.roster["lanes"].append({
+                "lane_id": key, "model_key": key, "selector": key, "harness": "chatgpt-chat", "provider": "chatgpt",
+                "quota_pool": "chatgpt-work", "admission_status": "active", "access_status": "verified",
+                "roles": ["review", "hard-reasoning", "writing", "research", "implementation"], "allowed_modes": ["read-only"],
+                "max_parallel": 1, "worker_level": level, "worker_label": f"latest-{level}", "worker_row": "GPT-6",
+                "benchmark_identity": cell[0], "benchmark_effort": cell[1], "gateway_service": "chatgpt"})
+            self.roster["effort"][key] = {"levels": {"chatgpt-chat": [level]}, "default": level}
+        self.grades(high=.78, pro=.8)
+        (self.state / "evidence").mkdir()
+        rows = [dict(quality_row(key, level, pass_rate=.8, price=.01), own_cost={pool: {"percent_per_task": .05}})
+                for pool, key, level in (("codex", "gpt-6.1-sol", "high"), ("claude", "claude-opus-5-5", "high"))]
+        (self.state / "evidence/levels.json").write_text(json.dumps({"rows": rows}))
+        self.latency = {}
+        for patch in (mock.patch.object(fleetctl, "utc_now", return_value=SELECT_NOW),
+                      mock.patch.object(fleetctl.chatgpt_pro, "median_latency",
+                                        lambda state, name, now=None: self.latency.get(name)),
+                      mock.patch.dict("os.environ", {"FLEET_QUOTA_POLICY": "clock_aware", "FLEET_IGNORE_QUOTA": "0"})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def grades(self, high, pro):
+        self.roster["benchmark_priors"] = {
+            "gpt-6-sol": {"high": {"slug": "gpt-6-sol-high", "release_date": "2026-09-22", "read_on": "2026-11-25",
+                                   "evaluations": {"terminal_bench_4": high, "lcr": high}, "pricing": {"in": 2, "out": 10}}},
+            "gpt-6-astra": {"max": {"slug": "gpt-6-astra-max", "release_date": "2026-09-03", "read_on": "2026-11-29",
+                                    "evaluations": {"terminal_bench_4": pro, "lcr": pro}, "pricing": {"in": 10, "out": 50}}}}
+
+    def answers(self, selector_name, seconds):
+        # The measured median answer time (chatgpt_pro.median_latency, tested on its own below).
+        self.latency[selector_name] = seconds
+
+    def select(self, role, runtime=None, **kwargs):
+        return selector.select_option(self.roster, runtime or {}, self.state, role, fleet=fleetctl,
+                                      no_explore=True, persist_receipts=False, **kwargs)
+
+    # BR-SELECT-013
+    def test_chat_takes_a_review_its_model_fits_even_when_a_paid_route_is_a_little_cheaper(self):
+        rows = json.loads((self.state / "evidence/levels.json").read_text())["rows"]
+        for row in rows:
+            row["own_cost"] = {pool: {"percent_per_task": .0005} for pool in row["own_cost"]}
+        (self.state / "evidence/levels.json").write_text(json.dumps({"rows": rows}))
+        self.grades(high=.75, pro=.76)
+        result = self.select("review")
+        paid = next(item for item in result["top3"] if item["pool"] == "claude")
+        self.assertLess(paid["expected_cost"], result["choice"]["expected_cost"])   # Claude is a little cheaper
+        self.assertEqual(result["choice"]["pool"], "chatgpt-work")
+        self.assertEqual(result["chat_preference"]["route"], "crossfeed-chat")
+        self.assertGreaterEqual(result["chat_preference"]["chat_p_success"],
+                                result["chat_preference"]["best_p_success"] - selector.CHAT_FIT_MARGIN)
+
+    def test_control_a_chat_model_that_does_not_fit_gets_no_preference(self):
+        self.grades(high=.2, pro=.2)
+        result = self.select("review")
+        self.assertIsNone(result["chat_preference"])
+        best = max(item["p_success"] for item in result["top3"])
+        self.assertLess(next(i for i in result["top3"] if i["pool"] == "chatgpt-work")["p_success"],
+                        best - selector.CHAT_FIT_MARGIN)
+
+    def test_chat_never_takes_a_job_that_edits_files(self):
+        # MUST NOT: implementation writes in a worktree; the relay is read-only text.
+        result = self.select("implementation")
+        self.assertNotEqual(result["choice"]["pool"], "chatgpt-work")
+        self.assertTrue(any(reason.startswith("chatgpt:latest-") and reason.endswith("mode write")
+                            for reason in result["rejected"]), result["rejected"])
+        # control: the same lanes are seen and chosen for a read-only job
+        self.assertEqual(self.select("implementation", mode="read-only")["choice"]["pool"], "chatgpt-work")
+
+    def test_a_worker_the_relay_pauses_is_not_preferred(self):
+        for lane in self.roster["lanes"]:
+            if lane.get("harness") == "chatgpt-chat":
+                lane["gateway_status"] = {"rate_limited": True}
+        result = self.select("review")
+        self.assertNotEqual(result["choice"]["pool"], "chatgpt-work")
+        self.assertIn("chatgpt:latest-high: worker quota paused", result["rejected"])
+
+    def test_a_chat_route_slower_than_the_job_allows_is_not_preferred(self):
+        self.answers("chatgpt:latest-high", 2000)
+        self.answers("chatgpt:latest-pro", 2000)
+        result = self.select("review")                       # ordinary: 900 s
+        self.assertIsNone(result["chat_preference"])
+        self.assertEqual({i["chat_latency"]["median_s"] for i in result["top3"] if i["pool"] == "chatgpt-work"}, {2000})
+        # control: answers within the budget keep the preference
+        self.latency.clear()
+        self.answers("chatgpt:latest-pro", 400)
+        self.assertEqual(self.select("review")["chat_preference"]["latency"]["median_s"], 400)
+
+    # BR-SELECT-014
+    def test_gpt_6_pro_takes_hard_reasoning_ahead_of_opus(self):
+        self.answers("chatgpt:latest-pro", 420)
+        result = self.select("hard-reasoning")
+        self.assertEqual(result["choice"]["model_key"], "chatgpt:latest-pro")
+        self.assertEqual(result["hard_reasoning_preference"]["route"], "gpt-pro")
+        self.assertEqual(result["hard_reasoning_preference"]["latency"]["median_s"], 420)
+
+    def test_a_hard_review_goes_to_gpt_6_pro_and_an_ordinary_one_follows_the_scores(self):
+        self.assertEqual(self.select("review", difficulty="hard")["hard_reasoning_preference"]["route"], "gpt-pro")
+        self.assertIsNone(self.select("review")["hard_reasoning_preference"])
+
+    def test_opus_is_the_fallback_when_pro_is_paused_slow_or_turned_off(self):
+        paused = {"chatgpt_pro_blocks": {"chatgpt-work": {"until": fleetctl.iso(SELECT_NOW + dt.timedelta(hours=3))}}}
+        self.assertEqual(self.select("hard-reasoning", paused)["hard_reasoning_preference"]["route"], "opus")
+        self.answers("chatgpt:latest-pro", 2400)              # hard: 1800 s
+        self.assertEqual(self.select("hard-reasoning")["hard_reasoning_preference"]["route"], "opus")
+        self.latency.clear()
+        self.roster["policy"]["selector"]["prefer_gpt_pro_hard_reasoning"] = False
+        self.assertEqual(self.select("hard-reasoning")["hard_reasoning_preference"]["route"], "opus")
+
+    def test_an_ungraded_pro_is_not_sent_hard_reasoning(self):
+        del self.roster["benchmark_priors"]["gpt-6-astra"]
+        self.assertEqual(self.select("hard-reasoning")["hard_reasoning_preference"]["route"], "opus")
+
+
+class AnswerTimeTests(unittest.TestCase):
+    def test_the_median_comes_from_answered_chat_runs_of_the_last_14_days(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            def row(seconds, days_ago=0, rc=0, harness="chatgpt-chat", name="chatgpt:latest-pro"):
+                end = SELECT_NOW - dt.timedelta(days=days_ago, hours=1)
+                return json.dumps({"harness": harness, "selector": name, "returncode": rc,
+                                   "started_at": fleetctl.iso(end - dt.timedelta(seconds=seconds)), "ended_at": fleetctl.iso(end)})
+            lines = [row(300), row(400), row(500), row(9000, days_ago=20), row(5, rc=1), row(1, harness="claude"),
+                     row(60, name="chatgpt:latest-high")]
+            (state / "runs.jsonl").write_text("\n".join(lines) + "\n")
+            median = fleetctl.chatgpt_pro.median_latency
+            self.assertEqual(median(state, "chatgpt:latest-pro", now=SELECT_NOW), 400)
+            self.assertIsNone(median(state, "chatgpt:latest-high", now=SELECT_NOW))   # one answer is not a median
+            self.assertIsNone(median(Path(folder) / "missing", "chatgpt:latest-pro", now=SELECT_NOW))

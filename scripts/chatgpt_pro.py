@@ -82,6 +82,41 @@ def _ledger_projection(state_dir):
         return _pro_ledger(path, revision)
 
 
+@functools.lru_cache(maxsize=4)
+def _answer_times(path, revision):
+    """(selector, ended, seconds) for each answered Crossfeed Chat run; nothing else of the row is kept."""
+    result = []
+    for row in _rows(path):
+        if row.get("harness") != "chatgpt-chat" or row.get("returncode") != 0 or not isinstance(row.get("selector"), str):
+            continue
+        started, ended = _stamp(row.get("started_at")), _stamp(row.get("ended_at"))
+        if started is not None and ended is not None and ended >= started:
+            result.append((row["selector"], ended, ended - started))
+    return tuple(result)
+
+
+LATENCY_DAYS = 14
+LATENCY_MIN_RUNS = 3
+
+
+def median_latency(state_dir, selector, *, now=None):
+    """Median seconds a saved worker took to answer over the last 14 days, or None below three answers."""
+    path = (Path(state_dir) / "runs.jsonl").resolve()
+    with _LEDGER_LOCK:
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return None
+        rows = _answer_times(path, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    clock = (now or dt.datetime.now(dt.timezone.utc)).timestamp()
+    times = sorted(seconds for name, ended, seconds in rows
+                   if name == selector and clock - LATENCY_DAYS * 86400 < ended <= clock)
+    if len(times) < LATENCY_MIN_RUNS:
+        return None
+    middle = len(times) // 2
+    return times[middle] if len(times) % 2 else (times[middle - 1] + times[middle]) / 2
+
+
 def usage(roster, state_dir, pool, *, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     clock = now.timestamp()
