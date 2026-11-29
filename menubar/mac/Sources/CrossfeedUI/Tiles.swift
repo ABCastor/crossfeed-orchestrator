@@ -460,6 +460,9 @@ struct ProviderCardTile: View {
                                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).truncationMode(.tail)
                             Spacer(minLength: 0)
                             if let pace = line.pace, !line.full { PaceWordView(pace: pace) }
+                            if let held = line.heldText {
+                                Text(held).font(CF.face(12, .medium)).monospacedDigit().foregroundStyle(CF.betweenText).lineLimit(1).fixedSize()
+                            }
                         }
                         .frame(minHeight: 16)
                     } else {

@@ -275,6 +275,27 @@ extension Presenter {
 
     // MARK: Limits
 
+    /// The word the glance already chose for a window ("19% surplus"): its status and points, else its words. The sum from
+    /// elapsed time is only for a pace that carries neither. A held reset never touches it: the glance judges a held window
+    /// by the provider's own figure, and the "🎟️ 1 held" mark is added beside the word, not instead of it.
+    static func paceWord(_ pace: Pace?, used: Double) -> PaceWord? {
+        guard let pace else { return nil }
+        let kinds: [String: PaceWord.Kind] = ["surplus": .surplus, "deficit": .deficit]
+        if pace.status == "on_pace" { return PaceWord(text: "on pace", kind: .onPace) }
+        if let status = pace.status, let kind = kinds[status], let points = pace.points {
+            return PaceWord(text: "\(points)% \(status)", kind: kind)
+        }
+        if let words = pace.words?.lowercased() {
+            if words.hasPrefix("on pace") { return PaceWord(text: "on pace", kind: .onPace) }
+            let number = words.prefix { $0.isNumber }
+            for (name, kind) in kinds where !number.isEmpty && words.contains(name) { return PaceWord(text: "\(number)% \(name)", kind: kind) }
+        }
+        guard let elapsed = pace.elapsedPercent else { return nil }
+        let delta = used - elapsed
+        return abs(delta) < 1 ? PaceWord(text: "on pace", kind: .onPace)
+            : PaceWord(text: "\(Int(abs(delta).rounded()))% \(delta > 0 ? "deficit" : "surplus")", kind: delta > 0 ? .deficit : .surplus)
+    }
+
     func limitLine(_ limit: Limit, id: String, show: PanelPrefs.Show) -> LimitLine {
         let scope = limit.scope.map { $0.hasSuffix(" only") ? String($0.dropLast(5)) : $0 }.flatMap { $0.isEmpty ? nil : $0 }
         let title = limit.title ?? "Usage"
@@ -289,12 +310,7 @@ extension Presenter {
         let used = min(100, max(0, raw))
         let full = used >= Self.usedUp
         let elapsed = full ? nil : limit.pace?.elapsedPercent
-        var pace: PaceWord?
-        if let elapsed {
-            let delta = used - elapsed
-            pace = abs(delta) < 1 ? PaceWord(text: "on pace", kind: .onPace)
-                : PaceWord(text: "\(Int(abs(delta).rounded()))% \(delta > 0 ? "deficit" : "surplus")", kind: delta > 0 ? .deficit : .surplus)
-        }
+        let pace = Self.paceWord(limit.pace, used: used)
         var runsOut: String?
         // A window with a held reset is not about to run out: the reset is the way on, so the words say that instead.
         if !full, limit.held == 0, limit.pace?.status == "deficit", let s = limit.pace?.runsOutInS, s > 0 { runsOut = "Runs out in " + Self.span(s) }
