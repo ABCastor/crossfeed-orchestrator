@@ -13,12 +13,26 @@ STATES = {"sleeping", "probed-ok", "unavailable"}
 
 # BR-SELECT-010 · The saved row, not its arbitrary label or whether it is
 # today's default, identifies the documented backing model.
-BENCHMARK_SOURCE = "https://help.openai.com/en/articles/20001354-gpt-56-and-gpt-6-pro-in-chatgpt"
+BENCHMARK_SOURCE = "https://help.openai.com/en/articles/20001354-gpt-6-and-other-models-in-chatgpt"
+# Artificial Analysis grades ChatGPT Pro as the plan's best model: "ChatGPT Pro uses GPT-6 Astra (max)"
+# (read 2026-11-29). OpenAI: "Pro uses GPT-6 Pro, powered by GPT-6 Astra" (help article 20001354, read 2026-11-29).
+PRO_BENCHMARK_SOURCE = "https://artificialanalysis.ai/agents/chatbots/chatgpt"
+LEVEL_WORDS = {"instant": "Instant", "medium": "Medium", "high": "High", "xhigh": "Extra High", "pro": "Pro"}
+# The picker's own name for the Pro level of a row. OpenAI names it GPT-6 Pro on the GPT-6 row and
+# "Latest > 6 Pro" in the newer picker; an older row's Pro is "<row> Pro" ("GPT-5.6 Sol Pro").
+PRO_NAMES = {"GPT-6": "GPT-6 Pro", "Latest": "GPT-6 Pro"}
+
+
+def picker_name(row, level):
+    """What the operator reads for a saved Chat worker: `GPT-6 Pro`, `GPT-6 · Extra High`."""
+    if level == "pro":
+        return PRO_NAMES.get(row, f"{row} Pro")
+    return f"{row} · {LEVEL_WORDS.get(level, str(level).replace('-', ' ').title())}"
 
 
 def benchmark_cell(row, level):
-    if row == "GPT-6" and level == "pro":
-        return "gpt-6-astra", "pro"
+    if row in PRO_NAMES and level == "pro":
+        return "gpt-6-astra", "max"
     if row in {"GPT-6", "GPT-6.2"} and level in {"instant", "medium", "high", "xhigh"}:
         model = {"GPT-6": "gpt-6-sol", "GPT-6.2": "gpt-6.2-sol"}[row]
         return model, "none" if level == "instant" else level
@@ -126,13 +140,23 @@ def _expand(roster, state_dir, *, persist=False):
         generated.append(lane)
         result.setdefault("model_cards", {})[lane_id] = {**result.get("model_cards", {}).get(lane_id, {}),
             "pool": template.get("quota_pool", "chatgpt-work"),
-            "name": "ChatGPT media · Images and video · Unattended" if selector == "chatgpt:media-unattended" else row["name"],
+            "name": "ChatGPT media · Images and video · Unattended" if selector == "chatgpt:media-unattended"
+                    else picker_name(row["row"], "pro") if row["worker_level"] == "pro" else row["name"],
             "lineage": "openai", "status": "older" if row.get("older") else "current", "best_for": "Read-only text through the Chat picker"}
         level = row["worker_level"]
         if selector != "chatgpt:media-unattended" and (cell := benchmark_cell(row["row"], level)):
             lane.update(benchmark_identity=cell[0], benchmark_effort=cell[1])
+            pro = level == "pro"
             result["model_cards"][lane_id].update(family="gpt-chat", benchmark_identity=cell[0],
-                                                 benchmark_effort=cell[1], benchmark_source=BENCHMARK_SOURCE)
+                                                 benchmark_effort=cell[1],
+                                                 benchmark_source=PRO_BENCHMARK_SOURCE if pro else BENCHMARK_SOURCE)
+            if pro:
+                result["model_cards"][lane_id].update(
+                    best_for="The hardest reasoning and reviews, read-only text; answers take minutes",
+                    page_url=PRO_BENCHMARK_SOURCE,
+                    source=("OpenAI help 20001354 (read 2026-11-29): Pro uses GPT-6 Pro, powered by GPT-6 Astra. "
+                            "Artificial Analysis (read 2026-11-29): ChatGPT Pro uses GPT-6 Astra (max), graded "
+                            "from that cell."))
         result.setdefault("effort", {})[lane_id] = {"levels": {"chatgpt-chat": [level]}, "default": level, "knee": level,
             "by_role": {}, "by_band": {}, "refuse_roles": {}, "control": "selector",
             "recheck": "Every saved model and gateway status read",

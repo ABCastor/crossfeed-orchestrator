@@ -37,8 +37,8 @@ away, 1 to 168, default 12; otherwise it notifies). Only the operator turns `aut
 Crossfeed mark, the logo of the provider the title is about, or none) and its text. `refresh` says
 whether opening the menu reads again when the data is older than a minute, and how often a background
 reading runs in minutes (0 is off, at most 1440). `open_on` is `last` (the tab used last, kept in `last_tab`) or a tab id.
-`budgets` are the operator's monthly USD figure per API pool that reports money (not Crossfeed Chat):
-shown against spend, never enforced.
+`budgets` are the operator's monthly USD figure per API pool that reports money (not Crossfeed Chat, a
+subscription): more than 0 and at most 100,000, two decimals at most; shown against spend, never enforced.
 `tile_options` is the sparkline's metric (tokens, cost, requests) and range (7, 14 or 30 days) per tile.
 """
 from __future__ import annotations
@@ -54,16 +54,16 @@ SCHEMA = 1
 SHOWS = ("used", "left")
 DEFAULT_SHOW = "used"
 # The provider order the menu ships with; a tab id is any pool or group id the glance knows.
-# Pools billed per token, by prepaid credit or through a relay are first-class tabs, named by pool key.
-API_TABS = ["openrouter-free", "gemini-metered", "chatgpt-work"]
-DEFAULT_TABS = ["overview", "claude", "codex", "copilot", "antigravity", "opencode", *API_TABS, "other"]
+# Pools billed per token or by prepaid credit are first-class tabs, named by pool key.
+API_TABS = ["openrouter-free", "gemini-metered"]
+# Crossfeed Chat drives the operator's ChatGPT subscription: a plan with no money to show (no spend, balance or budget).
+RELAY_TABS = ("chatgpt-work",)
+DEFAULT_TABS = ["overview", "claude", "codex", "copilot", "antigravity", "opencode", *API_TABS, *RELAY_TABS, "other"]
 # Overview's Status tile is not in the default list: it appears by itself while an incident exists, and is
 # pinned (shown with none) only when the operator adds it to the list.
 DEFAULT_OVERVIEW_TILES = ["alert", "providers", "subscriptions", "tokens", "links"]
 DEFAULT_PROVIDER_TILES = ["limits", "resets", "credits", "tokens", "policy", "status", "links"]
 DEFAULT_API_TILES = ["limits", "spend", "balance", "models", "activity", "status", "links"]
-# Crossfeed Chat is a relay that reports no money: no spend, no balance, no budget.
-RELAY_TABS = ("chatgpt-work",)
 DEFAULT_RELAY_TILES = ["limits", "activity", "models", "status", "links"]
 BUILTIN_TILES = ("alert", "providers", "subscriptions", "tokens", "links", "status",
                  "limits", "resets", "credits", "policy", "other",
@@ -74,7 +74,7 @@ LIMIT_MODES = ("notify", "quiet", "auto")
 MIN_HOURS_RANGE = (1, 168)
 DEFAULT_LIMIT_POLICY = {"mode": "notify", "min_hours": 12}
 # Tabs the strip folds behind "More" until the operator chooses otherwise (the old "Other" pools live there too).
-DEFAULT_MORE_TABS = ["copilot", *API_TABS]
+DEFAULT_MORE_TABS = ["copilot", *API_TABS, *RELAY_TABS]
 MENUBAR_ICONS = ("crossfeed", "provider", "none")
 MENUBAR_TEXTS = ("full", "window", "number", "none")
 MENUBAR_EXTRAS = ("none", "reset", "pace", "cost")
@@ -87,7 +87,7 @@ MAX_REFRESH_MINUTES = 1440
 DEFAULT_REFRESH = {"on_open": True, "every_minutes": 5}
 METRICS = ("tokens", "cost", "requests")
 RANGES = (7, 14, 30)
-MAX_BUDGET_USD = 1_000_000
+MAX_BUDGET_USD = 100_000
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 PLUGIN_TILE = re.compile(r"^plugin:[a-z0-9][a-z0-9-]{0,39}/[a-z0-9][a-z0-9-]{0,39}$")
 
@@ -190,15 +190,26 @@ def _refresh(value: Any) -> dict[str, Any]:
             "every_minutes": every if type(every) is int and 0 <= every <= MAX_REFRESH_MINUTES else DEFAULT_REFRESH["every_minutes"]}
 
 
+def budget_amount(amount: Any) -> float | int | None:
+    """The one budget rule the menu and the web panel share: USD a month, more than 0 and at most 100,000,
+    two decimals at most. Anything else is no budget."""
+    if type(amount) not in (int, float) or amount != amount or not 0 < amount <= MAX_BUDGET_USD:
+        return None
+    if abs(amount * 100 - round(amount * 100)) > 1e-6:
+        return None
+    return int(amount) if float(amount) == int(amount) else round(float(amount), 2)
+
+
+# BR-API-001
 def _budgets(value: Any) -> dict[str, float]:
-    """A monthly USD figure per pool; anything that is not a positive finite number is no budget."""
+    """A monthly USD figure per pool; a value `budget_amount` refuses is no budget."""
     out: dict[str, float] = {}
     if isinstance(value, dict):
         for pool, amount in value.items():
             key = _tab(pool)
-            if (key and key not in RELAY_TABS and type(amount) in (int, float) and amount == amount and 0 < amount <= MAX_BUDGET_USD
-                    and key not in out):
-                out[key] = round(float(amount), 2) if float(amount) != int(amount) else int(amount)
+            checked = budget_amount(amount)
+            if key and key not in RELAY_TABS and checked is not None and key not in out:
+                out[key] = checked
     return out
 
 

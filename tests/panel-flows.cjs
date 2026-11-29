@@ -487,12 +487,39 @@ function startServer(work) {
     await context.close();
   });
 
-  await flow("Crossfeed Chat tab shows run counts, not invented money", async () => {
+  // BR-API-003: Crossfeed Chat is a subscription: run counts and the models it runs, no money.
+  await flow("Crossfeed Chat tab shows run counts and GPT-6 Pro first, not invented money", async () => {
     resetPrefs();
     const { page, context } = await open();
     await tab(page, "chatgpt-work");
-    assert.match(await text(page, '.blk[data-block="activity"]'), /requests today/);
-    assert.match(await text(page, '.blk[data-block="models"]'), /41 runs/);
+    assert.match(await text(page, '.blk[data-block="activity"]'), /17 requests today/);
+    const models = await text(page, '.blk[data-block="models"]');
+    assert.match(models, /^Models\s+GPT-6 Pro/);
+    assert.doesNotMatch(models, /\$|runs/);
+    assert.equal(await page.locator('.blk[data-block="spend"], .blk[data-block="balance"]').count(), 0);
+    await context.close();
+  });
+
+  // BR-API-001: the budget is one typed figure; a value outside the rule is refused and nothing is written.
+  await flow("a monthly budget is typed: two decimals, above 0, up to 100,000, empty is none", async () => {
+    resetPrefs();
+    const { page, context } = await open();
+    await tab(page, "gemini-metered");
+    await page.click('[data-act="budget"]');
+    const field = '[data-budget="gemini-metered"]';
+    assert.equal(await page.getAttribute(field, "type"), "text");
+    assert.equal(await page.locator('.sheet .chip, .sheet [data-budget-choice]').count(), 0, "no preset chips");
+    for (const bad of ["12.345", "100001", "0", "-5", "ten"]) {
+      await page.fill(field, bad); await page.press(field, "Tab"); await page.waitForTimeout(200);
+      assert.match(await text(page, ".acts .note"), /Not saved: above 0, up to 100,000, two decimals at most/, bad);
+      assert.equal((prefsOnDisk().budgets || {})["gemini-metered"], undefined, bad);
+    }
+    await page.fill(field, "49.99"); await page.press(field, "Tab"); await page.waitForTimeout(400);
+    assert.equal(prefsOnDisk().budgets["gemini-metered"], 49.99);
+    await page.fill(field, "100000"); await page.press(field, "Tab"); await page.waitForTimeout(400);
+    assert.equal(prefsOnDisk().budgets["gemini-metered"], 100000);
+    await page.fill(field, ""); await page.press(field, "Tab"); await page.waitForTimeout(400);
+    assert.equal((prefsOnDisk().budgets || {})["gemini-metered"], undefined);
     await context.close();
   });
 

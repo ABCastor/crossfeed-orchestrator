@@ -136,6 +136,7 @@
     return `<div class="${href ? "hit" : ""}" ${href ? hit(href) : ""}><div class="thead">Balance</div>${bar}${kv("Credit", b.credits)}${kv("Left", b.left)}${kv("Key limit", b.limit)}${kv("Key left", b.remaining)}</div>`;
   }
   function modelsBlock(t) {
+    if (!t.api) return `<div class="thead">Models</div>` + t.planModels.map((name) => `<div class="kv"><span class="mn">${esc(name)}</span></div>`).join("");
     const rows = t.api.models.map((m) => `<div class="kv" title="${esc(m.full)}"><span class="mn">${esc(m.name)}</span><span class="num">${m.text ? esc(m.text) : esc((m.requests == null ? 0 : m.requests).toLocaleString("en-US")) + " runs"}</span></div>`).join("");
     return `<div class="thead">Models</div>${rows}`;
   }
@@ -251,11 +252,11 @@
     if (id === "status") return !!(t.incident || t.status_url);
     if (id === "spend") return !!(t.api && ((t.api.bar && t.api.bar.key === "spend") || (t.api.spend && t.api.hasMoney)));
     if (id === "balance") return !!(t.api && t.api.balance);
-    if (id === "models") return !!(t.api && t.api.models.length);
+    if (id === "models") return !!(t.api ? t.api.models.length : t.planModels && t.planModels.length);
     if (id === "activity") return !!(t.series && VM.sparkFor(t.series, tabId, "activity"));
     return false;
   }
-  // Crossfeed Chat is a relay that reports no money, so it has no spend or balance tile.
+  // Crossfeed Chat is a subscription that reports no money, so it has no spend or balance tile.
   const RELAY = ["chatgpt-work"];
   window.defaultTiles = (tabId) => tabId === "overview" ? ["alert", "providers", "subscriptions", "tokens", "links"]
     : tabId === "other" ? ["other"]

@@ -393,15 +393,19 @@
       "Drag a tab onto More to tuck it away, or a row out of the More list to bring it back.");
   }
 
+  const BUDGET_RULE = "Not saved: above 0, up to 100,000, two decimals at most.";
+  // More than 0 and at most 100,000 US dollars, two decimals at most (panel_prefs.budget_amount says the same).
+  window.budgetValid = (raw) => /^\d{1,6}(\.\d{1,2})?$/.test(String(raw)) && Number(raw) > 0 && Number(raw) <= 100000;
+
   function budgetsPage() {
-    const apiTabs = tabIds().filter((id) => window.VM.tabs[id] && window.VM.tabs[id].isApi && !window.VM.tabs[id].api.relay);
+    const apiTabs = tabIds().filter((id) => window.VM.tabs[id] && window.VM.tabs[id].isApi && window.VM.tabs[id].api && !window.VM.tabs[id].api.relay);
     if (!apiTabs.length) return `<div class="fhint">No API provider is listed yet.</div>`;
     const budgets = prefs().budgets || {};
     return `<div class="fhint">A monthly figure in US dollars, shown against what you spend. Nothing here stops a call.</div>`
       + apiTabs.map((id) => {
         const t = window.VM.tabs[id], now = t.api && t.api.spend ? t.api.spend.month : "";
         return `<div class="trow"><label class="tn" for="budget-${escAttr(id)}">${esc(t.fullTitle || t.title)}${now ? ` <span class="q">· ${esc(now)} this month</span>` : ""}</label>
-          <span class="money"><span class="q">$</span><input id="budget-${escAttr(id)}" type="number" min="0" step="1" inputmode="decimal" data-budget="${escAttr(id)}" value="${budgets[id] == null ? "" : escAttr(budgets[id])}" placeholder="None" aria-label="${escAttr(t.fullTitle || t.title)} monthly budget in US dollars"></span></div>`;
+          <span class="money"><span class="q">$</span><input id="budget-${escAttr(id)}" type="text" inputmode="decimal" autocomplete="off" maxlength="9" data-budget="${escAttr(id)}" value="${budgets[id] == null ? "" : escAttr(budgets[id])}" placeholder="None" aria-label="${escAttr(t.fullTitle || t.title)} monthly budget in US dollars"></span></div>`;
       }).join("");
   }
 
@@ -461,8 +465,17 @@
       focusLike(`[data-set-select="${el.dataset.setSelect}"]`);
     }));
     sheetHost.querySelectorAll("[data-budget]").forEach((el) => el.addEventListener("change", () => {
-      const value = Number(el.value), budgets = { ...(prefs().budgets || {}) };
-      if (el.value !== "" && Number.isFinite(value) && value > 0) budgets[el.dataset.budget] = value; else delete budgets[el.dataset.budget];
+      // BR-API-001: one typed figure, USD a month; empty is none. The same rule panel.json is checked by.
+      const raw = el.value.trim().replace(/^\$\s*/, ""), value = Number(raw), budgets = { ...(prefs().budgets || {}) };
+      if (raw === "") delete budgets[el.dataset.budget];
+      else if (window.budgetValid(raw)) budgets[el.dataset.budget] = value;
+      else {
+        el.setAttribute("aria-invalid", "true");
+        S.settings.note = BUDGET_RULE; S.settings.error = true;
+        const n = sheetHost.querySelector(".acts .note"); if (n) { n.textContent = BUDGET_RULE; n.classList.add("error"); }
+        if (live) live.textContent = BUDGET_RULE;
+        return;
+      }
       prefs().budgets = budgets;
       persist("Saved.", `[data-budget="${el.dataset.budget}"]`);
     }));

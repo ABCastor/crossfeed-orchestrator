@@ -718,75 +718,70 @@
    "state": "unknown",
    "used_percent": null,
    "limits": [],
-   "api": {
-    "spend": {
-     "today_usd": 0.0,
-     "week_usd": 0.0,
-     "month_usd": 0.0
-    },
+   "runs": {
+    "today": 17,
     "days": [
-     {
-      "date": "2026-11-19",
-      "usd": 0.0,
-      "requests": 2
-     },
-     {
-      "date": "2026-11-20",
-      "usd": 0.0,
-      "requests": 15
-     },
-     {
-      "date": "2026-11-21",
-      "usd": 0.0,
-      "requests": 11
-     },
-     {
-      "date": "2026-11-22",
-      "usd": 0.0,
-      "requests": 7
-     },
-     {
-      "date": "2026-11-23",
-      "usd": 0.0,
-      "requests": 3
-     },
-     {
-      "date": "2026-11-24",
-      "usd": 0.0,
-      "requests": 16
-     },
-     {
-      "date": "2026-11-25",
-      "usd": 0.0,
-      "requests": 12
-     },
-     {
-      "date": "2026-11-26",
-      "usd": 0.0,
-      "requests": 8
-     },
-     {
-      "date": "2026-11-27",
-      "usd": 0.0,
-      "requests": 4
-     },
-     {
-      "date": "2026-11-28",
-      "usd": 0.0,
-      "requests": 17
-     }
-    ],
-    "top_models": [
-     {
-      "model": "chatgpt:pro",
-      "usd": 0.0,
-      "requests": 41
-     }
-    ],
-    "source": "local-meter",
-    "source_label": "Measured by Crossfeed",
-    "observed_at": "2026-11-28T08:59:54Z"
-   }
+     0,
+     0,
+     0,
+     0,
+     2,
+     15,
+     11,
+     7,
+     3,
+     16,
+     12,
+     8,
+     4,
+     17
+    ]
+   },
+   "plan": {
+    "name": "Owner ChatGPT subscription (Chat mode)",
+    "billing": "subscription",
+    "price": null,
+    "currency": "USD",
+    "allowance": null,
+    "limit": "none-known"
+   },
+   "models": [
+    {
+     "name": "GPT-6 Pro",
+     "family": "gpt-chat",
+     "typical_cost_usd": null,
+     "retired_on": null,
+     "archived": false
+    },
+    {
+     "name": "GPT-6 \u00b7 Extra High",
+     "family": "gpt-chat",
+     "typical_cost_usd": null,
+     "retired_on": null,
+     "archived": false
+    },
+    {
+     "name": "GPT-6 \u00b7 High",
+     "family": "gpt-chat",
+     "typical_cost_usd": null,
+     "retired_on": null,
+     "archived": false
+    },
+    {
+     "name": "GPT-6 \u00b7 Medium",
+     "family": "gpt-chat",
+     "typical_cost_usd": null,
+     "retired_on": null,
+     "archived": false
+    },
+    {
+     "name": "GPT-6 \u00b7 Instant",
+     "family": "gpt-chat",
+     "typical_cost_usd": null,
+     "retired_on": null,
+     "archived": false
+    }
+   ]
   }
  ],
  "subscriptions": [
