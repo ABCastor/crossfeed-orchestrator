@@ -117,6 +117,8 @@ public struct PanelPrefs: Equatable {
     public static let defaultMore = ["copilot", "openrouter-free", "gemini-metered", "chatgpt-work"]
     /// The pools billed per token, by prepaid credit or through a relay each have a tab of their own, named by the pool.
     public static let apiTabs = ["openrouter-free", "gemini-metered", "chatgpt-work"]
+    /// Crossfeed Chat's pool: a ChatGPT subscription, so it never carries money or a budget.
+    public static let relayPool = "chatgpt-work"
     public static let defaultTabs = ["overview", "claude", "codex", "copilot", "agy", "go"] + apiTabs + ["other"]
     /// What every provider tab can hold, in the default order. Plugin tiles are added by the operator.
     public static let providerTiles = ["limits", "resets", "tokens", "policy", "credits", "status", "links"]
@@ -129,8 +131,30 @@ public struct PanelPrefs: Equatable {
     public static let halfTiles: Set<String> = ["tokens", "policy", "credits", "balance", "activity"]
     public static let refreshChoices = [0, 1, 5, 15]
     public static let rangeChoices = [7, 14, 30]
-    /// Budget presets the Settings chips offer, in USD a month.
-    public static let budgetChoices: [Double] = [10, 20, 50, 100, 200]
+    /// The most a monthly budget can be, in USD. A budget is typed, never picked from presets.
+    public static let budgetMax = 100_000.0
+
+    /// What the budget field's text means: nothing typed (no budget), a good amount, or something that is not one.
+    public enum BudgetInput: Equatable {
+        case none, value(Double), invalid
+    }
+
+    /// Plain USD, more than 0 and at most `budgetMax`, two decimals at most ("20", "12.5", "$ 7.25"). Anything else is invalid.
+    public static func parseBudget(_ text: String) -> BudgetInput {
+        var flat = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if flat.hasPrefix("$") { flat = String(flat.dropFirst()).trimmingCharacters(in: .whitespaces) }
+        if flat.isEmpty { return .none }
+        let parts = flat.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        let digits = { (part: Substring) in !part.isEmpty && part.allSatisfy { $0.isASCII && $0.isNumber } }
+        guard digits(parts[0]), parts.count == 1 || (parts[1].count <= 2 && digits(parts[1])), let value = Double(flat),
+              value > 0, value <= budgetMax else { return .invalid }
+        return .value(value)
+    }
+
+    /// A saved budget as the field shows it: "20" or "12.50".
+    public static func budgetText(_ usd: Double) -> String {
+        usd == usd.rounded() ? String(Int(usd)) : String(format: "%.2f", usd)
+    }
 
     public var show = Show.used
     public var appearance = Appearance.system
@@ -382,7 +406,7 @@ public struct PanelPrefs: Equatable {
         if let open = raw["open_on"]?.stringValue, open.count <= 80, !open.isEmpty { openOn = open == "last" ? open : PanelIDs.menu(open) }
         if let last = raw["last_tab"]?.stringValue, last.count <= 80, !last.isEmpty { lastTab = PanelIDs.menu(last) }
         for (pool, value) in raw["budgets"]?.objectValue ?? [:] where pool.count <= 80 {
-            if let usd = value.numberValue, usd.isFinite, usd > 0, usd <= 1_000_000 { budgets[pool] = usd }
+            if let usd = value.numberValue, usd.isFinite, usd > 0, usd <= PanelPrefs.budgetMax { budgets[pool] = (usd * 100).rounded() / 100 }
         }
         for (key, value) in raw["tile_options"]?.objectValue ?? [:] where key.count <= 170 {
             guard let object = value.objectValue else { continue }

@@ -112,3 +112,97 @@ final class PaceWordTests: XCTestCase {
         XCTAssertEqual(try claudeLines(used)[0].figure, "Used up")
     }
 }
+
+final class BudgetInputTests: XCTestCase {
+    func testTypedAmountsAreReadAsDollars() {
+        XCTAssertEqual(PanelPrefs.parseBudget("20"), .value(20))
+        XCTAssertEqual(PanelPrefs.parseBudget(" 12.5 "), .value(12.5))
+        XCTAssertEqual(PanelPrefs.parseBudget("$7.25"), .value(7.25))
+        XCTAssertEqual(PanelPrefs.parseBudget("0.01"), .value(0.01))
+        XCTAssertEqual(PanelPrefs.parseBudget("100000"), .value(100_000))
+    }
+
+    func testEmptyMeansNoBudget() {
+        XCTAssertEqual(PanelPrefs.parseBudget(""), .none)
+        XCTAssertEqual(PanelPrefs.parseBudget("   "), .none)
+        XCTAssertEqual(PanelPrefs.parseBudget("$"), .none)
+    }
+
+    func testAnythingElseIsInvalidAndNothingIsSaved() {
+        for text in ["0", "0.00", "-5", "100000.01", "100001", "1.234", "1e3", "abc", "12 dollars", "1,000", ".5", "5.", "1.2.3", "٣"] {
+            XCTAssertEqual(PanelPrefs.parseBudget(text), .invalid, text)
+        }
+    }
+
+    func testTheFieldShowsASavedBudgetPlainly() {
+        XCTAssertEqual(PanelPrefs.budgetText(20), "20")
+        XCTAssertEqual(PanelPrefs.budgetText(12.5), "12.50")
+        XCTAssertEqual(PanelPrefs.parseBudget(PanelPrefs.budgetText(12.5)), .value(12.5))
+    }
+
+    func testTheFileKeepsOnlyBudgetsTheFieldCouldHaveTyped() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-r14-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("panel.json")
+        try Data(#"{"schema":1,"budgets":{"openrouter-free":12.5,"gemini-metered":500000,"chatgpt-work":0,"x":1.239}}"#.utf8).write(to: file)
+        let loaded = PanelPrefsStore(url: file).load()
+        XCTAssertEqual(loaded.budgets, ["openrouter-free": 12.5, "x": 1.24])
+    }
+}
+
+/// Crossfeed Chat is the ChatGPT subscription through the relay: runs, never money.
+final class CrossfeedChatPlanTests: XCTestCase {
+    private func chat(edit: ((inout [String: Any]) -> Void)? = nil) throws -> Presenter {
+        var data = try fixtureData("glance-r14-relay.json")
+        if let edit {
+            var object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            edit(&object)
+            data = try JSONSerialization.data(withJSONObject: object)
+        }
+        return Presenter(glance: try Glance.decode(data), loadedAt: now, now: now, timeZone: rome)
+    }
+
+    func testTheTabCountsRunsAndShowsNoMoney() throws {
+        let p = try chat()
+        let page = try XCTUnwrap(p.providerPage(for: "chatgpt-work", show: .used))
+        let spend = try XCTUnwrap(page.spend)
+        XCTAssertEqual(spend.figure, "51 runs")
+        XCTAssertEqual(spend.caption, "this month")
+        XCTAssertEqual(spend.detail, "in your plan")
+        XCTAssertEqual(spend.today, "8 runs")
+        XCTAssertNil(spend.bar, "no budget bar")
+        let text = [spend.figure, spend.caption, spend.detail, spend.today, spend.week, spend.month].compactMap { $0 }.joined(separator: " ")
+        XCTAssertFalse(text.contains("$"), text)
+        XCTAssertEqual(page.models.map(\.usd), ["198 runs"])
+        XCTAssertNil(page.models.first?.requests)
+        XCTAssertEqual(page.activity?.metric, .requests)
+        XCTAssertFalse(page.activity?.available.contains(.cost) ?? true)
+    }
+
+    func testABudgetNeverAppliesToIt() throws {
+        var withBudget = try chat()
+        XCTAssertFalse(withBudget.isBudgetable("chatgpt-work"))
+        withBudget.panel.budgets["chatgpt-work"] = 20
+        let spend = try XCTUnwrap(withBudget.providerPage(for: "chatgpt-work", show: .used)?.spend)
+        XCTAssertEqual(spend.basis, .none)
+        XCTAssertNil(withBudget.budget(for: try XCTUnwrap(withBudget.glance.pools.first)))
+    }
+
+    func testTheOverviewCardSaysRunsInYourPlan() throws {
+        let p = try chat()
+        let card = try XCTUnwrap(p.overviewPage(order: p.tabs.map(\.id), show: .used).providers.first { $0.id == "chatgpt-work" })
+        XCTAssertEqual(card.line?.figure, "51 runs")
+        XCTAssertEqual(card.line?.resets, "in your plan")
+    }
+
+    func testAnotherApiPoolStillShowsMoney() throws {
+        let p = try chat(edit: { object in
+            var pools = object["pools"] as! [[String: Any]]
+            pools[0]["pool"] = "openrouter-free"
+            object["pools"] = pools
+        })
+        XCTAssertTrue(p.isBudgetable("openrouter-free"))
+        XCTAssertEqual(p.providerPage(for: "openrouter-free", show: .used)?.models.first?.usd, "$0.00")
+    }
+}

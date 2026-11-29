@@ -920,7 +920,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
                                                                                                  .refreshOnOpen, .notifyLow, .notifyReset] + PanelPrefs.LimitPolicy.Mode.allCases.map { .limitMode($0) }
             wanted += shown.map { .openOn($0) } + PanelPrefs.refreshChoices.map { .refreshEvery($0) }
             let apis = self.state.orderedTabs.filter { self.state.live?.isBudgetable($0.id) == true }.map(\.id)
-            wanted += apis.flatMap { pool in [MenuControl.budget(pool, nil)] + PanelPrefs.budgetChoices.map { .budget(pool, $0) } }
             let missing = wanted.filter { self.state.controlFrames[$0] == nil }
             check("general controls \(missing.prefix(3))", missing.isEmpty)
             check("appearance", click(.appearance(.dark), real: true) && self.state.panel.appearance == .dark && restarted().appearance == .dark
@@ -965,10 +964,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             check("notify reset", click(.notifyReset, real: true) && self.barStore.load().notifyReset)
             _ = click(.notifyLow, real: true); _ = click(.notifyReset, real: true)
             for pool in apis {
-                check("budget \(pool)", click(.budget(pool, 20), real: true) && restarted().budgets[pool] == 20)
+                // The budget is typed into a field (no frame to click): what Return in the field sends is sent here.
+                self.state.onControl(.budget(pool, 20))
+                check("budget \(pool)", restarted().budgets[pool] == 20)
                 settle()
                 check("budget shows", (self.state.live?.providerPage(for: pool, show: .used)?.spend?.detail ?? "").contains("$20"))
-                check("budget clears", click(.budget(pool, nil), real: true) && restarted().budgets[pool] == nil)
+                self.state.onControl(.budget(pool, nil))
+                check("budget clears", restarted().budgets[pool] == nil)
             }
             check("tiles page", click(.settingsPage(1), real: true))
             settle()
