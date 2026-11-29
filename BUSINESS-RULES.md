@@ -312,6 +312,14 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - tested-by: `tests/test_business_round13.py:UsedUpNoticeTests`, `GlanceNoticeTests`; `menubar/notify_test.go`.
 - Review when: another provider can hand the operator a reset or credit, or the operator asks for a different cadence than once per natural reset.
 
+## BR-QUOTA-008 — When a plan resets the operator is told once, unless they chose quiet [OPERATOR-DIRECTED 2026-11-29]
+
+- RULE: When a quota window's used % (the provider's own figure) drops between two glances and either its reset time had passed (the natural reset) or it holds fewer limit resets than before (a held reset was used), the glance's `notices` carry one entry `{"kind": "plan_reset", "id": "<pool>:<window>:<the reset time that ended>", "pool", "window", "title": "Claude weekly reset", "body": "0% used"}`. An id is found once and kept 14 days in `plan-resets.json` in the state directory, so another glance, a restart or a second client never finds it again; the entry rides in the glance for one hour after it was found, and a client posts each id once. A window whose use did not drop (an unused window rolling over) says nothing. The policy decides who is told: `notify` and `auto` announce, `quiet` has no entries; every glance still records what it saw, so leaving quiet never announces an old reset.
+- Authority: Operator, 29 Nov: "you can add a notification when one plan has reset too." The lead's contract for round 14 fixed the shape and that it shows under Notify and Auto, not under Quiet.
+- implemented-by: `scripts/fleetctl.py:plan_reset_notices`, `_window_title`, `glance_payload`.
+- tested-by: `tests/test_business_round14.py:PlanResetNoticeTests` (the contract shape, once per id for an hour and kept 14 days, a used held reset, control: a drop before the reset time is not a reset until the time passes, an unused rollover is silent, quiet and leaving quiet, notify and auto, the scoped window of the live glance), `GlancePlanResetTests`.
+- Review when: the operator finds 5-hour resets too frequent to announce, or a provider reports resets the reading cannot see.
+
 ## BR-SELECT-012 — Max runs the pool's smartest model for everything [OPERATOR-DIRECTED 2026-11-27]
 
 - RULE: When a pool's spend level is `forced` (Max in the console and the menu), its candidate routes are limited to that pool's model with the highest estimated success for this role and difficulty. Price never enters that choice, so a cheaper model of the same pool cannot win it; an equal estimate goes to the newer model in the pool's card order. Thinking effort for the chosen model still follows the job's difficulty (BR-SELECT-011). Every hard gate still applies first (`refuse_roles`, data class, archive, switch, retirement), and if it removes the top model the best remaining model of that pool is used. Other pools are unaffected, and exploration may not sample a lesser model of a forced pool.

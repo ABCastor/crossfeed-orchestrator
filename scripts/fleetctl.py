@@ -6937,9 +6937,7 @@ def used_up_notices(pools: list[dict[str, Any]], state_dir: Path | None, now: dt
                 balance = 0.0
             credits = ({"balance": int(balance) if balance == int(balance) else balance, "unit": credit.get("unit") or "credits"}
                        if balance > 0 else None)
-            scope = str(limit.get("scope") or "").removesuffix(" only").strip()
-            window = " ".join(part for part in (scope, str(limit.get("title") or name)) if part).lower()
-            title = f"{pool.get('name') or pool.get('pool')} {window} used up"
+            title = f"{_window_title(pool, limit)} used up"
             help_words = ([f"{TICKET_EMOJI} {held} reset" + ("s" if held > 1 else "")] if held else []) + (
                 [f"\U0001FA99 {credits['balance']:,} {credits['unit']}"] if credits else [])
             reset_at = limit.get("reset_at")
@@ -6952,6 +6950,87 @@ def used_up_notices(pools: list[dict[str, Any]], state_dir: Path | None, now: dt
 
 
 TICKET_EMOJI = "\U0001F39F\uFE0F"
+
+
+def _window_title(pool: dict[str, Any], limit: dict[str, Any]) -> str:
+    """'Claude weekly', 'Claude fable weekly': the pool's short name and the window, as a notice names them."""
+    scope = str(limit.get("scope") or "").removesuffix(" only").strip()
+    window = " ".join(part for part in (scope, str(limit.get("title") or limit.get("name") or "")) if part).lower()
+    return f"{pool.get('name') or pool.get('pool')} {window}"
+
+
+PLAN_RESET_FILE = "plan-resets.json"
+PLAN_RESET_NOTICE_S = 3600
+PLAN_RESET_KEEP_S = 14 * 86400
+
+
+# BR-QUOTA-008
+def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now: dt.datetime | None = None,
+                       prefs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """One entry per window that just reset, for a client to announce once.
+
+    A window reset when its used % (the provider's own figure) dropped since the last glance and either its
+    reset time had passed (the natural reset) or it holds fewer resets than before (a held reset was used).
+    `id` is `<pool>:<window>:<the reset time that ended>`; an id is found once and kept 14 days in
+    `plan-resets.json`, so a later glance, a restart or another client never finds it again, and it rides in
+    the glance for an hour after it was found. Every glance records the windows it saw, quiet or not, so
+    turning quiet off never announces an old reset; quiet has no entries.
+    """
+    if state_dir is None:
+        return []
+    now = now or utc_now()
+    path = state_dir / PLAN_RESET_FILE
+    record = load_json(path, {}) or {}
+    before = record.get("windows") if isinstance(record.get("windows"), dict) else {}
+    found = record.get("found") if isinstance(record.get("found"), dict) else {}
+    seen: dict[str, Any] = {}
+    for pool in pools:
+        for limit in pool.get("limits") or []:
+            if limit.get("kind") != "window" or limit.get("active") is False or limit.get("retired"):
+                continue
+            name = str(limit.get("name") or "")
+            raw = limit.get("raw_used_percent")
+            try:
+                used = float(limit.get("used_percent") if raw is None else raw)
+            except (TypeError, ValueError):
+                continue
+            key = f"{pool.get('pool')}/{name}"
+            now_row = {"used": used, "reset_at": limit.get("reset_at"), "held": int(limit.get("resets_held") or 0),
+                       "title": _window_title(pool, limit)}
+            seen[key] = now_row
+            last = before.get(key)
+            if not isinstance(last, dict) or not isinstance(last.get("used"), (int, float)) or used >= last["used"]:
+                continue
+            try:
+                passed = parse_iso(str(last.get("reset_at"))) <= now
+            except (TypeError, ValueError):
+                passed = False
+            if not (passed or now_row["held"] < int(last.get("held") or 0)):
+                continue
+            ident = f"{pool.get('pool')}:{name}:{last.get('reset_at') or iso(now)}"
+            if ident not in found:
+                found[ident] = {"at": iso(now), "pool": pool.get("pool"), "window": name,
+                                "title": f"{now_row['title']} reset", "body": f"{round(used):g}% used"}
+    kept = {}
+    for ident, entry in found.items():
+        try:
+            if isinstance(entry, dict) and 0 <= (now - parse_iso(entry["at"])).total_seconds() <= PLAN_RESET_KEEP_S:
+                kept[ident] = entry
+        except (KeyError, TypeError, ValueError):
+            continue
+    windows = {**{k: v for k, v in before.items() if k not in seen}, **seen}
+    if windows != before or kept != record.get("found"):
+        try:
+            atomic_json(path, {"windows": windows, "found": kept})
+        except OSError:
+            pass
+    policy = panel_prefs.limit_policy(panel_prefs.load() if prefs is None else prefs)
+    if policy["mode"] == "quiet":
+        return []
+    return [{"kind": "plan_reset", "id": ident, "pool": entry["pool"], "window": entry["window"],
+             "title": entry["title"], "body": entry["body"]}
+            for ident, entry in kept.items()
+            if (now - parse_iso(entry["at"])).total_seconds() <= PLAN_RESET_NOTICE_S]
 
 
 def tab_for_pool(pool: str) -> str:
@@ -7277,6 +7356,8 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
     api_usage.attach(payload["pools"], state_dir, prefs.get("budgets"))
     # BR-QUOTA-007: used-up windows with what can help, for the clients that announce them; the policy decides who is told.
     payload["notices"] += used_up_notices(payload["pools"], state_dir, prefs=prefs)
+    # BR-QUOTA-008: a window that just reset, once per id.
+    payload["notices"] += plan_reset_notices(payload["pools"], state_dir, prefs=prefs)
     return payload
 
 
