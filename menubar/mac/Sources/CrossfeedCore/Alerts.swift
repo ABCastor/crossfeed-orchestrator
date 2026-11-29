@@ -185,7 +185,7 @@ public enum AlertEngine {
         return (next, events)
     }
 
-    /// The reset time at the end of a plan-reset id ("claude:weekly:2026-11-29T11:04:15Z") is recent. An id without one is news.
+    /// The reset time at the end of a plan-reset id ("claude:weekly:<ISO reset time>") is recent. An id without one is news.
     static func isNews(planResetID id: String, now: Date) -> Bool {
         let parts = id.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
         guard parts.count == 3, let at = Presenter.iso.date(from: String(parts[2])) else { return true }

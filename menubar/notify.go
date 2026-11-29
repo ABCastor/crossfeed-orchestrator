@@ -20,7 +20,7 @@ import (
 // panel still show every limit.
 
 // A plan reset is the other entry the tray announces: the glance says a plan's window started over
-// ({"kind":"plan_reset","id":"claude:weekly:2026-12-01T13:00:00Z","title":"Claude weekly reset","body":"0% used"}).
+// ({"kind":"plan_reset","id":"claude:weekly:<ISO reset time>","title":"Claude weekly reset","body":"0% used"}).
 // It is said once per id, in notify and auto modes and never in quiet, and the ids told are kept on disk so a
 // restart repeats nothing.
 
@@ -113,7 +113,7 @@ func planResetState() string {
 	return filepath.Join(dir, "crossfeed", "plan-reset-told.json")
 }
 
-// planResetFresh reads the reset time at the end of an id ("claude:weekly:2026-12-01T13:00:00Z"); an id without one is news.
+// planResetFresh reads the reset time at the end of an id ("claude:weekly:<ISO reset time>"); an id without one is news.
 func planResetFresh(id string, now time.Time) bool {
 	parts := strings.SplitN(id, ":", 3)
 	if len(parts) != 3 {

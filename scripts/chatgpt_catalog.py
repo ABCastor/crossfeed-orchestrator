@@ -15,7 +15,7 @@ STATES = {"sleeping", "probed-ok", "unavailable"}
 # today's default, identifies the documented backing model.
 BENCHMARK_SOURCE = "https://help.openai.com/en/articles/20001354-gpt-6-and-other-models-in-chatgpt"
 # Artificial Analysis grades ChatGPT Pro as the plan's best model: "ChatGPT Pro uses GPT-6 Astra (max)"
-# (read 2026-11-29). OpenAI: "Pro uses GPT-6 Pro, powered by GPT-6 Astra" (help article 20001354, read 2026-11-29).
+# and OpenAI: "Pro uses GPT-6 Pro, powered by GPT-6 Astra" (help article 20001354).
 PRO_BENCHMARK_SOURCE = "https://artificialanalysis.ai/agents/chatbots/chatgpt"
 LEVEL_WORDS = {"instant": "Instant", "medium": "Medium", "high": "High", "xhigh": "Extra High", "pro": "Pro"}
 # The picker's own name for the Pro level of a row. OpenAI names it GPT-6 Pro on the GPT-6 row and
