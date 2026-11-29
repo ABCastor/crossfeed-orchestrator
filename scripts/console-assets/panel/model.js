@@ -116,7 +116,10 @@ window.buildModel = function (glance, preferences) {
       return { tokens: daily.map((r) => Number(r.tokens) || 0), cost: daily.some((r) => r.usd != null) ? daily.map((r) => Number(r.usd) || 0) : null, requests: null };
     }
     const t = p.tokens && Array.isArray(p.tokens.days) ? p.tokens.days.map(Number) : null;
-    return t ? { tokens: t, cost: null, requests: null } : null;
+    if (t) return { tokens: t, cost: null, requests: null };
+    // Crossfeed Chat counts its runs, never money or tokens.
+    const runs = p.runs && Array.isArray(p.runs.days) ? p.runs.days.map((v) => Number(v) || 0) : null;
+    return runs ? { tokens: null, cost: null, requests: runs } : null;
   }
   function sumSeries(list) {
     const real = list.filter(Boolean);
@@ -207,11 +210,13 @@ window.buildModel = function (glance, preferences) {
     antigravity: ["antigravity-gemini", "antigravity-3p", "antigravity-argon"],
     opencode: ["opencode-go"],
   };
-  // Pools billed per token, by prepaid credit or through a relay are tabs of their own, named by pool key.
-  const API_NAME = { "openrouter-free": "OpenRouter", "gemini-metered": "Gemini API", "chatgpt-work": "Crossfeed Chat" };
+  // Pools billed per token or by prepaid credit are tabs of their own, named by pool key.
+  const API_NAME = { "openrouter-free": "OpenRouter", "gemini-metered": "Gemini API" };
+  // Crossfeed Chat drives the operator's ChatGPT subscription: a plan with run counts, not an API.
+  const PLAN_NAME = { "chatgpt-work": "Crossfeed Chat" };
   // The tab's label is the short one so eight tabs still fit 310 px; the header and Settings say the full name.
   const API_TAB = { "chatgpt-work": "Chat" };
-  const TITLES = { claude: "Claude", codex: "Codex", copilot: "Copilot", antigravity: "AGY", opencode: "OpenCode", ...API_NAME };
+  const TITLES = { claude: "Claude", codex: "Codex", copilot: "Copilot", antigravity: "AGY", opencode: "OpenCode", ...API_NAME, ...PLAN_NAME };
   const isApi = (id) => !!API_NAME[id] || !!(pool(id) && pool(id).api);
   const memberPools = (tab) => (GROUP[tab] || [tab]).map(pool).filter(Boolean);
 
@@ -233,7 +238,7 @@ window.buildModel = function (glance, preferences) {
     const pools = memberPools(id);
     if (!pools.length) return null;
     const lead = pools[0];
-    const SHORT = { claude: "Claude", codex: "Codex", copilot: "Copilot", antigravity: "AGY", opencode: "OpenCode", ...API_NAME };
+    const SHORT = { claude: "Claude", codex: "Codex", copilot: "Copilot", antigravity: "AGY", opencode: "OpenCode", ...API_NAME, ...PLAN_NAME };
     const title = API_TAB[id] || SHORT[id] || lead.short_label || String(lead.label || lead.pool).replace(/\s*\(.*?\)\s*/g, "");
     const sections = (pools.length === 1 ? [{ rows: limitsOf(pools[0]) }]
       : pools.map((p) => ({ title: String(p.label || p.pool).split("·").pop().trim(), rows: limitsOf(p) })))
@@ -260,13 +265,15 @@ window.buildModel = function (glance, preferences) {
     const api = isApi(id) ? apiModel(lead) : null;
     const resets = buildResets(pools);
     return {
-      id, title, fullTitle: id === "antigravity" ? "Antigravity" : API_NAME[id] || title,
+      id, title, fullTitle: id === "antigravity" ? "Antigravity" : API_NAME[id] || PLAN_NAME[id] || title,
       shortTitle: id === "antigravity" ? "AGY" : title,
       logo: logoFor(id, pools),
       plan: planLabel((lead.plan || {}).name, id),
       updated: updated(lead),
       badge: full ? { word: "Used up", tone: "hot" } : worst >= 90 ? { word: "Low", tone: "hot" } : null,
       sections, resets, credits, tokens, series, api, isApi: isApi(id),
+      // The models a plan runs now, by the names the operator knows (GPT-6 Pro first on Crossfeed Chat).
+      planModels: (lead.models || []).filter((m) => m && m.name && !m.archived).map((m) => String(m.name)),
       policy: policy(lead.subscription),
       incident: incident(lead),
       pools: pools.map((p) => p.pool),
@@ -522,7 +529,7 @@ window.buildModel = function (glance, preferences) {
     // The tightest More tab, for the strip's More tick.
     moreRow: moreIds.map((id) => overview[id] && overview[id].row).filter(Boolean)
       .reduce((a, b) => (!a || (b.full ? 1e9 : b.used) > (a.full ? 1e9 : a.used) ? b : a), null),
-    tabTitle: (id) => id === "overview" ? "Overview" : id === "more" ? "More" : id === "other" ? "Other" : (tabs[id] ? (API_NAME[id] || tabs[id].title) : TITLES[id] || id),
+    tabTitle: (id) => id === "overview" ? "Overview" : id === "more" ? "More" : id === "other" ? "Other" : (tabs[id] ? (API_NAME[id] || PLAN_NAME[id] || tabs[id].title) : TITLES[id] || id),
   };
   return window.VM;
 };

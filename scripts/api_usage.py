@@ -55,8 +55,11 @@ DAYS = 30
 MAX_LEDGER_BYTES = 64_000_000
 LOCAL_LABEL = "Measured by Crossfeed"
 
-# Pools that bill by the token, by prepaid credit or through a relay even when the overlay says nothing.
-KNOWN_API_POOLS = {"openrouter-free", "openrouter-mimo", "gemini-metered", "chatgpt-work"}
+# Pools that bill by the token or by prepaid credit even when the overlay says nothing.
+KNOWN_API_POOLS = {"openrouter-free", "openrouter-mimo", "gemini-metered"}
+# Crossfeed Chat drives the operator's ChatGPT subscription: a plan already paid for, never an API pool.
+SUBSCRIPTION_RELAY_POOLS = {"chatgpt-work"}
+RUN_DAYS = 14
 BILLING_WORDS = {"per-token", "per_token", "prepaid", "credit", "credits", "relay", "metered"}
 BILLING_URLS = {
     "openrouter-free": "https://openrouter.ai/settings/credits",
@@ -101,8 +104,20 @@ def pool_config(roster: dict[str, Any] | None, pool: str) -> dict[str, Any]:
     return config if isinstance(config, dict) else {}
 
 
+# BR-API-003
+def is_subscription_relay(roster: dict[str, Any] | None, pool: str) -> bool:
+    """A pool driven through a subscription relay (Crossfeed Chat): its marginal cost is zero."""
+    return pool in SUBSCRIPTION_RELAY_POOLS or any(
+        isinstance(lane, dict) and lane.get("quota_pool") == pool
+        and (lane.get("harness") == "chatgpt-chat" or (lane.get("auth") or {}).get("kind") == "subscription-relay")
+        for lane in (roster or {}).get("lanes", []) or [])
+
+
+# BR-API-003
 def is_api_pool(roster: dict[str, Any] | None, pool: str) -> bool:
-    """A pool whose use costs money per token or credit, or goes through a relay."""
+    """A pool whose use costs money per token or credit, or goes through a paid relay; never a subscription relay."""
+    if is_subscription_relay(roster, pool):
+        return False
     config = pool_config(roster, pool)
     plan = config.get("plan") if isinstance(config.get("plan"), dict) else {}
     return (pool in KNOWN_API_POOLS or isinstance(config.get("api_usage"), dict)
@@ -112,6 +127,11 @@ def is_api_pool(roster: dict[str, Any] | None, pool: str) -> bool:
 
 def api_pools(roster: dict[str, Any] | None) -> list[str]:
     return [pool for pool in ((roster or {}).get("quota_pools") or {}) if isinstance(pool, str) and is_api_pool(roster, pool)]
+
+
+def relay_pools(roster: dict[str, Any] | None) -> list[str]:
+    return [pool for pool in ((roster or {}).get("quota_pools") or {})
+            if isinstance(pool, str) and is_subscription_relay(roster, pool)]
 
 
 # ---- local meter: Crossfeed's own runs ------------------------------------------------------------
@@ -157,7 +177,8 @@ def run_records(state_dir: Path, pool: str, lane_ids: set[str]):
                 continue
             cost = record.get("cost") if isinstance(record.get("cost"), dict) else {}
             usd = _usd(cost.get("estimated_usd")) or 0.0
-            model = record.get("model") if isinstance(record.get("model"), str) else "unknown"
+            # A Crossfeed Chat run names its saved worker, not a model field.
+            model = next((record[key] for key in ("model", "selector", "lane_id") if isinstance(record.get(key), str)), "unknown")
             yield _local_day(stamp), model, usd, _tokens_of(record)
 
 
@@ -432,7 +453,14 @@ def refresh(state_dir: Path, roster: dict[str, Any] | None, runtime: dict[str, A
         if pool in BILLING_URLS:
             block.setdefault("billing_url", BILLING_URLS[pool])
         pools[pool] = block
-    _write_cache(state_dir, {"schema": SCHEMA, "generated_at": _iso(now), "pools": pools, "admin": admin_cache})
+    # BR-API-003: a subscription relay keeps its run counts, never money.
+    runs = {}
+    for pool in relay_pools(roster):
+        local = local_meter(state_dir, roster, pool, now)
+        if local:
+            runs[pool] = {"days": [{"date": row["date"], "runs": row["requests"]} for row in local["days"]]}
+    _write_cache(state_dir, {"schema": SCHEMA, "generated_at": _iso(now), "pools": pools, "runs": runs,
+                             "admin": admin_cache})
     return pools
 
 
@@ -441,15 +469,27 @@ def read(state_dir: Path | None) -> dict[str, Any]:
     return (_read_cache(state_dir).get("pools") or {}) if state_dir else {}
 
 
-def attach(rows: list[dict[str, Any]], state_dir: Path | None, budgets: dict[str, Any] | None = None) -> None:
+def attach(rows: list[dict[str, Any]], state_dir: Path | None, budgets: dict[str, Any] | None = None,
+           now: dt.datetime | None = None) -> None:
     """Put each pool's saved block on its glance row as `api`, with the operator's monthly budget if one is set.
 
-    A budget is only shown: it is the operator's figure and no routing or admission reads it.
+    A budget is only shown: it is the operator's figure and no routing or admission reads it. A subscription
+    relay's row gets `runs` = `{today, days}` instead (the last 14 days' run counts, oldest first), never `api`.
     """
-    saved = read(state_dir)
+    cache = _read_cache(state_dir) if state_dir else {}
+    saved = cache.get("pools") or {}
+    relays = cache.get("runs") if isinstance(cache.get("runs"), dict) else {}
+    today = _local_day(now or _now())
     for row in rows:
+        relay = relays.get(row.get("pool"))
+        if isinstance(relay, dict):
+            counts = {str(day.get("date")): day["runs"] for day in relay.get("days") or []
+                      if isinstance(day, dict) and type(day.get("runs")) is int}
+            days = [counts.get((today - dt.timedelta(days=back)).isoformat(), 0) for back in range(RUN_DAYS - 1, -1, -1)]
+            row["runs"] = {"today": days[-1], "days": days}
         block = saved.get(row.get("pool"))
-        if not isinstance(block, dict):
+        # A cache written before Crossfeed Chat was known as a subscription still holds its old block.
+        if not isinstance(block, dict) or row.get("pool") in relays or row.get("pool") in SUBSCRIPTION_RELAY_POOLS:
             continue
         out = dict(block)
         amount = (budgets or {}).get(row["pool"])

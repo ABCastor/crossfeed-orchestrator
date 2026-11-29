@@ -107,7 +107,9 @@ class Round6PolicyTests(unittest.TestCase):
             'slug': 'gpt-6-sol-high', 'release_date': '2026-09-22', 'read_on': '2026-11-25',
             'evaluations': {'terminal_bench_4': .70}, 'pricing': {'in': 2, 'out': 10}}}}
         self.assertEqual(chatgpt_catalog.benchmark_cell('GPT-6', 'high'), ('gpt-6-sol', 'high'))
-        self.assertEqual(chatgpt_catalog.benchmark_cell('GPT-6', 'pro'), ('gpt-6-astra', 'pro'))
+        # GPT-6 Pro is graded as Artificial Analysis grades ChatGPT Pro: GPT-6 Astra (max) (29 Nov 2026).
+        self.assertEqual(chatgpt_catalog.benchmark_cell('GPT-6', 'pro'), ('gpt-6-astra', 'max'))
+        self.assertEqual(chatgpt_catalog.benchmark_cell('Latest', 'pro'), ('gpt-6-astra', 'max'))
         self.assertIsNone(chatgpt_catalog.benchmark_cell('Latest', 'high'))
         self.assertIsNone(chatgpt_catalog.benchmark_cell('GPT-6.2', 'pro'))
         item = self.select({}, f'{pool}:{chat}:high')['choice']

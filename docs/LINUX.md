@@ -129,12 +129,13 @@ reads as Auto and is dropped on the next write), `more_tabs` (the tab ids In Mor
 `menubar` (`icon`: `crossfeed`, `provider`, `none`; `text`, `show`, `window`, `count`, `extra`, `reset`),
 `refresh` (`on_open`: read again when the page opens and its data is older than a minute;
 `every_minutes`: 0, 1, 5 or 15), `open_on` (`last` or a tab id) with `last_tab`, `budgets` (a monthly
-USD figure per API pool, shown against spend and never enforced) and `tile_options` (a graph's
-`metric` and `days`).
+USD figure per API pool, typed: more than 0, at most 100,000, two decimals at most; shown against spend
+and never enforced) and `tile_options` (a graph's `metric` and `days`).
 
-**API pools** (OpenRouter, Gemini API, Crossfeed Chat, and any pool billed per token, by prepaid
-credit or through a relay) are tabs of their own with Spend, Balance, Models, Activity, Status and
-Links tiles. Their figures come from the OpenRouter reader's saved account reading, from an OpenAI or
+**API pools** (OpenRouter, Gemini API, and any pool billed per token or by prepaid credit) are tabs of
+their own with Spend, Balance, Models, Activity, Status and Links tiles. Crossfeed Chat is not one: it
+drives your ChatGPT subscription, so its tab shows run counts and the models it runs (GPT-6 Pro first),
+never money or a budget. Their figures come from the OpenRouter reader's saved account reading, from an OpenAI or
 Anthropic organisation cost report when an admin key is stored (`fleetctl.py secret set openai-admin`
 or `anthropic-admin`, and `"api_usage": {"source": "admin-cost-api", "provider": "openai"}` in the
 pool's overlay block), or from Crossfeed's own runs, which the tab labels "Measured by Crossfeed".

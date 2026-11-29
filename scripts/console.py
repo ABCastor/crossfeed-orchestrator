@@ -1034,16 +1034,18 @@ def _name(model: dict[str, Any] | None, key: str | None = None) -> str:
             if lane.get("selector") == "chatgpt:media-unattended" or lane.get("model_key") == "chatgpt:media-unattended" or (model or {}).get("model") == "chatgpt:media-unattended" or key == "chatgpt:media-unattended":
                 return "ChatGPT media · Images and video · Unattended"
             count = lane.get("max_parallel", 1)
-            return f"ChatGPT picker: {lane['worker_row']} · Thinking: {level} · Up to {count} {'task' if count == 1 else 'tasks'} at once"
+            heading = f"ChatGPT picker: {lane['worker_row']} · Thinking: {level} · Up to {count} {'task' if count == 1 else 'tasks'} at once"
+            # The Pro level has its own name in the picker (GPT-6 Pro); say it first.
+            return (fleetctl.chat_row_name(model) + " · " + heading) if lane["worker_level"] == "pro" else heading
     card = (model or {}).get("card") or {}
     return str(card.get("name") or _pretty((model or {}).get("model") or key or ""))
 
 
 def _compact_name(model, key=None, pool=None):
     if pool == 'chatgpt-work':
-        for lane in (model or {}).get('lanes', []):
-            if lane.get('harness') == 'chatgpt-chat' and lane.get('worker_row') and lane.get('worker_level'):
-                return f'{lane["worker_row"]} · {_pretty(lane["worker_level"])}'
+        name = fleetctl.chat_row_name(model)
+        if name:
+            return name
     return _name(model, key)
 
 

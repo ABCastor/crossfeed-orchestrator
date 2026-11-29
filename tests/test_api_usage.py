@@ -62,8 +62,10 @@ class Sources(unittest.TestCase):
     def runs(self, *records):
         (self.state / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
 
-    def test_api_pools_are_the_billed_by_token_credit_or_relay_ones_and_not_a_subscription(self):
-        self.assertEqual(api_usage.api_pools(ROSTER), ["gemini-metered", "openrouter-free", "chatgpt-work", "acme-api"])
+    # BR-API-003: Crossfeed Chat drives a subscription, so it is not an API pool (29 Nov 2026, operator).
+    def test_api_pools_are_the_billed_by_token_or_credit_ones_and_not_a_subscription(self):
+        self.assertEqual(api_usage.api_pools(ROSTER), ["gemini-metered", "openrouter-free", "acme-api"])
+        self.assertEqual(api_usage.relay_pools(ROSTER), ["chatgpt-work"])
 
     def test_the_local_meter_sums_this_pools_runs_by_day_and_names_itself(self):
         self.runs({"ended_at": day(0), "quota_pool": "gemini-metered", "model": "gemini-flash", "tokens": {"total": 1000}, "cost": {"estimated_usd": 0.4}},

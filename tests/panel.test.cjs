@@ -586,3 +586,25 @@ test("Crossfeed Chat has its own colour mark, light and dark, not the chat bubbl
   assert.match(logos.chat, /#C4552A/);
   assert.match(logos["chat-dark"], /#141311/);
 });
+
+// BR-API-003: Crossfeed Chat drives a subscription, so its tab is a plan: run counts and its models, never money.
+test("Crossfeed Chat is a plan tab: run counts, GPT-6 Pro first, no spend, balance or budget", () => {
+  const doc = glance();
+  doc.pools.push({ pool: "chatgpt-work", label: "ChatGPT chats via Crossfeed Chat", measured: false, limits: [],
+    plan: { name: "Owner ChatGPT subscription (Chat mode)", billing: "subscription" },
+    runs: { today: 7, days: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 7] },
+    models: [{ name: "GPT-6 Pro" }, { name: "GPT-6 · Extra High" }, { name: "GPT-6 · High" }, { name: "old", archived: true }] });
+  const chat = build(doc, morePrefs({ more_tabs: [], tabs: ["overview", "claude", "chatgpt-work", "other"], budgets: { "chatgpt-work": 40 } }));
+  const t = chat.window.VM.tabs["chatgpt-work"];
+  assert.equal(t.isApi, false);
+  assert.equal(t.api, null);
+  assert.equal(t.fullTitle, "Crossfeed Chat");
+  assert.deepEqual(Array.from(t.planModels), ["GPT-6 Pro", "GPT-6 · Extra High", "GPT-6 · High"]);
+  const html = render(chat, "chatgpt-work");                       // the tab's own default tiles
+  assert.match(html, /data-block="models"[\s\S]*GPT-6 Pro/);
+  assert.match(html, /7<\/b> <span class="q">requests today/);
+  assert.doesNotMatch(html, /\$|No monthly budget|Balance/);
+  // control: an API tab in the same document still shows its spend and the budget hint
+  const gemini = render(build(withApi(), apiPrefs({})), "gemini-metered", ["spend"]);
+  assert.match(gemini, /No monthly budget/);
+});
