@@ -95,6 +95,7 @@ trap '_forward_media_signal TERM' TERM
 CAP_USD="${GEMINI_MEDIA_DAILY_CAP_USD:-$DEFAULT_CAP_USD}"
 GEMINI_MEDIA_KEY="$KEY" GEMINI_MEDIA_CAP_USD="$CAP_USD" GEMINI_MEDIA_LEDGER="$LEDGER" \
   python3 - "$FILE" "$MODALITY" "$PROMPT" "$MODEL" "$TIMEOUT" <<'PY' &
+from __future__ import annotations
 import datetime as dt
 import fcntl
 import json
