@@ -112,7 +112,8 @@ class InitTests(FreshHome):
         self.assertEqual(validate.returncode, 0, validate.stdout + validate.stderr)
         doctor = self.cli("doctor")
         self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
-        self.assertIn("No blocking problems found.", doctor.stdout)
+        self.assertRegex(doctor.stdout, r"No (blocking )?problems found\.")
+        self.assertNotIn("to fix", doctor.stdout)
         self.assertIn("skip     opencode-go", doctor.stdout)
         self.assertIn("ok       codex      -> ", doctor.stdout)
 

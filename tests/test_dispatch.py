@@ -312,7 +312,7 @@ class DispatchTests(unittest.TestCase):
                     proc.send_signal(signum)
                     proc.communicate(timeout=10)
                     self.assertEqual(proc.returncode, 128 + signum)
-                    self.assertEqual(received.read_text(), str(signum))
+                    self.assertEqual(received.read_text(), str(int(signum)))
                     self.assertFalse(list(self.state.glob('dispatches/*/answer.txt')))
                     self.assertFalse(list(self.state.glob('dispatches/*/stdout.log')))
                     finished = True
