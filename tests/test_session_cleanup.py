@@ -203,10 +203,14 @@ class CleanupTests(unittest.TestCase):
              mock.patch.object(self.cleanup.time, 'sleep'), \
              mock.patch.object(self.cleanup.subprocess, 'run') as delete, \
              contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaisesRegex(RuntimeError, r'thread database \(OperationalError\)') as caught:
+            with self.assertRaisesRegex(RuntimeError, r'thread database \(OperationalError(: SQLITE_[A-Z_]+)?; wal=\S+ shm=\S+\)') as caught:
                 self.cleanup.codex_cleanup(self.root, events, 'mine')
         self.assertNotIn('secret row text', str(caught.exception))
         delete.assert_not_called()
+        # SQLite's own fixed result texts are named; anything else stays unnamed.
+        self.assertEqual(self.cleanup.sqlite_reason(sqlite3.OperationalError('database is locked')),
+                         'OperationalError: database is locked')
+        self.assertEqual(self.cleanup.sqlite_reason(sqlite3.OperationalError('no such column: secret')), 'OperationalError')
 
     def test_delete_failure_attempts_other_threads_and_reports_failure(self):
         events = self.root / 'events'

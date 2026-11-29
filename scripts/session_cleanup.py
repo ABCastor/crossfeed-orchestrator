@@ -15,6 +15,38 @@ import sys
 import time
 
 THREAD_ID = re.compile(r'[a-f0-9-]{36}\Z')
+# SQLite's own fixed result-code texts (sqlite3_errstr). Only these are echoed: any other message
+# ("no such column: ...", a driver message) may quote schema or row text and stays unnamed.
+SQLITE_REASONS = frozenset({
+    'database is locked', 'database table is locked', 'unable to open database file',
+    'attempt to write a readonly database', 'disk I/O error', 'database disk image is malformed',
+    'file is not a database', 'out of memory', 'locking protocol', 'access permission denied',
+    'database schema has changed', 'interrupted', 'authorization denied',
+})
+
+
+def sqlite_reason(exc: BaseException) -> str:
+    """Metadata-only diagnosis: class, SQLite result-code name when the runtime exposes it
+    (Python >= 3.11), and the message only when it is one of SQLite's fixed result texts."""
+    parts = [type(exc).__name__]
+    name = getattr(exc, 'sqlite_errorname', None)
+    if isinstance(name, str) and re.fullmatch(r'SQLITE_[A-Z_]+', name):
+        parts.append(name)
+    text = str(exc)
+    if text in SQLITE_REASONS:
+        parts.append(text)
+    return ': '.join(parts)
+
+
+def wal_state(database: Path) -> str:
+    """Sizes of the WAL companions only; tells a hard-exited writer from a held lock."""
+    states = []
+    for suffix in ('-wal', '-shm'):
+        try:
+            states.append(f'{suffix[1:]}={database.with_name(database.name + suffix).stat().st_size}')
+        except OSError:
+            states.append(f'{suffix[1:]}=absent')
+    return ' '.join(states)
 
 
 def worker_notice(text: str, run_id: str | None = None) -> bool:
@@ -124,8 +156,9 @@ def codex_cleanup(home: Path, events: Path, run_id: str) -> None:
                 if attempt < 5:
                     time.sleep(min(2 ** attempt, 10))
         if failure is not None:
-            # Class name only: the message may quote database contents.
-            errors.append(f'cannot read Codex sub-agent thread database ({type(failure).__name__})')
+            # Metadata only (sqlite_reason): the raw message may quote database contents.
+            errors.append(f'cannot read Codex sub-agent thread database ({sqlite_reason(failure)}; '
+                          f'{wal_state(database)})')
     for root in roots:
         if root not in verified:
             print('codex-agent: SESSION CLEANUP SKIPPED: unverified thread', file=sys.stderr)
