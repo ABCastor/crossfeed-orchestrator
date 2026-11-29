@@ -122,7 +122,7 @@ class PlanResetNoticeTests(unittest.TestCase):
         # The live glance shape: Claude's weekly window and the Fable-scoped weekly with one reset held.
         weekly_at, fable_at = "2026-11-28T11:00:00Z", "2026-11-28T10:59:59Z"
         self.notices([claude(window(used=55, reset_at=weekly_at),
-                             window("claude-weekly-scoped-fable", used=10, reset_at=fable_at, held=1, scope="Fable only"))],
+                             window("claude-weekly-scoped-fable", used=60, reset_at=fable_at, held=1, scope="Fable only"))],
                      NOW - dt.timedelta(hours=2))
         found = self.notices([claude(window(used=0, reset_at="2026-12-05T11:00:00Z"),
                                      window("claude-weekly-scoped-fable", used=0, reset_at="2026-12-05T10:59:59Z", held=1,
