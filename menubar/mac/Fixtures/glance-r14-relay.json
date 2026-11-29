@@ -1,0 +1,122 @@
+{
+ "notices": [],
+ "plugins": [],
+ "pools": [
+  {
+   "api": {
+    "days": [
+     {
+      "date": "2026-11-20",
+      "requests": 1,
+      "tokens": 0,
+      "usd": 0.0
+     },
+     {
+      "date": "2026-11-21",
+      "requests": 0,
+      "tokens": 0,
+      "usd": 0.0
+     },
+     {
+      "date": "2026-11-22",
+      "requests": 0,
+      "tokens": 0,
+      "usd": 0.0
+     },
+     {
+      "date": "2026-11-23",
+      "requests": 8,
+      "tokens": 0,
+      "usd": 0.0
+     },
+     {
+      "date": "2026-11-24",
+      "requests": 7,
+      "tokens": 0,
+      "usd": 0.0
+     },
+     {
+      "date": "2026-11-25",
+      "requests": 0,
+      "tokens": 0,
+      "usd": 0.0
+     },
+     {
+      "date": "2026-11-26",
+      "requests": 2,
+      "tokens": 0,
+      "usd": 0.0
+     },
+     {
+      "date": "2026-11-27",
+      "requests": 13,
+      "tokens": 0,
+      "usd": 0.0
+     },
+     {
+      "date": "2026-11-28",
+      "requests": 12,
+      "tokens": 0,
+      "usd": 0.0
+     },
+     {
+      "date": "2026-11-29",
+      "requests": 8,
+      "tokens": 0,
+      "usd": 0.0
+     }
+    ],
+    "observed_at": "2026-11-29T10:10:20Z",
+    "source": "local-meter",
+    "source_label": "Measured by Crossfeed",
+    "spend": {
+     "month_usd": 0.0,
+     "today_usd": 0.0,
+     "week_usd": 0.0
+    },
+    "top_models": [
+     {
+      "model": "unknown",
+      "requests": 198,
+      "usd": 0.0
+     }
+    ]
+   },
+   "full": false,
+   "gauge_error": null,
+   "incident": {
+    "affected": [],
+    "age_s": 145,
+    "checked_at": "2026-11-29T10:07:56Z",
+    "feed": "statuspage",
+    "level": "none",
+    "since": null,
+    "stale": false,
+    "text": null
+   },
+   "label": "ChatGPT chats via Crossfeed Chat",
+   "level": "high",
+   "limits": [],
+   "measured": false,
+   "name": "ChatGPT chats via Crossfeed Chat",
+   "pool": "chatgpt-work",
+   "state": "UNKNOWN",
+   "status_url": "https://status.openai.com/",
+   "subscription": null,
+   "used_percent": null
+  }
+ ],
+ "readings": {
+  "measured_pools": 0,
+  "newest_age_s": 2
+ },
+ "schema": 1,
+ "subscription_spend": {
+  "monthly": [],
+  "unavailable": true,
+  "unpriced": 0,
+  "unsplit": 0
+ },
+ "subscriptions": [],
+ "title": "Crossfeed Chat"
+}

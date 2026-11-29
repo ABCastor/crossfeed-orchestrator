@@ -6,6 +6,7 @@
 //     is more than the chosen hours away (and says "Used the weekly reset automatically"); with no reset to spend it behaves as Notify.
 //   Running low (off until the operator turns it on): once when an allowance window reaches 90% used. Quiet silences it too.
 //   Reset (off until the operator turns it on): once when a window that was over 50% used starts over.
+//   A plan reset (the glance's `plan_reset` notice, no switch of its own): once per notice id, under Notify and Auto, never under Quiet.
 // What was last told is remembered per window and saved, so a relaunch repeats nothing. The first reading of a
 // window only sets the baseline: an allowance already at 100% when the app starts is not news.
 import Foundation
@@ -47,7 +48,7 @@ public struct AlertMemory: Codable, Equatable {
 
 public struct AlertState: Codable, Equatable {
     public var windows: [String: AlertMemory] = [:]
-    /// Ids of the glance notices already told (the newest few), so one automatic use is said once.
+    /// Ids of the glance notices already told (the newest 200: the glance keeps a plan reset's id for 14 days), so each is said once.
     public var told: [String] = []
     public init() {}
 
@@ -61,7 +62,7 @@ public struct AlertState: Codable, Equatable {
 }
 
 public struct AlertEvent: Equatable {
-    public enum Kind: String { case low, out, reset, auto }
+    public enum Kind: String { case low, out, reset, auto, planReset }
     public var kind: Kind
     public var id: String
     public var title: String
@@ -156,19 +157,50 @@ public enum AlertEngine {
         return (next, events)
     }
 
-    /// The glance's own lines: an automatic reset use is said once (Notify and Auto; Quiet says nothing). The memory keeps the
-    /// ids told, so a relaunch repeats nothing.
-    public static func notices(_ state: AlertState, _ notices: [GlanceNotice], policy: PanelPrefs.LimitPolicy)
+    /// How long after the reset a plan-reset notice is still news. An older one (a long sleep, a first run) is remembered, not said.
+    static let planResetNewsHours = 24.0
+
+    /// The glance's own lines, each said once (Notify and Auto; Quiet says nothing but remembers). An automatic reset use says its
+    /// line; a plan reset says its title and body. The memory keeps the ids told, so a relaunch repeats nothing.
+    public static func notices(_ state: AlertState, _ notices: [GlanceNotice], policy: PanelPrefs.LimitPolicy, now: Date = Date())
         -> (state: AlertState, events: [AlertEvent]) {
         var next = state
         var events: [AlertEvent] = []
-        for notice in notices where notice.kind == "auto_reset" && !notice.text.isEmpty {
-            let id = "auto|" + (notice.at ?? notice.text)
-            guard !next.told.contains(id) else { continue }
-            next.told = Array((next.told + [id]).suffix(20))
-            if policy.mode != .quiet { events.append(AlertEvent(kind: .auto, id: id, title: notice.text, body: "")) }
+        func remember(_ id: String) -> Bool {
+            guard !next.told.contains(id) else { return false }
+            next.told = Array((next.told + [id]).suffix(200))
+            return true
+        }
+        for notice in notices {
+            if notice.kind == "auto_reset", !notice.text.isEmpty {
+                let id = "auto|" + (notice.at ?? notice.text)
+                if remember(id), policy.mode != .quiet { events.append(AlertEvent(kind: .auto, id: id, title: notice.text, body: "")) }
+            } else if notice.kind == "plan_reset", let raw = notice.id, !raw.isEmpty, let title = notice.title, !title.isEmpty {
+                let id = "plan|" + raw
+                if remember(id), policy.mode != .quiet, isNews(planResetID: raw, now: now) {
+                    events.append(AlertEvent(kind: .planReset, id: id, title: title, body: notice.body ?? ""))
+                }
+            }
         }
         return (next, events)
+    }
+
+    /// The reset time at the end of a plan-reset id ("claude:weekly:2026-11-29T11:04:15Z") is recent. An id without one is news.
+    static func isNews(planResetID id: String, now: Date) -> Bool {
+        let parts = id.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3, let at = Presenter.iso.date(from: String(parts[2])) else { return true }
+        return now.timeIntervalSince(at) <= planResetNewsHours * 3600
+    }
+
+    /// The glance says a plan's window started over, so the app's own "Reset" notice for that window (an opt-in switch) stays
+    /// quiet: one notice, not two. Under Quiet the glance's notice is not said, so the operator's own switch is left alone.
+    public static func withoutRepeatedResets(_ events: [AlertEvent], notices: [GlanceNotice], policy: PanelPrefs.LimitPolicy) -> [AlertEvent] {
+        guard policy.mode != .quiet else { return events }
+        let covered = notices.compactMap { notice -> String? in
+            guard notice.kind == "plan_reset", let pool = notice.pool, let window = notice.window else { return nil }
+            return "\(pool)|\(window)|"
+        }
+        return events.filter { event in event.kind != .reset || !covered.contains { event.id.hasPrefix($0) } }
     }
 }
 

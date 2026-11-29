@@ -432,10 +432,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         let policy = state.panel.limitPolicy
         let windows = AlertEngine.step(alertState, AlertEngine.windows(of: presenter), now: presenter.now,
                                        low: state.prefs.notifyLow, reset: state.prefs.notifyReset, policy: policy)
-        let notices = AlertEngine.notices(windows.state, presenter.glance.notices, policy: policy)
+        let notices = AlertEngine.notices(windows.state, presenter.glance.notices, policy: policy, now: presenter.now)
         alertState = notices.state
         alertStore.save(notices.state)
-        deliver(windows.events + notices.events)
+        deliver(AlertEngine.withoutRepeatedResets(windows.events, notices: presenter.glance.notices, policy: policy) + notices.events)
     }
 
     /// Posts notices. The first one asks for permission if the system has not been asked yet; a refusal drops them quietly.
@@ -920,7 +920,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
                                                                                                  .refreshOnOpen, .notifyLow, .notifyReset] + PanelPrefs.LimitPolicy.Mode.allCases.map { .limitMode($0) }
             wanted += shown.map { .openOn($0) } + PanelPrefs.refreshChoices.map { .refreshEvery($0) }
             let apis = self.state.orderedTabs.filter { self.state.live?.isBudgetable($0.id) == true }.map(\.id)
-            wanted += apis.flatMap { pool in [MenuControl.budget(pool, nil)] + PanelPrefs.budgetChoices.map { .budget(pool, $0) } }
             let missing = wanted.filter { self.state.controlFrames[$0] == nil }
             check("general controls \(missing.prefix(3))", missing.isEmpty)
             check("appearance", click(.appearance(.dark), real: true) && self.state.panel.appearance == .dark && restarted().appearance == .dark
@@ -965,10 +964,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             check("notify reset", click(.notifyReset, real: true) && self.barStore.load().notifyReset)
             _ = click(.notifyLow, real: true); _ = click(.notifyReset, real: true)
             for pool in apis {
-                check("budget \(pool)", click(.budget(pool, 20), real: true) && restarted().budgets[pool] == 20)
+                // The budget is typed into a field (no frame to click): what Return in the field sends is sent here.
+                self.state.onControl(.budget(pool, 20))
+                check("budget \(pool)", restarted().budgets[pool] == 20)
                 settle()
                 check("budget shows", (self.state.live?.providerPage(for: pool, show: .used)?.spend?.detail ?? "").contains("$20"))
-                check("budget clears", click(.budget(pool, nil), real: true) && restarted().budgets[pool] == nil)
+                self.state.onControl(.budget(pool, nil))
+                check("budget clears", restarted().budgets[pool] == nil)
             }
             check("tiles page", click(.settingsPage(1), real: true))
             settle()

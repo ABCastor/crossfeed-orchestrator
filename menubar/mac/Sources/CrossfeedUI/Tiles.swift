@@ -434,6 +434,12 @@ struct ProviderCardTile: View {
     let card: ProviderCard
     @ObservedObject var state: MenuState
 
+    /// "1" resets in hand; "1 held" when the window the card shows holds one (the pace word stays where it is).
+    private var ticketWords: String {
+        let held = card.line?.held ?? 0
+        return held > 0 ? "\(held) held" : "\(card.tickets)"
+    }
+
     var body: some View {
         Button { state.onControl(.openTab(card.id)) } label: {
             TileChrome(vertical: 8) {
@@ -444,7 +450,7 @@ struct ProviderCardTile: View {
                         if card.tickets > 0 {
                             HStack(spacing: 3) {
                                 Text("🎟️").font(.system(size: 12))
-                                Text("\(card.tickets)").font(CF.face(12, .medium)).monospacedDigit().foregroundStyle(CF.betweenText)
+                                Text(ticketWords).font(CF.face(12, .medium)).monospacedDigit().foregroundStyle(CF.betweenText)
                             }
                             .accessibilityLabel("\(card.tickets) limit resets held")
                         }

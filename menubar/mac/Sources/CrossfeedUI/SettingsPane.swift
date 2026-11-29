@@ -183,29 +183,72 @@ struct GeneralSettings: View {
                     .padding(.horizontal, MenuMetrics.horizontal).padding(.bottom, 6)
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(apiTabs) { tab in
-                        let set = panel.budgets[tab.id]
-                        let choices = Array(Set(PanelPrefs.budgetChoices + (set.map { [$0] } ?? []))).sorted()
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(tab.title).font(CF.face(11.5, .medium)).foregroundStyle(CF.quiet).padding(.leading, 8)
-                            Flow(spacing: 2, rowSpacing: 2) {
-                                Chip("None", selected: set == nil, control: .budget(tab.id, nil), state: state)
-                                ForEach(choices, id: \.self) { usd in
-                                    Chip(Presenter.usdPlain(usd), selected: set == usd, control: .budget(tab.id, usd), state: state)
-                                }
-                            }
-                            if set == nil, let carried = state.live?.readingBudget(tab.id) {
-                                Text("Uses the reading's \(Presenter.usdPlain(carried)) until you pick one.")
-                                    .font(CF.face(11)).foregroundStyle(CF.quiet).padding(.leading, 8)
-                            }
-                        }
+                        BudgetField(tab: tab, state: state)
                     }
                 }
                 .padding(.horizontal, MenuMetrics.horizontal - 8)
-                Text("The tab's bar shows spend against it. Nothing stops at it.")
+                Text("Type USD a month; empty is none. The tab's bar shows spend against it. Nothing stops at it.")
                     .font(CF.face(11)).foregroundStyle(CF.quiet).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, MenuMetrics.horizontal).padding(.top, 6)
             }
             Spacer(minLength: 0).frame(height: 12)
+        }
+    }
+}
+
+/// One API pool's monthly budget: a number typed in, saved when Return is pressed or the field is left. Empty clears it.
+struct BudgetField: View {
+    let tab: TabModel
+    @ObservedObject var state: MenuState
+    @State private var text = ""
+    @State private var invalid = false
+    @FocusState private var focused: Bool
+
+    private var saved: Double? { state.panel.budgets[tab.id] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(tab.title).font(CF.face(11.5, .medium)).foregroundStyle(CF.quiet)
+                Spacer(minLength: 0)
+                Text("$").font(CF.face(12)).foregroundStyle(CF.quiet)
+                field
+                Text("a month").font(CF.face(11.5)).foregroundStyle(CF.quiet)
+            }
+            .padding(.leading, 8)
+            if invalid {
+                Text("More than 0, at most \(PanelPrefs.budgetText(PanelPrefs.budgetMax)), two decimals.")
+                    .font(CF.face(11)).foregroundStyle(CF.humanText).padding(.leading, 8)
+            } else if saved == nil, let carried = state.live?.readingBudget(tab.id) {
+                Text("Uses the reading's \(Presenter.usdPlain(carried)) until you type one.")
+                    .font(CF.face(11)).foregroundStyle(CF.quiet).padding(.leading, 8)
+            }
+        }
+        .onAppear { text = saved.map(PanelPrefs.budgetText) ?? "" }
+    }
+
+    private var field: some View {
+        TextField("None", text: $text)
+            .textFieldStyle(.plain).font(CF.face(12, .medium)).monospacedDigit().multilineTextAlignment(.trailing)
+            .focused($focused).frame(width: 74)
+            .padding(.horizontal, 6).frame(minHeight: 24)
+            .background(RoundedRectangle(cornerRadius: 6).fill(CF.ink.opacity(focused ? 0.09 : 0.05)))
+            .onSubmit(commit)
+            .onChange(of: focused) { if !$0 { commit() } }
+            .accessibilityLabel("\(tab.title) monthly budget in US dollars")
+    }
+
+    private func commit() {
+        switch PanelPrefs.parseBudget(text) {
+        case .none:
+            invalid = false
+            if saved != nil { state.onControl(.budget(tab.id, nil)) }
+        case .value(let usd):
+            invalid = false
+            text = PanelPrefs.budgetText(usd)
+            if saved != usd { state.onControl(.budget(tab.id, usd)) }
+        case .invalid:
+            invalid = true
         }
     }
 }

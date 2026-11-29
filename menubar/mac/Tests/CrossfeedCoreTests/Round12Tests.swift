@@ -323,7 +323,7 @@ final class Round12ApiTests: XCTestCase {
         let spend = try XCTUnwrap(page.spend)
         XCTAssertTrue(spend.figure.hasSuffix("runs"), spend.figure)
         XCTAssertNil(spend.bar)
-        XCTAssertEqual(spend.detail, "no cost reported")
+        XCTAssertEqual(spend.detail, "in your plan", "Crossfeed Chat is a subscription: no cost is expected, not missing")
         XCTAssertEqual(page.models.first?.name, "GPT-6 · High")
         XCTAssertEqual(page.models.first?.usd, "61 runs", "ranked by runs when no money is reported")
         XCTAssertEqual(page.activity?.metric, .requests, "the chart plots what the relay has")

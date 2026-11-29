@@ -1,0 +1,211 @@
+{
+ "notices": [],
+ "plugins": [],
+ "pools": [
+  {
+   "full": false,
+   "gauge_error": null,
+   "incident": {
+    "affected": [
+     "claude.ai"
+    ],
+    "age_s": 145,
+    "checked_at": "2026-11-29T10:07:56Z",
+    "feed": "statuspage",
+    "level": "minor",
+    "since": "2026-11-24T00:10:40Z",
+    "stale": false,
+    "text": "Claude for Microsoft 365 add-in missing for some users"
+   },
+   "label": "Claude",
+   "level": "normal",
+   "limit_resets": [
+    {
+     "clears": [
+      "claude-weekly-scoped-fable"
+     ],
+     "expires_at": "2027-03-09T07:59:00Z",
+     "key": "claude-weekly-scoped-fable",
+     "kind": "claude_grant",
+     "label": "New model launch: one Fable reset for Max, Team Premium and Enterprise Premium",
+     "left": 1,
+     "next": true,
+     "total": 1,
+     "usable_now": true
+    }
+   ],
+   "limits": [
+    {
+     "kind": "window",
+     "minutes": 10080,
+     "name": "weekly",
+     "pace": {
+      "delta_percent": 19.0,
+      "early": false,
+      "elapsed_percent": 70.0,
+      "points": 19,
+      "run_out_basis": null,
+      "runs_out_in_s": null,
+      "status": "surplus",
+      "used_percent": 51.0,
+      "words": "19% surplus"
+     },
+     "reset_at": "2026-12-01T13:00:00Z",
+     "resets": "Tue 1 Dec 14:00",
+     "resets_held": 0,
+     "resets_in_s": 182978,
+     "scope": null,
+     "spend_down": false,
+     "state": "healthy",
+     "title": "Weekly",
+     "used_percent": 51
+    },
+    {
+     "kind": "window",
+     "minutes": 10080,
+     "name": "claude-weekly-scoped-fable",
+     "pace": {
+      "delta_percent": 59.4,
+      "early": false,
+      "elapsed_percent": 69.4,
+      "held": 1,
+      "points": 59,
+      "run_out_basis": null,
+      "runs_out_in_s": null,
+      "status": "surplus",
+      "used_percent": 10.0,
+      "words": "59% surplus"
+     },
+     "reset_at": "2026-12-01T12:59:59Z",
+     "resets": "Tue 1 Dec 14:00",
+     "resets_held": 1,
+     "resets_in_s": 182977,
+     "scope": "Fable only",
+     "spend_down": false,
+     "state": "abundant",
+     "title": "Weekly",
+     "used_percent": 10
+    }
+   ],
+   "measured": true,
+   "name": "Claude",
+   "pace": {
+    "delta_percent": 19.0,
+    "early": false,
+    "elapsed_percent": 70.0,
+    "points": 19,
+    "run_out_basis": null,
+    "runs_out_in_s": null,
+    "status": "surplus",
+    "used_percent": 51.0,
+    "words": "19% surplus"
+   },
+   "pool": "claude",
+   "reading_stale": false,
+   "reset_at": "2026-12-01T13:00:00Z",
+   "reset_capacity_percent": 0,
+   "resets": "Tue 1 Dec 14:00",
+   "resets_held": 0,
+   "stale_age_s": null,
+   "state": "HEALTHY",
+   "status_url": "https://status.claude.com/",
+   "subscription": "claude",
+   "used_percent": 51
+  },
+  {
+   "full": false,
+   "gauge_error": null,
+   "incident": {
+    "affected": [],
+    "age_s": 145,
+    "checked_at": "2026-11-29T10:07:56Z",
+    "feed": "google",
+    "level": "none",
+    "since": null,
+    "stale": false,
+    "text": null
+   },
+   "label": "Antigravity \u00b7 Claude and GPT",
+   "level": "normal",
+   "limits": [
+    {
+     "kind": "window",
+     "minutes": 300,
+     "name": "antigravity-quota-summary-3p-5h",
+     "pace": null,
+     "reset_at": null,
+     "reset_unknown": true,
+     "resets": "",
+     "resets_in_s": null,
+     "scope": null,
+     "spend_down": false,
+     "state": "abundant",
+     "title": "5-hour",
+     "used_percent": 0
+    },
+    {
+     "kind": "window",
+     "minutes": 10080,
+     "name": "antigravity-quota-summary-3p-weekly",
+     "pace": {
+      "delta_percent": -35.3,
+      "early": false,
+      "elapsed_percent": 14.7,
+      "points": 35,
+      "run_out_basis": "average_burn",
+      "runs_out_in_s": 88741,
+      "status": "deficit",
+      "used_percent": 50.0,
+      "words": "35% in deficit, runs out in 1d 0h"
+     },
+     "reset_at": "2026-12-05T09:31:21Z",
+     "resets": "Sat 5 Dec 10:31",
+     "resets_held": 0,
+     "resets_in_s": 516059,
+     "scope": null,
+     "spend_down": false,
+     "state": "healthy",
+     "title": "Weekly",
+     "used_percent": 50
+    }
+   ],
+   "measured": true,
+   "name": "AGY Claude/GPT",
+   "pace": {
+    "delta_percent": -35.3,
+    "early": false,
+    "elapsed_percent": 14.7,
+    "points": 35,
+    "run_out_basis": "average_burn",
+    "runs_out_in_s": 88741,
+    "status": "deficit",
+    "used_percent": 50.0,
+    "words": "35% in deficit, runs out in 1d 0h"
+   },
+   "pool": "antigravity-3p",
+   "reading_stale": false,
+   "reset_at": "2026-12-05T09:31:21Z",
+   "reset_capacity_percent": 0,
+   "resets": "Sat 5 Dec 10:31",
+   "resets_held": 0,
+   "stale_age_s": null,
+   "state": "HEALTHY",
+   "status_url": "https://www.google.com/appsstatus/dashboard/products/npdyhgECDJ6tB66MxXyo/history",
+   "subscription": "antigravity",
+   "used_percent": 50
+  }
+ ],
+ "readings": {
+  "measured_pools": 2,
+  "newest_age_s": 2
+ },
+ "schema": 1,
+ "subscription_spend": {
+  "monthly": [],
+  "unavailable": true,
+  "unpriced": 0,
+  "unsplit": 0
+ },
+ "subscriptions": [],
+ "title": "Claude 51%"
+}

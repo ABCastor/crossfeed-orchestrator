@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -16,12 +19,18 @@ import (
 // policy (panel.json `limit_policy.mode`) says to. Without the service nothing is announced: the menu and the
 // panel still show every limit.
 
-// glanceNotice is one entry of the glance's `notices`; the tray reads only the used-up ones.
+// A plan reset is the other entry the tray announces: the glance says a plan's window started over
+// ({"kind":"plan_reset","id":"claude:weekly:2026-12-01T13:00:00Z","title":"Claude weekly reset","body":"0% used"}).
+// It is said once per id, in notify and auto modes and never in quiet, and the ids told are kept on disk so a
+// restart repeats nothing.
+
+// glanceNotice is one entry of the glance's `notices`; the tray reads the used-up ones and the plan resets.
 type glanceNotice struct {
 	Kind   string `json:"kind"`
 	ID     string `json:"id"`
 	Tab    string `json:"tab"`
 	Title  string `json:"title"`
+	Body   string `json:"body"`
 	Text   string `json:"text"`
 	Resets *struct {
 		Count int    `json:"count"`
@@ -58,6 +67,9 @@ type notification struct {
 // notificationFor words one entry. Use opens the held reset's own confirmation on its tab (it never spends it); the
 // credits action opens the provider's tab. An entry whose tab or key is not a plain handle gets no button.
 func notificationFor(n glanceNotice) notification {
+	if n.Kind == "plan_reset" {
+		return notification{Summary: short(n.Title, 80), Body: short(n.Body, 120)}
+	}
 	out := notification{Summary: short(n.Title, 80), Body: strings.TrimPrefix(n.Text, n.Title)}
 	out.Body = short(strings.TrimPrefix(strings.TrimSpace(out.Body), "·"), 120)
 	if !tabID.MatchString(n.Tab) {
@@ -76,6 +88,81 @@ func notificationFor(n glanceNotice) notification {
 // is waiting for, so each is announced once and forgotten when it leaves the list.
 type announcer struct {
 	seen map[string]bool
+	// resets are the plan-reset ids already told, with when; kept in resetFile (when set) for planResetKeep.
+	resets    map[string]time.Time
+	resetFile string
+}
+
+const (
+	// planResetNews is how long after the reset a notice is still news: an older one (a first run, a long sleep) is remembered, not said.
+	planResetNews = 24 * time.Hour
+	// planResetKeep is how long a told id is remembered; the glance keeps an id for 14 days.
+	planResetKeep = 15 * 24 * time.Hour
+)
+
+// planResetState is where the told ids are kept: $XDG_STATE_HOME/crossfeed, else ~/.local/state/crossfeed.
+func planResetState() string {
+	dir := os.Getenv("XDG_STATE_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		dir = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(dir, "crossfeed", "plan-reset-told.json")
+}
+
+// planResetFresh reads the reset time at the end of an id ("claude:weekly:2026-12-01T13:00:00Z"); an id without one is news.
+func planResetFresh(id string, now time.Time) bool {
+	parts := strings.SplitN(id, ":", 3)
+	if len(parts) != 3 {
+		return true
+	}
+	at, err := time.Parse(time.RFC3339, parts[2])
+	return err != nil || now.Sub(at) <= planResetNews
+}
+
+// freshResets returns the plan resets to announce now. Every id seen is remembered, said or not (quiet remembers too, so
+// switching to notify later releases nothing old).
+func (a *announcer) freshResets(notices []glanceNotice, mode string, now time.Time) []glanceNotice {
+	if a.resets == nil {
+		a.resets = map[string]time.Time{}
+		if a.resetFile != "" {
+			if raw, err := os.ReadFile(a.resetFile); err == nil {
+				_ = json.Unmarshal(raw, &a.resets)
+			}
+		}
+	}
+	var out []glanceNotice
+	changed := false
+	for _, n := range notices {
+		if n.Kind != "plan_reset" || n.ID == "" || strings.TrimSpace(n.Title) == "" {
+			continue
+		}
+		if _, told := a.resets[n.ID]; told {
+			continue
+		}
+		a.resets[n.ID] = now
+		changed = true
+		if mode != "quiet" && planResetFresh(n.ID, now) {
+			out = append(out, n)
+		}
+	}
+	for id, at := range a.resets {
+		if now.Sub(at) > planResetKeep {
+			delete(a.resets, id)
+			changed = true
+		}
+	}
+	if changed && a.resetFile != "" {
+		if raw, err := json.Marshal(a.resets); err == nil {
+			if os.MkdirAll(filepath.Dir(a.resetFile), 0o700) == nil {
+				_ = os.WriteFile(a.resetFile, raw, 0o600)
+			}
+		}
+	}
+	return out
 }
 
 // fresh returns the entries to announce now: none under quiet, and none already announced.
@@ -200,7 +287,8 @@ func (s *dbusSender) listen(signals <-chan *dbus.Signal) {
 
 // announce shows the entries that are due, in notify and auto modes; quiet shows none.
 func announce(a *announcer, s sender, notices []glanceNotice, p panelPrefs) {
-	for _, n := range a.fresh(notices, p.limitMode()) {
+	due := append(a.fresh(notices, p.limitMode()), a.freshResets(notices, p.limitMode(), time.Now())...)
+	for _, n := range due {
 		if s != nil {
 			s.Send(n)
 		}

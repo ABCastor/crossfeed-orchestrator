@@ -84,7 +84,11 @@ extension Presenter {
         value == value.rounded() ? "$" + Int(value).formatted() : String(format: "$%.2f", value)
     }
 
-    /// True for a tab that holds one API pool (OpenRouter, Gemini API, Crossfeed Chat).
+    /// Crossfeed Chat: the operator's ChatGPT subscription driven through the relay. It is a plan, not metered spend: the menu
+    /// counts its runs and never shows money, a budget or an API label for it.
+    static func isRelay(_ pool: Pool) -> Bool { pool.pool == PanelPrefs.relayPool }
+
+    /// True for a tab that holds one pool read as a tab of its own (OpenRouter, Gemini API, Crossfeed Chat).
     public func isAPITab(_ id: String) -> Bool {
         guard let pools = groups.first(where: { $0.id == id })?.pools, pools.count == 1, let pool = pools.first else { return false }
         return Self.isAPI(pool)
@@ -92,7 +96,7 @@ extension Presenter {
 
     /// True when the pool reports money (a spend figure, or a cost per day): a budget has something to be measured against.
     public func isBudgetable(_ id: String) -> Bool {
-        guard isAPITab(id), let api = groups.first(where: { $0.id == id })?.pools.first?.api else { return false }
+        guard isAPITab(id), let pool = groups.first(where: { $0.id == id })?.pools.first, !Self.isRelay(pool), let api = pool.api else { return false }
         return api.spend != nil || api.days.contains { $0.usd != nil }
     }
 
@@ -123,7 +127,7 @@ extension Presenter {
     }
 
     /// The monthly budget the operator set for this pool, else the one the reading carries.
-    public func budget(for pool: Pool) -> Double? { panel.budgets[pool.pool] ?? pool.api?.budgetUSD }
+    public func budget(for pool: Pool) -> Double? { Self.isRelay(pool) ? nil : (panel.budgets[pool.pool] ?? pool.api?.budgetUSD) }
 
     func paceWord(used: Double, elapsed: Double) -> PaceWord {
         let delta = used - elapsed
@@ -133,7 +137,7 @@ extension Presenter {
 
     public func apiSpend(_ pool: Pool, show: PanelPrefs.Show = .used) -> ApiSpendModel? {
         guard let api = pool.api else { return nil }
-        if let runs = runsOnly(api) { return runs }
+        if let runs = runsOnly(api, included: Self.isRelay(pool)) { return runs }
         let month = monthSpendUSD(api)
         let budget = budget(for: pool)
         var model = ApiSpendModel(basis: .none, figure: month.map(Self.usd) ?? "Not read", caption: month == nil ? "no spend reported" : "this month",
@@ -184,9 +188,12 @@ extension Presenter {
         return model
     }
 
-    /// A relay that reports run counts and no money: the tile counts runs, with no bar.
-    private func runsOnly(_ api: ApiBlock) -> ApiSpendModel? {
-        guard api.spend == nil, !api.days.contains(where: { $0.usd != nil }), api.days.contains(where: { $0.requests != nil }) else { return nil }
+    /// A relay that reports run counts and no money, or one that is part of a plan (`included`: whatever money it reports is
+    /// ignored): the tile counts runs, with no bar.
+    private func runsOnly(_ api: ApiBlock, included: Bool) -> ApiSpendModel? {
+        guard included || (api.spend == nil && !api.days.contains(where: { $0.usd != nil })),
+              api.days.contains(where: { $0.requests != nil }) else { return nil }
+        let note = included ? "in your plan" : "no cost reported"
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let c = calendar.dateComponents([.year, .month], from: now)
@@ -196,10 +203,10 @@ extension Presenter {
         let week = counts.suffix(7).reduce(0) { $0 + $1.1 }
         let today = counts.last?.1
         func runs(_ n: Int64) -> String { "\(n) run" + (n == 1 ? "" : "s") }
-        var model = ApiSpendModel(basis: .none, figure: runs(month), caption: "this month", detail: "no cost reported", bar: nil, pace: nil,
+        var model = ApiSpendModel(basis: .none, figure: runs(month), caption: "this month", detail: note, bar: nil, pace: nil,
                                   runsOut: nil, today: today.map(runs), week: runs(Int64(week)), month: runs(month), hot: false, used: nil,
                                   expected: nil, source: api.sourceNote, read: true, card: nil)
-        model.card = LimitLine(id: "spend", figure: runs(month), hot: false, window: "This month", resets: "no cost reported",
+        model.card = LimitLine(id: "spend", figure: runs(month), hot: false, window: "This month", resets: note,
                                bar: PaceBarModel(segments: [], tick: nil), pace: nil, runsOut: nil, used: 0, full: false)
         return model
     }
@@ -264,7 +271,7 @@ extension Presenter {
     /// The top models by spend; a relay that reports only run counts lists them by runs.
     func apiModels(_ pool: Pool) -> [ApiModelRow] {
         guard let api = pool.api else { return [] }
-        let hasMoney = api.topModels.contains { $0.usd != nil }
+        let hasMoney = !Self.isRelay(pool) && api.topModels.contains { $0.usd != nil }
         func weight(_ m: ApiModelSpend) -> Double? { hasMoney ? m.usd : m.requests.map(Double.init) }
         let top = api.topModels.compactMap { m in weight(m).map { (m, $0) } }.sorted { $0.1 > $1.1 }.prefix(4)
         let peak = top.first?.1 ?? 0
@@ -339,9 +346,11 @@ extension Presenter {
     /// The chart a tile draws: the metric and range the operator picked (`tile_options`), else tokens over 14 days
     /// (or what the pool has).
     public func chart(tab: String, tile: String, pools: [Pool]) -> TokensModel? {
-        let all = ChartMetric.allCases.filter { series(pools, $0) != nil }
+        let relay = !pools.isEmpty && pools.allSatisfy(Self.isRelay)
+        // The relay is part of a plan: it has runs and tokens, never a cost.
+        let all = ChartMetric.allCases.filter { !(relay && $0 == .cost) && series(pools, $0) != nil }
         // Tokens for a subscription; for an API tab what it is billed in, else the run count.
-        let preferred: [ChartMetric] = tile == TileID.activity ? [.cost, .requests, .tokens] : [.tokens, .requests, .cost]
+        let preferred: [ChartMetric] = relay ? [.requests, .tokens] : (tile == TileID.activity ? [.cost, .requests, .tokens] : [.tokens, .requests, .cost])
         guard let first = preferred.first(where: all.contains) else { return nil }
         let option = panel.option(tab, tile)
         let metric = option.metric.flatMap { all.contains($0) ? $0 : nil } ?? first
