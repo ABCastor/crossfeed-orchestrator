@@ -1,6 +1,6 @@
 {
   "name": "@abcastor/crossfeed",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Crossfeed Orchestrator: menu bar meters and a router for your AI coding plans. Sends each agent job to the plan that has room, through Claude Code, Codex, Antigravity, OpenCode and Copilot's own CLIs.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/ABCastor/crossfeed-orchestrator#readme",
