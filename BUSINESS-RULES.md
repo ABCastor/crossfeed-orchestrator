@@ -322,6 +322,14 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - tested-by: `tests/test_business_round14.py:PlanResetNoticeTests` (the contract shape, once per id for an hour and kept 14 days, a used held reset, control: a drop before the reset time is not a reset until the time passes, an unused rollover is silent, quiet and leaving quiet, notify and auto, the scoped window of the live glance), `GlancePlanResetTests`.
 - Review when: the operator finds 5-hour resets too frequent to announce, or a provider reports resets the reading cannot see.
 
+## BR-QUOTA-009 — A measured window and its pace stay visible until the window resets [OPERATOR-DIRECTED 2026-11-30]
+
+- RULE: The glance shows every measured window that has not reset, with its pace, whatever routing makes of the pool. Through a failed read, or a reading too old to route on, the pace is the one measured at the reading's time and carries `as_of` with that time; it is never recomputed against the current clock, which would overstate a surplus. A provider refusal adds its own row beside the measured windows and is left out when a measured window already shows the plan used up. Routing keeps its own freshness rules (`current_pool_state`); this rule is display only.
+- Authority: Operator, 30 Nov: "Claude level of surplus/deficit disappeared again, it happens so often, fix this permanently" and "Gemini too". Cause: Claude's usage reads failed for 72 to 286 minutes at a time and the glance then removed every pace word; Gemini's refusal circuit replaced its measured weekly window with a refusal row the menu does not draw.
+- Supersedes: the BR-SELECT-002 practice of removing the pace while a read is failing.
+- implemented-by: `scripts/fleetctl.py:measured_windows_as_of`, `fleet_overview` (pool limits), `pool_limits`.
+- tested-by: `tests/test_business_pace_variety.py` (kept through a failed read with the pace as measured, a refusal beside the measured windows, a reading too old to route on; each fails on the earlier code).
+
 ## BR-SELECT-012 — Max runs the pool's smartest model for everything [OPERATOR-DIRECTED 2026-11-27]
 
 - RULE: When a pool's spend level is `forced` (Max in the console and the menu), its candidate routes are limited to that pool's model with the highest estimated success for this role and difficulty. Price never enters that choice, so a cheaper model of the same pool cannot win it; an equal estimate goes to the newer model in the pool's card order. Thinking effort for the chosen model still follows the job's difficulty (BR-SELECT-011). Every hard gate still applies first (`refuse_roles`, data class, archive, switch, retirement), and if it removes the top model the best remaining model of that pool is used. Other pools are unaffected, and exploration may not sample a lesser model of a forced pool.
@@ -427,3 +435,10 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - tested-by: `tests/test_business_round14.py:ChatFirstRoutingTests.test_gpt_6_pro_takes_hard_reasoning_ahead_of_opus`, `test_a_hard_review_goes_to_gpt_6_pro_and_an_ordinary_one_follows_the_scores`, `test_opus_is_the_fallback_when_pro_is_paused_slow_or_turned_off`, `test_an_ungraded_pro_is_not_sent_hard_reasoning`.
 - Review when: Pro answers fail or time out often, OpenAI moves Pro to another model, or the operator wants Opus back first.
 
+
+## BR-SELECT-015 — Max means spend this plan first [OPERATOR-DIRECTED 2026-11-30]
+
+- RULE: When no exact model is requested and the job is not irreversible, a route on a pool set to `forced` (Max) goes first whenever its success estimate is within 10 points of the best eligible route's. Among several such routes the lowest expected cost wins. GPT-6 Pro for hard reasoning (BR-SELECT-014), Opus as its fallback (BR-SELECT-004) and Crossfeed Chat for the text jobs it fits (BR-SELECT-013) are decided before this rule. Max still runs the pool's smartest model (BR-SELECT-012) and still stops at a real provider refusal (BR-SELECT-007).
+- Authority: Operator, 30 Nov: "Spend policy doesn't seem to be working well, GPT is on max and is not being used that much." Evidence: in the three days before, Codex at Max ran 5 selector jobs against hundreds on other plans, while its weekly window was projected to end about 28% unused; Max priced each job at full plan value, so cheaper plans won on cost. The 10-point margin is the lead's proposal (Chat's is 5).
+- implemented-by: `scripts/selector.py:select_option` (`max_preference`, `MAX_FIT_MARGIN`).
+- tested-by: `tests/test_business_max_first.py:MaxFirstRoutingTests` (Max takes a job Normal gives to a cheaper plan; control: a clearly worse Max route gets no preference; Chat keeps its text jobs; an exact request is never overridden).

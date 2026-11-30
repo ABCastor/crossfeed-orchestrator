@@ -5285,6 +5285,28 @@ def agy_display_windows(snapshot: dict[str, Any]) -> dict[str, Any]:
             if source == native_usage.AGY_OAUTH_SOURCE or row.get("reset_unknown")}
 
 
+# BR-QUOTA-009
+def measured_windows_as_of(snapshot: dict[str, Any], at: dt.datetime, *, keep_past: bool = False) -> dict[str, Any]:
+    """The snapshot's windows that have not reset by `at`, with `seconds_to_reset` counted from `at`.
+
+    Display only (BR-QUOTA-009): routing keeps its own freshness rules in current_pool_state."""
+    out: dict[str, Any] = {}
+    for name, window in (snapshot.get("windows") or {}).items():
+        try:
+            reset = parse_iso(window["reset_at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if reset <= at and not keep_past:
+            continue
+        held = resets_held_for(snapshot.get("resets"), name, at)
+        enriched = {**window, "seconds_to_reset": max(0, int((reset - at).total_seconds()))}
+        if held and float(window.get("used_percent") or 0) < 100:
+            enriched.update(resets_held=held, raw_used_percent=window["used_percent"],
+                            used_percent=float(window["used_percent"]) / (1 + held))
+        out[name] = enriched
+    return out
+
+
 # BR-SELECT-002
 def pool_limits(
     pool: dict[str, Any], windows: dict[str, Any], idle: dict[str, Any] | None,
@@ -5310,7 +5332,7 @@ def pool_limits(
             "resets_in_s": int(window.get("seconds_to_reset", 0)),
             "resets": reset_words(window.get("reset_at"), now),
             "spend_down": name in expiring,
-            "pace": display_pace(window) if used < 100 else None,
+            "pace": display_pace(window),
             "resets_held": int(window.get("resets_held") or 0),
         })
     for name, window in (idle or {}).items():
@@ -5833,25 +5855,35 @@ def fleet_overview(
         entry.update(native_usage.display_extras(
             pool, config, snapshots.get(pool) or {}, (runtime.get("quota_refresh_errors") or {}).get(pool),
             state_dir, now, refresh=refresh_extras and not auto_refresh_disabled()))
-        idle = (reading.get("idle_windows") or {}) if windows else {}
+        stored = snapshots.get(pool) or {}
+        # BR-QUOTA-009: what a person reads keeps every measured window that has not reset, whatever routing
+        # makes of the pool (a refusal circuit, a failed read, a reading too old to route on).
+        shown = windows or measured_windows_as_of(stored, now)
+        as_of = None if (windows and not entry["gauge_error"]) else stored.get("observed_at")
+        idle = (reading.get("idle_windows") or {}) if shown else {}
         if evidence.get("confidence") in {"direct", "aging"}:
             idle = {**idle, **agy_display_windows(reading)}
         entry["limits"], entry["renews_at"] = pool_limits(
-            entry, windows, idle, evidence.get("spend_down") or [], now)
-        stored = snapshots.get(pool) or {}
+            entry, shown, idle, evidence.get("spend_down") or [], now)
         last = {name: row for name, row in {
             **(stored.get("windows") or {}), **(stored.get("idle_windows") or {}),
-        }.items() if name not in windows and name not in idle}
+        }.items() if name not in shown and name not in idle}
         if last:
             entry["last_observed_windows"] = last
-        if entry["gauge_error"]:
-            # A last-good reading kept through a failed read is older than the clock it would be
-            # compared with: usage can only have grown since, so its surplus would be overstated.
+        if as_of:
+            # A kept reading is older than the clock: usage can only have grown since, so its pace is the one
+            # measured then, labelled with that time, never recomputed against now (that would overstate surplus).
+            then = measured_windows_as_of(stored, parse_iso(as_of), keep_past=False)
             for limit in entry["limits"]:
-                limit["pace"] = None
+                window = then.get(limit.get("name"))
+                if limit.get("kind") == "window" and window:
+                    limit["pace"] = display_pace(window)
+                    if limit["pace"]:
+                        limit["pace"]["as_of"] = as_of
             if quota:
                 quota["pace"] = None
-        if evidence.get("source") == "explicit-quota-error":
+        if evidence.get("source") == "explicit-quota-error" and not any(
+                limit.get("used_percent", 0) >= 100 for limit in entry["limits"]):
             entry["limits"].append({
                 "name": "provider_refusal", "title": evidence.get("limit_name") or "Provider refusal",
                 "scope": None, "kind": "refusal", "minutes": None,

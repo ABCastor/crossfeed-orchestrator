@@ -190,8 +190,8 @@ def enumerate_options(roster: dict, runtime: dict, role: str, *, mode: str | Non
             why = "role not declared for configured ChatGPT lane"
         elif harness == "chatgpt-chat" and not lane.get("worker_label"):
             why = "ChatGPT lane has no saved worker label"
-        elif harness == "chatgpt-chat" and fleet.chatgpt_pro.blocked(roster, runtime, lane):
-            why = fleet.chatgpt_pro.blocked(roster, runtime, lane)
+        elif harness == "chatgpt-chat" and fleet.chatgpt_pro.blocked(roster, runtime, lane, now=fleet.utc_now()):
+            why = fleet.chatgpt_pro.blocked(roster, runtime, lane, now=fleet.utc_now())
         elif lane.get("gateway_service") and (lane.get("gateway_status", {}).get("quota_blocked")
                                             or lane.get("gateway_status", {}).get("rate_limited")):
             why = "worker quota paused"
@@ -348,6 +348,8 @@ ASTRA_HARD_REASONING = "gpt-6.2-astra"
 # BR-SELECT-013: Crossfeed Chat costs nothing extra, so it takes a text job when its estimated success is
 # within this many points of the best eligible route's and it answers within the job's time.
 CHAT_FIT_MARGIN = 0.05
+# BR-SELECT-015: a plan the operator set to Max goes first when its best route is this close to the best.
+MAX_FIT_MARGIN = 0.10
 CHAT_LATENCY_BUDGET_S = {"easy": 180, "ordinary": 900, "hard": 1800}
 
 
@@ -1289,7 +1291,7 @@ def select_option(roster: dict, runtime: dict, state_dir: Path, role: str, *,
     if target is not None:
         requested = next((lane for lane in roster.get("lanes", [])
                           if (lane.get("harness"), lane.get("model_key")) == target), {})
-        reason = fleet.chatgpt_pro.blocked(roster, runtime, requested)
+        reason = fleet.chatgpt_pro.blocked(roster, runtime, requested, now=fleet.utc_now())
         if reason:
             replacements = fleet.chatgpt_pro.replacements(roster, runtime, requested)
             keys = [lane["model_key"] for lane in replacements]
@@ -1582,6 +1584,16 @@ def select_option(roster: dict, runtime: dict, state_dir: Path, role: str, *,
             chat_preference = {"route": "crossfeed-chat", "margin": CHAT_FIT_MARGIN,
                                "best_p_success": round(best, 4), "chat_p_success": round(preferred[0]["p_success"], 4),
                                "latency": preferred[0]["chat_latency"]}
+    max_preference = None
+    if not preferred and target is None and stakes != "irreversible":
+        # BR-SELECT-015: Max means spend this plan. Its route wins any job it does nearly as well as the best.
+        best = max(o["p_success"] for o in scored)
+        at_max = [o for o in scored if fleet.pool_level(runtime, o["pool"]) == "forced"
+                  and o["p_success"] >= best - MAX_FIT_MARGIN]
+        if at_max:
+            preferred = sorted(at_max, key=lambda o: (o["expected_cost"] is None, o["expected_cost"] or 0, -o["p_success"]))
+            max_preference = {"route": "max-plan", "pool": preferred[0]["pool"], "margin": MAX_FIT_MARGIN,
+                              "best_p_success": round(best, 4), "max_p_success": round(preferred[0]["p_success"], 4)}
     if preferred:
         ids = {id(o) for o in preferred}
         scored = preferred + [o for o in scored if id(o) not in ids]
@@ -1634,6 +1646,7 @@ def select_option(roster: dict, runtime: dict, state_dir: Path, role: str, *,
               "cash_preference": cash_preference,
               "quota_fallback": "measured-pi-coding-relay" if relay is not None else None,
               "hard_reasoning_preference": hard_reasoning_preference, "chat_preference": chat_preference,
+              "max_preference": max_preference,
               "lambdas": {pool: value["lambda"] for pool, value in prices.items()},
               "pool_prices": prices, "pool_cash": pool_cash, "role": role, "family": family, "stakes": stakes,
               "rejected": rejected, "allow": allow_list, "selection_file": str(receipt) if receipt else None,

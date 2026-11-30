@@ -95,20 +95,45 @@ class PaceReadingTests(unittest.TestCase):
         self.assertRegex(brief, r"claude: weekly 80% CONSERVE, resets .*, 18% surplus")
         self.assertRegex(brief, r"codex: weekly 60%, resets .*, 10% in deficit, runs out in 2d 8h")
 
-    # BR-SELECT-002
-    def test_a_stale_reading_kept_through_a_failed_read_shows_no_pace(self):
+    # BR-QUOTA-009
+    def test_a_reading_kept_through_a_failed_read_keeps_the_pace_it_had_when_measured(self):
         runtime = self.readings()
         runtime["quota_refresh_errors"] = {"claude": {"attempted_at": fleetctl.iso(NOW), "reason": "HTTP 500"}}
         runtime["quota_snapshots"]["claude"]["observed_at"] = fleetctl.iso(NOW - dt.timedelta(hours=2))
         overview, _ = self.overview(runtime)
         claude = next(pool for pool in overview["pools"] if pool["pool"] == "claude")
         self.assertTrue(claude["gauge_error"])
-        self.assertTrue(claude["limits"])
-        self.assertTrue(all(limit["pace"] is None for limit in claude["limits"]))
-        # Control: the same reading without the failed read does carry its pace.
+        weekly = claude["limits"][0]
+        # Measured two hours earlier: 16% then, never the 18% a comparison with now would overstate.
+        self.assertEqual(weekly["pace"]["words"], "16% surplus")
+        self.assertEqual(weekly["pace"]["as_of"], fleetctl.iso(NOW - dt.timedelta(hours=2)))
+        # Control: the same reading without the failed read carries the pace of now, with no as_of.
         fresh, _ = self.overview(self.readings())
-        self.assertEqual(next(p for p in fresh["pools"] if p["pool"] == "claude")["limits"][0]["pace"]["words"],
-                         "18% surplus")
+        pace = next(p for p in fresh["pools"] if p["pool"] == "claude")["limits"][0]["pace"]
+        self.assertEqual((pace["words"], pace.get("as_of")), ("18% surplus", None))
+
+    # BR-QUOTA-009
+    def test_a_provider_refusal_keeps_the_measured_windows_and_their_pace(self):
+        runtime = self.readings()
+        until = fleetctl.iso(NOW + dt.timedelta(hours=1))
+        runtime["pool_circuits"] = {"antigravity-gemini": {"until": until, "limit_name": "individual quota"}}
+        overview, _ = self.overview(runtime)
+        gemini = next(pool for pool in overview["pools"] if pool["pool"] == "antigravity-gemini")
+        names = [limit["name"] for limit in gemini["limits"]]
+        self.assertIn("antigravity-quota-summary-gemini-5h", names)          # the measured window stays
+        self.assertIn("provider_refusal", names)                            # beside the refusal
+        measured = next(l for l in gemini["limits"] if l["name"] == "antigravity-quota-summary-gemini-5h")
+        self.assertTrue(measured["pace"]["words"])
+
+    # BR-QUOTA-009
+    def test_a_reading_too_old_to_route_on_still_shows_its_windows(self):
+        runtime = self.readings()
+        runtime["quota_snapshots"]["codex"]["observed_at"] = fleetctl.iso(NOW - dt.timedelta(hours=3))
+        overview, _ = self.overview(runtime)
+        codex = next(pool for pool in overview["pools"] if pool["pool"] == "codex")
+        self.assertEqual([l["name"] for l in codex["limits"] if l["kind"] == "window"], ["weekly"])
+        self.assertTrue(codex["limits"][0]["pace"]["words"])
+        self.assertEqual(codex["limits"][0]["pace"]["as_of"], fleetctl.iso(NOW - dt.timedelta(hours=3)))
 
     # BR-SELECT-002
     def test_glance_command_prints_pace(self):
