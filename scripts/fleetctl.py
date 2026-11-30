@@ -5855,7 +5855,7 @@ def fleet_overview(
         entry.update(native_usage.display_extras(
             pool, config, snapshots.get(pool) or {}, (runtime.get("quota_refresh_errors") or {}).get(pool),
             state_dir, now, refresh=refresh_extras and not auto_refresh_disabled()))
-        stored = snapshots.get(pool) or {}
+        stored = {} if no_known_limit else (snapshots.get(pool) or {})
         # BR-QUOTA-009: what a person reads keeps every measured window that has not reset, whatever routing
         # makes of the pool (a refusal circuit, a failed read, a reading too old to route on).
         shown = windows or measured_windows_as_of(stored, now)

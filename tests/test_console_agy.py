@@ -113,6 +113,10 @@ class AntigravityPresentationTests(unittest.TestCase):
         snapshot = self.runtime['quota_snapshots']['antigravity-gemini']
         snapshot['observed_at'] = '2026-10-10T10:00:00Z'
         snapshot['windows']['antigravity-quota-summary-gemini-5h']['reset_at'] = '2026-10-19T10:00:00Z'
+        # The glance keeps measured windows beside a refusal (BR-QUOTA-009), so it is read again from this reading.
+        with patch.object(fleetctl, 'utc_now', return_value=NOW):
+            self.overview = fleetctl.fleet_overview(self.roster, self.runtime, Path(self.tmp.name), NOW)
+        self.overview['_brief_context'] = {'roster': self.roster, 'runtime': self.runtime}
         before = copy.deepcopy(self.overview)
         pool = next(p for p in self.overview['pools'] if p['pool'] == 'antigravity-gemini')
         gauge = console._provider_gauge(pool, self.overview)

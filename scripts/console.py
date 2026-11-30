@@ -872,9 +872,11 @@ def _provider_gauge(pool: dict[str, Any], overview: dict[str, Any]) -> str:
     existing = {limit['name'] for limit in pool.get('limits') or []}
     windows = {name: window for name, window in snapshot.get('windows', {}).items()
                if name not in existing and window.get('reset_at') and fleetctl.parse_iso(window['reset_at']) > now}
-    if not windows:
+    kept = any(limit.get('kind') == 'window' for limit in pool.get('limits') or [])
+    if not windows and not (kept and snapshot.get('observed_at')):
         return _gauge(pool) + unreported
-    limits, _ = fleetctl.pool_limits(pool, windows, None, [], now)
+    # The glance keeps measured windows beside a refusal (BR-QUOTA-009); older overviews may not.
+    limits = fleetctl.pool_limits(pool, windows, None, [], now)[0] if windows else []
     age = max(0, int((now - fleetctl.parse_iso(snapshot['observed_at'])).total_seconds()))
     note = f'Last gauge reading {fleetctl.format_duration(age)} ago; provider refusal still applies.'
     return (_gauge({**pool, 'limits': limits + (pool.get('limits') or [])})
