@@ -1708,6 +1708,13 @@ def snapshot_needs_refresh(
     ttl = pool_refresh_ttl(pool, ttl_s, sources)
     snapshot = (runtime.get("quota_snapshots") or {}).get(pool)
     if snapshot:
+        # Demand-driven only: a dashboard or dispatch may recheck blocked OAuth
+        # plans after 30 s. Keep ordinary TTLs and failed-reader backoff intact.
+        if (snapshot.get("source") in {native_usage.CLAUDE_SOURCE, native_usage.AGY_OAUTH_SOURCE}
+                and not (runtime.get("quota_refresh_errors") or {}).get(pool)
+                and any(w.get("used_percent") == 100 for w in (snapshot.get("windows") or {}).values())):
+            ttl = min(ttl, 30)
+            cooldown_s = min(cooldown_s, 30)
         if snapshot.get("origin") == "mac":
             ttl = max(ttl, mac_readings.GRACE_S)  # the Mac refreshes on its own clock; ours covers only a longer silence
         try:
@@ -1868,6 +1875,35 @@ def refresh_stale_pools(
     return outcomes
 
 
+def _early_refills(old: dict, new: dict, attempted_at: str) -> dict[str, str]:
+    """Full named windows explicitly refilled before their old reset, from a current authenticated read."""
+    source = new.get("source")
+    if source != old.get("source") or source not in {native_usage.CLAUDE_SOURCE, native_usage.AGY_OAUTH_SOURCE}:
+        return {}
+    try:
+        stamp = parse_iso(new["observed_at"])
+        if (abs((stamp - parse_iso(attempted_at)).total_seconds()) > 60
+                or stamp <= parse_iso(old["observed_at"])):
+            return {}
+    except (KeyError, ValueError, TypeError):
+        return {}
+    result = {}
+    seen = {**(new.get("idle_windows") or {}), **(new.get("windows") or {})}
+    for name, prior in (old.get("windows") or {}).items():
+        if prior.get("used_percent") != 100 or name not in seen:
+            continue
+        used = ((new.get("provider_used_percent") or {}).get(name) if source == native_usage.AGY_OAUTH_SOURCE
+                else seen[name].get("used_percent"))
+        if type(used) not in (int, float) or not 0 <= used <= 5 or seen[name].get("used_percent") != round(used):
+            continue
+        try:
+            if parse_iso(prior["reset_at"]) > stamp:
+                result[name] = prior["reset_at"]
+        except (KeyError, ValueError, TypeError):
+            continue
+    return result
+
+
 def _commit_gauge(runtime: dict[str, Any], pool: str, observed: dict[str, Any],
                   attempted_at: str, *, recover_circuit: bool) -> str:
     if not record_gauge_result(runtime, pool, observed, attempted_at):
@@ -1883,19 +1919,37 @@ def _commit_gauge(runtime: dict[str, Any], pool: str, observed: dict[str, Any],
         except (KeyError, TypeError, ValueError):
             pass
     active = observed.get("windows") or {}
+    refilled = _early_refills(existing or {}, observed, attempted_at)
     if existing and observed.get("source") in {
         native_usage.AGY_LOCAL_SOURCE, native_usage.AGY_OAUTH_SOURCE, LEGACY_AGY_WIDGET_SOURCE,
     }:
         # A percentage without a reset clock cannot supersede an unexpired full window.
         # Preserve the original snapshot so we do not restamp its provenance.
         for name, window in existing.get("windows", {}).items():
-            if name not in active and window.get("used_percent") == 100:
+            if name not in active and name not in refilled and window.get("used_percent") == 100:
                 try:
                     if parse_iso(window["reset_at"]) > utc_now():
                         return "kept newer stored snapshot"
                 except (KeyError, TypeError, ValueError):
                     pass
     snapshots[pool] = observed
+    circuit = runtime.get("pool_circuits", {}).get(pool, {})
+    if refilled and circuit.get("source") == "explicit-run-error":
+        # A low gauge alone cannot clear an individual cap. The exhausted
+        # bucket and the *provider's* reset countdown must identify the same
+        # deadline (CLI countdowns have whole-second precision). Only a new
+        # full-to-refilled transition can release it, never a repeated low read.
+        try:
+            deadline = parse_iso(circuit["until"])
+            for name, clock in refilled.items():
+                expected_limit = ("individual quota" if observed["source"] == native_usage.AGY_OAUTH_SOURCE
+                                  else "5 hour" if name == "session" else name)
+                if (circuit.get("limit_name") == expected_limit and parse_iso(circuit["opened_at"]) < parse_iso(attempted_at)
+                        and abs((deadline - parse_iso(clock)).total_seconds()) <= 2):
+                    runtime["pool_circuits"].pop(pool, None)
+                    break
+        except (KeyError, TypeError, ValueError):
+            pass
     if recover_circuit and active and all(int(w["used_percent"]) < 100 for w in active.values()):
         runtime.setdefault("pool_circuits", {}).pop(pool, None)
     return "refreshed"
