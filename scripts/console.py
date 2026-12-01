@@ -654,7 +654,7 @@ def _settings_content(overview: dict[str, Any], token: str, *, panel: bool = Fal
                  '<div class="setting-row"><h2>Provider keys</h2><p>Keys entered here stay in <code>provider-keys/</code> beside your access overlay, '
                  'or in the secret reference you supplied. Values are never shown here.</p>'
                  '<a href="/#provider-setup">Add provider</a></div>'
-                 '<div class="setting-row"><a href="/phone">Phone view</a></div></section>')
+                 '<div class="setting-row"><a href="/phone">Read-only readings</a></div></section>')
 
 
 MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
@@ -2951,7 +2951,7 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:  # noqa: N802
             if not console.host_ok(self.headers):
-                self._send(421, b"This console only answers on 127.0.0.1.\n", "text/plain; charset=utf-8")
+                self._refuse(421, "Wrong host", "Use the configured console address.")
                 return
             if not console.origin_ok(self.headers):
                 self._refuse(403, "Refused", "Changes are accepted only from this console's own page.")
