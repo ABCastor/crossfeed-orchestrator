@@ -6545,6 +6545,12 @@ def build_parser() -> argparse.ArgumentParser:
     secret.add_argument("name", nargs="?", default="openrouter-management")
     secret.add_argument("--ref", default="", help="register a 1Password op:// reference instead of storing a value")
     secret.add_argument("--plaintext", action="store_true", help="allow a mode-600 file when no Keychain or Secret Service exists")
+    studio = sub.add_parser("studio-repo", help="explicit Google AI Studio browser lane for a public repository question")
+    studio.add_argument("--repo", required=True, help="public GitHub owner/repository (fresh anonymous clone)")
+    studio.add_argument("--prompt-file", required=True, type=Path)
+    studio.add_argument("--run-dir", required=True, type=Path, help="new directory for initial.txt, answer.md and receipt.json")
+    studio.add_argument("--data-class", choices=["public"], required=True, help="classify the complete question and repository")
+    studio.add_argument("--gws-config", type=Path, help="existing Drive CLI account config for this Studio profile")
     chatgpt = sub.add_parser("chatgpt", help="refresh saved gateway lanes")
     chatgpt.add_argument("action", choices=["sync"])
     chatgpt.add_argument("label", nargs="?")
@@ -7474,6 +7480,9 @@ def main() -> int:
                     handle.write(json.dumps(verdict, sort_keys=True) + "\n")
             print(json.dumps(verdict, sort_keys=True))
             return 0
+        if args.command == "studio-repo":
+            import studio_repo
+            return studio_repo.run(args)
         if args.command == "traces":
             return traces_command(args, state_dir)
         if args.command == "secret":

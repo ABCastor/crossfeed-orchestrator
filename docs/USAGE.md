@@ -78,6 +78,17 @@ Thinking levels come from the overlay's `effort` table. `route --json` includes 
 
 Each wrapper prints the worker's final message on stdout and its model receipt on stderr, and exits 0 on success; the exit codes for kills, refusals and empty answers are listed at the top of each script. `dispatch` selects and runs one wrapper, streams its final text, and names the receipt and diagnostic files on stderr. [the skill](../skill/SKILL.md) is the operating manual: modes, the brief contract, isolation and liveness.
 
+### Ask AI Studio about a public repository
+
+`crossfeed studio-repo` is an explicit browser lane, separate from Antigravity, ChatGPT Pro and automatic routing. Pair the [Crossfeed Chat extension and Studio watcher](https://github.com/Anneo22/crossfeed-chat/blob/main/docs/usage.md) once, with `gws` already signed in to the same Drive account. Install `crossfeed-chat` on PATH, or set `CROSSFEED_CHAT_DIR` to its trusted checkout with Node installed.
+
+```sh
+crossfeed studio-repo --repo owner/project --data-class public \
+  --prompt-file ./public-question.txt --run-dir ./new-studio-run
+```
+
+This clones the public default branch without credentials; no local changes or private repository are exposed. Review `initial.txt`, paste it as **one message** into a new saved Studio chat with **no API key selected**, press Run once, then enter its saved URL at the terminal. Leave that single tab open. If using a separate existing Drive profile, pass `--gws-config /path/to/config`. The extension supplies read-only results; `answer.md`, `watch.log` and `receipt.json` are in the new run directory. The receipt reports the saved Studio model setting when available, not an Antigravity identity or a guaranteed serving model. Quota is unknown. On refusal or timeout there is no automatic retry via another method, paid API or model.
+
 ### Use your lanes from an API client
 
 `python3 scripts/fleetctl.py serve-api --key-file /path/to/key --dir /path/to/workspace` exposes admitted read-only text models at `http://127.0.0.1:4320/v1`. `/v1/models` lists available model IDs, and `/v1/chat/completions` dispatches through the existing selector and wrappers. Pick a listed model or `crossfeed:auto`. See [the API guide](LANES-API.md) for bearer key setup, supported fields and limits.

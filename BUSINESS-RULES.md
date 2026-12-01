@@ -442,3 +442,9 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - Authority: Operator, 30 Nov: "Spend policy doesn't seem to be working well, GPT is on max and is not being used that much." Evidence: in the three days before, Codex at Max ran 5 selector jobs against hundreds on other plans, while its weekly window was projected to end about 28% unused; Max priced each job at full plan value, so cheaper plans won on cost. The 10-point margin is the lead's proposal (Chat's is 5).
 - implemented-by: `scripts/selector.py:select_option` (`max_preference`, `MAX_FIT_MARGIN`).
 - tested-by: `tests/test_business_max_first.py:MaxFirstRoutingTests` (Max takes a job Normal gives to a cheaper plan; control: a clearly worse Max route gets no preference; Chat keeps its text jobs; an exact request is never overridden).
+
+## BR-STUDIO-001 — Explicit read-only Studio browser questions [DECIDED 2026-12-01]
+- RULE: The operator may explicitly choose the Google AI Studio browser for a public repository question. It has no automatic routing role, paid or alternate-method fallback, private workspace access, or write tools. Its allowance is unknown; a Studio model setting is not an Antigravity lane identity.
+- Authority: operator approval for occasional read-only use; BR-DATA-001 governs unverified lanes.
+- implemented-by: `scripts/studio_repo.py:run` · `scripts/fleetctl.py:build_parser`.
+- tested-by: `tests/test_business_studio_repo.py:StudioLane`.

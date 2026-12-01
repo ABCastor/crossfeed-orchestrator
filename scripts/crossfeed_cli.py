@@ -427,6 +427,7 @@ and sends every agent job to a plan that has room.
   brief      each plan's room, reset and price, in one table
   select     choose a plan, model and thinking level for a role (--role implementation --json)
   dispatch   choose and run a worker (see docs/USAGE.md)
+  studio-repo  ask Google AI Studio about a public GitHub repository (opt-in, read-only)
   console    open the local console (--no-open prints the link instead)
   menubar    install the macOS menu bar app or the Linux tray
 
