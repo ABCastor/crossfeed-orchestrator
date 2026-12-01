@@ -38,7 +38,7 @@ GRACE_S = 900  # an adopted reading this young needs no local read: the Mac keep
 # `resets` (the glance's `limit_resets`) and `tokens` travel with the numbers they belong to: without
 # them the other machine's glance showed neither the reset grants nor the token sparkline.
 KEYS = ("available", "observed_at", "source", "plan", "windows", "idle_windows", "precision_percentage_points",
-        "provider_used_percent", "provider", "credits", "spend_credits", "account_usage", "billing",
+        "provider_used_percent", "reset_percent", "reset_inventory_read", "reader_binding", "account_binding", "provider", "credits", "spend_credits", "account_usage", "billing",
         "per_model", "per_model_error", "per_day", "model_quota", "resets", "tokens")
 SECRETISH = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+|sk-[\w-]{12,}|Bearer\s+\S+|eyJ[\w-]{20,}")
 

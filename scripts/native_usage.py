@@ -28,6 +28,7 @@ import calendar
 import collections
 import datetime as dt
 import fcntl
+import hashlib
 import http.client
 import importlib.util
 import json
@@ -257,6 +258,7 @@ def parse_codex(result: Any, observed_at: dt.datetime | None = None) -> dict[str
     idle: dict[str, Any] = {}
     plan = None
     spend_credits = {}
+    reported = {}
     for limit_id, bucket in buckets.items():
         if not isinstance(bucket, dict):
             continue
@@ -276,7 +278,10 @@ def parse_codex(result: Any, observed_at: dt.datetime | None = None) -> dict[str
             name = _duration_name(minutes) if general else f"{limit_id}-{_duration_name(minutes)}"
             label = _duration_label(minutes) if general else f"{scope} only"
             _add(windows, idle, name, used, _parse_time(window.get("resetsAt")), minutes, label)
+            _keep_reported(reported, name, window.get("usedPercent"))
     result = _snapshot(CODEX_SOURCE, windows, idle, plan, observed_at)
+    if reported:
+        result["reset_percent"] = reported
     balance = _finite_amount(spend_credits.get("balance")) if spend_credits.get("unlimited") is not True else None
     if balance is not None:
         result["credits"] = _credit(balance, "credits", CODEX_SOURCE,
@@ -655,6 +660,9 @@ def observe_codex_oauth(config: dict[str, Any], timeout: int = 5,
             observed = parse_codex_oauth(_json(body))
             if not observed:
                 return unavailable(CODEX_OAUTH_SOURCE, "malformed", "Codex reported no OAuth usage")
+            if "ChatGPT-Account-Id" in headers:
+                # A local continuity marker, not a display label. No token, email or raw account id.
+                observed["account_binding"] = hashlib.sha256(("crossfeed:codex:" + account).encode()).hexdigest()
             if supplemental:
                 status, body = _http_get(CODEX_RESET_CREDITS_URL, headers, extra_timeout, opener)
                 if status == 200:
@@ -717,7 +725,13 @@ def _slug(text: str) -> str:
     return "-".join("".join(c if c.isalnum() else " " for c in text.lower()).split())
 
 
-def _claude_windows(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def _keep_reported(reported: dict | None, name: str, raw: Any) -> None:
+    # Reset evidence only; do not change the routing, window, or display contract.
+    if reported is not None and type(raw) in (float, int) and 0 <= raw <= 100:
+        reported[name] = raw
+
+
+def _claude_windows(payload: dict[str, Any], reported: dict | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """(windows, idle) from one usage answer. Only what the answer reports: a window the plan may
     have but the provider did not send is not invented (BR-QUOTA-002)."""
     windows: dict[str, Any] = {}
@@ -733,19 +747,23 @@ def _claude_windows(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, 
             if kind in CLAUDE_LIMIT_KINDS:
                 name, minutes, label = CLAUDE_LIMIT_KINDS[kind]
                 _add(windows, idle, name, used, reset, minutes, label)
+                _keep_reported(reported, name, item.get("percent"))
             elif kind == "weekly_scoped":
                 scope = item.get("scope") if isinstance(item.get("scope"), dict) else {}
                 model = scope.get("model") if isinstance(scope.get("model"), dict) else {}
                 surface = scope.get("surface") if isinstance(scope.get("surface"), dict) else {}
                 what = _label(model.get("display_name")) or _label(surface.get("display_name"))
                 if what:
-                    _add(windows, idle, f"claude-weekly-scoped-{_slug(what)}", used, reset, 10080, f"{what} only")
+                    name = f"claude-weekly-scoped-{_slug(what)}"
+                    _add(windows, idle, name, used, reset, 10080, f"{what} only")
+                    _keep_reported(reported, name, item.get("percent"))
     if not windows and not idle:
         for field, name, minutes, label in CLAUDE_FALLBACK_FIELDS:
             window = payload.get(field)
             if isinstance(window, dict):
                 _add(windows, idle, name, _percent(window.get("utilization")),
                      _parse_time(window.get("resets_at")), minutes, label)
+                _keep_reported(reported, name, window.get("utilization"))
     return windows, idle
 
 
@@ -753,10 +771,13 @@ def parse_claude(body: str, plan: str | None = None, observed_at: dt.datetime | 
     payload = _json(body)
     if not isinstance(payload, dict):
         return None
-    windows, idle = _claude_windows(payload)
+    reported = {}
+    windows, idle = _claude_windows(payload, reported)
     extra = _mapping(payload.get("extra_usage"))
     cap, spent = (_finite_amount(extra.get(key)) for key in ("monthly_limit", "used_credits"))
     result = _snapshot(CLAUDE_SOURCE, windows, idle, plan, observed_at)
+    if reported:
+        result["reset_percent"] = reported
     if extra.get("is_enabled") is True and cap is not None and spent is not None and min(cap, spent) >= 0:
         currency = extra.get("currency") or "USD"
         if isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency):
@@ -766,6 +787,8 @@ def parse_claude(body: str, plan: str | None = None, observed_at: dt.datetime | 
                                            extra.get("expires_at"), extra.get("renews_at")),
                                  "kind": "extra_usage", "used": spent / 100, "limit": cap / 100}
     resets = _claude_grants(payload.get("cedar_ember"), windows, observed_at or _now())
+    if isinstance(_mapping(payload.get("cedar_ember")).get("grants"), list):
+        result["reset_inventory_read"] = True
     if resets:
         # The grant's own id never leaves this reader; the reading names it by its window handle.
         result["resets"] = [{key: value for key, value in row.items() if key != "grant_id"} for row in resets]
@@ -1050,6 +1073,7 @@ def parse_antigravity(stdout: str, observed_at: dt.datetime | None = None) -> di
         return None
     windows: dict[str, Any] = {}
     idle: dict[str, Any] = {}
+    reported = {}
     for group in groups:
         if not isinstance(group, dict):
             continue
@@ -1073,10 +1097,12 @@ def parse_antigravity(stdout: str, observed_at: dt.datetime | None = None) -> di
             if float(remaining) >= 1.0 and reset and minutes and \
                     (reset - observed).total_seconds() >= minutes * 60 - 300:
                 reset = None
-            _add(windows, idle, name, _percent(100.0 * (1.0 - float(remaining))), reset, minutes, label)
+            pct = 100.0 * (1.0 - float(remaining))
+            _add(windows, idle, name, _percent(pct), reset, minutes, label)
+            _keep_reported(reported, name, pct)
     if not windows and not idle:
         return None
-    return _snapshot(AGY_SOURCE, windows, idle, None, observed_at)
+    return {**_snapshot(AGY_SOURCE, windows, idle, None, observed_at), "reset_percent": reported}
 
 
 # CodexBar v0.67.0 local quota summary RPC and JSON decoder; see NOTICE.
@@ -1160,15 +1186,14 @@ def parse_antigravity_local(payload: Any, observed_at: dt.datetime | None = None
                 reset = None  # an unused window's synthetic near-now + duration clock
             used = 100 * (1 - fraction)
             _agy_store(windows, idle, family, cadence, used, reset)
-            if source == AGY_OAUTH_SOURCE:
-                provider_used[name] = round(used, 8)
+            provider_used[name] = round(used, 8)
             if name in idle and (source == AGY_OAUTH_SOURCE or fraction != 1):
                 idle[name]["reset_unknown"] = True
     if not windows and not idle:
         return None
     snap = _snapshot(source, windows, idle, None, observed)
     if provider_used:
-        snap["provider_used_percent"] = provider_used
+        snap["provider_used_percent" if source == AGY_OAUTH_SOURCE else "reset_percent"] = provider_used
     return snap
 
 

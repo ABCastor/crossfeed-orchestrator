@@ -74,6 +74,7 @@ def parse_usage(body: str, observed_at: dt.datetime | None = None) -> dict[str, 
         return None
     windows: dict[str, Any] = {}
     idle: dict[str, Any] = {}
+    reported = {}
     for meter_name, name, minutes, label in METERS:
         meter = usage.get(meter_name)
         percent = meter.get("percent") if isinstance(meter, dict) else None
@@ -87,6 +88,8 @@ def parse_usage(body: str, observed_at: dt.datetime | None = None) -> dict[str, 
             used = 100
         reset = _parse_time(meter.get("resetsAt"))
         entry: dict[str, Any] = {"used_percent": used, "window_minutes": minutes, "label": label}
+        if 0 <= percent <= 100:
+            reported[name] = 100 if meter.get("status") == "rate-limited" else percent
         if reset is None:
             # No reset clock: shown as a reading, never routed on (same as other sources).
             idle[name] = entry
@@ -100,6 +103,7 @@ def parse_usage(body: str, observed_at: dt.datetime | None = None) -> dict[str, 
         "source": SOURCE,
         "observed_at": _iso(observed_at or dt.datetime.now(dt.timezone.utc)),
         "precision_percentage_points": 1,
+        "reset_percent": reported,
         "windows": windows,
     }
     if idle:

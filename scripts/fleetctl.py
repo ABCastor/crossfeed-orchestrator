@@ -1694,6 +1694,12 @@ def auto_refresh_disabled() -> bool:
     return value not in {"", "0", "false", "no"}
 
 
+# A fresh read of these finite plan windows costs no inference or reset credit.
+MEASURED_PLAN_READERS = frozenset((native_usage.CLAUDE_SOURCE, native_usage.AGY_OAUTH_SOURCE,
+    native_usage.AGY_LOCAL_SOURCE, native_usage.AGY_SOURCE,
+    native_usage.CODEX_SOURCE, native_usage.CODEX_OAUTH_SOURCE, native_usage.COPILOT_SOURCE, opencode_go_usage.SOURCE))
+
+
 def snapshot_needs_refresh(
     runtime: dict[str, Any],
     pool: str,
@@ -1708,11 +1714,18 @@ def snapshot_needs_refresh(
     ttl = pool_refresh_ttl(pool, ttl_s, sources)
     snapshot = (runtime.get("quota_snapshots") or {}).get(pool)
     if snapshot:
-        # Demand-driven only: a dashboard or dispatch may recheck blocked OAuth
-        # plans after 30 s. Keep ordinary TTLs and failed-reader backoff intact.
-        if (snapshot.get("source") in {native_usage.CLAUDE_SOURCE, native_usage.AGY_OAUTH_SOURCE}
+        # Allow prompt reads of blocked windows and the first refresh after a known
+        # deadline. A missed deadline by itself never fabricates a refill.
+        def due_window(window):
+            if window.get("used_percent") == 100:
+                return True
+            try:
+                return 0 <= (now - parse_iso(window["reset_at"])).total_seconds() <= 600
+            except (KeyError, AttributeError, TypeError, ValueError):
+                return False
+        if (snapshot.get("source") in MEASURED_PLAN_READERS
                 and not (runtime.get("quota_refresh_errors") or {}).get(pool)
-                and any(w.get("used_percent") == 100 for w in (snapshot.get("windows") or {}).values())):
+                and any(due_window(w) for w in (snapshot.get("windows") or {}).values())):
             ttl = min(ttl, 30)
             cooldown_s = min(cooldown_s, 30)
         if snapshot.get("origin") == "mac":
@@ -1764,8 +1777,9 @@ def _filtered_observation(observed: dict[str, Any], config: dict[str, Any]) -> d
     result = dict(observed)
     for key in ("windows", "idle_windows"):
         result[key] = {k: v for k, v in observed.get(key, {}).items() if k in allowed}
-    if "provider_used_percent" in observed:
-        result["provider_used_percent"] = {k: v for k, v in observed["provider_used_percent"].items() if k in allowed}
+    for key in ("provider_used_percent", "reset_percent"):
+        if key in observed:
+            result[key] = {k: v for k, v in observed[key].items() if k in allowed}
     if not result["windows"] and not result["idle_windows"]:
         result.update(available=False, reason="no matching rate windows")
     return result
@@ -1781,7 +1795,12 @@ def adopt_remote_readings(state_dir: Path, pools: set[str] | None = None) -> lis
         if not kept:
             return []
         with locked_runtime(state_dir) as locked:
-            return mac_readings.adopt(locked, kept, pools)
+            previous = dict(locked.get("quota_snapshots") or {})
+            adopted = mac_readings.adopt(locked, kept, pools)
+            for pool in adopted:
+                row = locked["quota_snapshots"][pool]
+                _remember_plan_resets(locked, pool, previous.get(pool) or {}, row, row["observed_at"])
+            return adopted
     except Exception:  # noqa: BLE001 - freshness is best-effort, never fatal
         return []
 
@@ -1849,6 +1868,8 @@ def refresh_stale_pools(
                                 {"available": False, "reason": "unknown quota oracle"})
                 except Exception:  # the oracle's exception may contain credentials
                     observed = {"available": False, "reason": f"{oracle_name} oracle transport failed"}
+                if observed.get("available") and observed.get("source") in MEASURED_PLAN_READERS:
+                    observed = {**observed, "reader_binding": hashlib.sha256(repr(ident).encode()).hexdigest()}
                 fetched = {pool: _filtered_observation(observed, sources[pool]) for pool in targets}
                 committed = {}
                 with locked_runtime(state_dir) as locked:
@@ -1875,10 +1896,14 @@ def refresh_stale_pools(
     return outcomes
 
 
+def _same_meter(old: dict, new: dict) -> bool:
+    return all(old.get(k) == new.get(k) for k in ("source", "plan", "account_id", "account_binding", "reader_binding", "origin"))
+
+
 def _early_refills(old: dict, new: dict, attempted_at: str) -> dict[str, str]:
     """Full named windows explicitly refilled before their old reset, from a current authenticated read."""
     source = new.get("source")
-    if source != old.get("source") or source not in {native_usage.CLAUDE_SOURCE, native_usage.AGY_OAUTH_SOURCE}:
+    if not _same_meter(old, new) or source not in MEASURED_PLAN_READERS:
         return {}
     try:
         stamp = parse_iso(new["observed_at"])
@@ -1892,8 +1917,11 @@ def _early_refills(old: dict, new: dict, attempted_at: str) -> dict[str, str]:
     for name, prior in (old.get("windows") or {}).items():
         if prior.get("used_percent") != 100 or name not in seen:
             continue
-        used = ((new.get("provider_used_percent") or {}).get(name) if source == native_usage.AGY_OAUTH_SOURCE
-                else seen[name].get("used_percent"))
+        exact = new.get("provider_used_percent") or new.get("reset_percent") or {}
+        # The OAuth Codex parser already requires an integer from the provider. Legacy
+        # Claude snapshots predate the exact map, but the new sample must be native.
+        used = exact.get(name, seen[name].get("used_percent") if source in {
+            native_usage.CODEX_OAUTH_SOURCE, native_usage.CLAUDE_SOURCE} else None)
         if type(used) not in (int, float) or not 0 <= used <= 5 or seen[name].get("used_percent") != round(used):
             continue
         try:
@@ -1927,11 +1955,18 @@ def _commit_gauge(runtime: dict[str, Any], pool: str, observed: dict[str, Any],
         # Preserve the original snapshot so we do not restamp its provenance.
         for name, window in existing.get("windows", {}).items():
             if name not in active and name not in refilled and window.get("used_percent") == 100:
+                # A verified new reader identity can supersede an obsolete gauge, never
+                # erase the old account's refusal on that evidence alone.
+                if (observed.get("source") == native_usage.AGY_OAUTH_SOURCE and not _same_meter(existing, observed)
+                        and name in (observed.get("idle_windows") or {})
+                        and (observed.get("provider_used_percent") or {}).get(name) == 0):
+                    continue
                 try:
                     if parse_iso(window["reset_at"]) > utc_now():
                         return "kept newer stored snapshot"
                 except (KeyError, TypeError, ValueError):
                     pass
+    _remember_plan_resets(runtime, pool, existing or {}, observed, attempted_at)
     snapshots[pool] = observed
     circuit = runtime.get("pool_circuits", {}).get(pool, {})
     if refilled and circuit.get("source") == "explicit-run-error":
@@ -1942,7 +1977,8 @@ def _commit_gauge(runtime: dict[str, Any], pool: str, observed: dict[str, Any],
         try:
             deadline = parse_iso(circuit["until"])
             for name, clock in refilled.items():
-                expected_limit = ("individual quota" if observed["source"] == native_usage.AGY_OAUTH_SOURCE
+                expected_limit = ("individual quota" if observed["source"] in {
+                    native_usage.AGY_OAUTH_SOURCE, native_usage.AGY_LOCAL_SOURCE, native_usage.AGY_SOURCE}
                                   else "5 hour" if name == "session" else name)
                 if (circuit.get("limit_name") == expected_limit and parse_iso(circuit["opened_at"]) < parse_iso(attempted_at)
                         and abs((deadline - parse_iso(clock)).total_seconds()) <= 2):
@@ -1950,7 +1986,8 @@ def _commit_gauge(runtime: dict[str, Any], pool: str, observed: dict[str, Any],
                     break
         except (KeyError, TypeError, ValueError):
             pass
-    if recover_circuit and active and all(int(w["used_percent"]) < 100 for w in active.values()):
+    if (recover_circuit and active and (not existing or _same_meter(existing, observed))
+            and all(int(w["used_percent"]) < 100 for w in active.values())):
         runtime.setdefault("pool_circuits", {}).pop(pool, None)
     return "refreshed"
 
@@ -7083,6 +7120,82 @@ PLAN_RESET_KEEP_S = 14 * 86400
 
 
 # BR-QUOTA-008
+def _remember_plan_resets(runtime: dict, pool: str, old: dict, new: dict, attempted_at: str) -> None:
+    """Compare native readings under the runtime lock. Never mutate a circuit or claim a credit here."""
+    source = new.get("source")
+    if source not in MEASURED_PLAN_READERS or new.get("available") is not True:
+        return
+    runtime.setdefault("reset_readers", {})[pool] = source
+    if not _same_meter(old, new) or old.get("available") is False:
+        # A previous account's event must not follow the pool label to the new account.
+        if "observed_plan_resets" in runtime:
+            runtime["observed_plan_resets"] = {k:v for k,v in runtime["observed_plan_resets"].items() if v["pool"] != pool}
+        return
+    try:
+        start, stamp, attempted = (parse_iso(s) for s in (old["observed_at"], new["observed_at"], attempted_at))
+    except (AttributeError, KeyError, ValueError, TypeError):
+        return
+    if start >= stamp or abs((attempted - stamp).total_seconds()) > 60:
+        return
+    # Keep only safe, bounded event metadata, never a provider response or account label.
+    events = runtime.get("observed_plan_resets") or {}
+    cutoff = iso(stamp - dt.timedelta(seconds=PLAN_RESET_KEEP_S))
+    events = {k: v for k, v in events.items() if isinstance(v, dict) and v.get("at", "") >= cutoff}
+    prior_rows = {**(old.get("idle_windows") or {}), **(old.get("windows") or {})}
+    fresh_rows = {**(new.get("idle_windows") or {}), **(new.get("windows") or {})}
+    for name in prior_rows.keys() & fresh_rows.keys():
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", name):
+            continue
+        a, b = prior_rows[name], fresh_rows[name]
+        if not isinstance(a, dict) or not isinstance(b, dict):
+            continue
+        if not a.get("window_minutes") or not b.get("window_minutes"):
+            continue  # no duration: ambiguous Codex slots
+        if source != native_usage.COPILOT_SOURCE and a["window_minutes"] != b["window_minutes"]:
+            continue  # calendar months legitimately have different lengths
+        before = (old.get("provider_used_percent") or old.get("reset_percent") or {}).get(name, a.get("used_percent"))
+        exact = (new.get("provider_used_percent") or new.get("reset_percent") or {}).get(name)
+        used = exact if exact is not None else b.get("used_percent")
+        if type(used) not in (int, float) or type(before) not in (int, float) or not (0 < before <= 100 and 0 <= used <= 100):
+            continue
+        try:
+            ended = parse_iso(a["reset_at"])
+            later = parse_iso(b["reset_at"]) if b.get("reset_at") else None
+        except (AttributeError, KeyError, ValueError, TypeError):
+            continue
+        # A new non-rolling billing period may already have been used. For a rolling
+        # meter require an actual drop, not just a moving deadline.
+        advanced = later is not None and later > stamp and later > ended
+        natural = ended <= stamp and advanced and (used < before or source == native_usage.COPILOT_SOURCE)
+        # Without a new clock, a rounded zero is not evidence that a provider refilled.
+        explicit_zero = exact == 0 or source == native_usage.CODEX_OAUTH_SOURCE and used == 0
+        early = ended > stamp and before == 100 and explicit_zero
+        idle_reset = ended <= stamp and later is None and explicit_zero
+        inventory_known = (isinstance(new.get("resets"), list) or new.get("reset_inventory_read") is True
+                           or (new.get("credits") or {}).get("source") == native_usage.CODEX_RESET_CREDITS_SOURCE)
+        spent_grant = (source in {native_usage.CLAUDE_SOURCE, native_usage.CODEX_OAUTH_SOURCE}
+                       and inventory_known and used < before and
+                       resets_held_for(old.get("resets"), name, stamp) > resets_held_for(new.get("resets"), name, stamp))
+        if not (natural or early or idle_reset or spent_grant):
+            continue
+        if panel_prefs.limit_policy(panel_prefs.load())["mode"] == "quiet":
+            continue  # the baseline still advances in the same commit, so no replay on unmute
+        # When one read feeds several alias pools the provider's bucket and timestamp
+        # identify the same physical event. Only coalesce within that very same read.
+        if source in {native_usage.AGY_OAUTH_SOURCE, native_usage.AGY_LOCAL_SOURCE, native_usage.AGY_SOURCE} and any(
+                e.get("source") == source and e["at"] == iso(stamp) and e["window"] == name
+                and e.get("reader_binding") == new.get("reader_binding") and e.get("batch") == attempted_at
+                and e.get("deadline") == a.get("reset_at") for e in events.values()):
+            continue
+        ident = f"{pool}:{name}:{iso(stamp)}"
+        events.setdefault(ident, {"at": iso(stamp), "pool": pool, "window": name, "used": used,
+                                  "source": source, "batch": attempted_at, "reader_binding": new.get("reader_binding"),
+                                  "deadline": a["reset_at"]})
+    if events or "observed_plan_resets" in runtime:
+        runtime["observed_plan_resets"] = dict(sorted(events.items(), key=lambda e: e[1]["at"])[-500:])
+
+
+# BR-QUOTA-008: legacy snapshots without a native commit transition retain the original noise threshold.
 PLAN_RESET_MIN_USED = 50.0  # a natural reset is announced only when the window had been at least half used
 
 
@@ -7101,11 +7214,27 @@ def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now:
         return []
     now = now or utc_now()
     path = state_dir / PLAN_RESET_FILE
+    runtime = load_json(state_dir / "runtime.json", {}) or {}
+    readers = runtime.get("reset_readers") or {}
+    policy = panel_prefs.limit_policy(panel_prefs.load() if prefs is None else prefs)
+    managed = {p["pool"]: p for p in pools if p.get("pool") in readers and p.get("reading_source") == readers[p["pool"]]}
+    notices = []
+    for ident, event in (runtime.get("observed_plan_resets") or {}).items():
+        pool = managed.get(event["pool"])
+        if (not pool or event.get("source") != pool.get("reading_source")
+                or not 0 <= (now - parse_iso(event["at"])).total_seconds() <= PLAN_RESET_NOTICE_S):
+            continue
+        name = event["window"]
+        limit = next((w for w in pool.get("limits", []) if w.get("name") == name), {"name": name})
+        notices.append({"kind": "plan_reset", "id": ident, "pool": event["pool"], "window": name,
+                        "title": f"{_window_title(pool, limit)} reset", "body": f"{event['used']:g}% used"})
     record = load_json(path, {}) or {}
     before = record.get("windows") if isinstance(record.get("windows"), dict) else {}
     found = record.get("found") if isinstance(record.get("found"), dict) else {}
     seen: dict[str, Any] = {}
     for pool in pools:
+        if pool.get("pool") in managed or pool.get("reading_stale"):
+            continue
         for limit in pool.get("limits") or []:
             if limit.get("kind") != "window" or limit.get("active") is False or limit.get("retired"):
                 continue
@@ -7117,9 +7246,11 @@ def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now:
                 continue
             key = f"{pool.get('pool')}/{name}"
             now_row = {"used": used, "reset_at": limit.get("reset_at"), "held": int(limit.get("resets_held") or 0),
-                       "title": _window_title(pool, limit)}
+                       "title": _window_title(pool, limit), "source": pool.get("reading_source")}
             seen[key] = now_row
             last = before.get(key)
+            if isinstance(last, dict) and last.get("source") != now_row["source"]:
+                continue
             if not isinstance(last, dict) or not isinstance(last.get("used"), (int, float)) or used >= last["used"]:
                 continue
             try:
@@ -7134,7 +7265,7 @@ def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now:
                 continue
             ident = f"{pool.get('pool')}:{name}:{last.get('reset_at') or iso(now)}"
             if ident not in found:
-                found[ident] = {"at": iso(now), "pool": pool.get("pool"), "window": name,
+                found[ident] = {"at": iso(now), "muted": policy["mode"] == "quiet", "pool": pool.get("pool"), "window": name,
                                 "title": f"{now_row['title']} reset", "body": f"{round(used):g}% used"}
     kept = {}
     for ident, entry in found.items():
@@ -7149,13 +7280,13 @@ def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now:
             atomic_json(path, {"windows": windows, "found": kept})
         except OSError:
             pass
-    policy = panel_prefs.limit_policy(panel_prefs.load() if prefs is None else prefs)
     if policy["mode"] == "quiet":
         return []
-    return [{"kind": "plan_reset", "id": ident, "pool": entry["pool"], "window": entry["window"],
+    return notices + [{"kind": "plan_reset", "id": ident, "pool": entry["pool"], "window": entry["window"],
              "title": entry["title"], "body": entry["body"]}
             for ident, entry in kept.items()
-            if (now - parse_iso(entry["at"])).total_seconds() <= PLAN_RESET_NOTICE_S]
+            if entry["pool"] not in managed and not entry.get("muted")
+            and (now - parse_iso(entry["at"])).total_seconds() <= PLAN_RESET_NOTICE_S]
 
 
 def tab_for_pool(pool: str) -> str:
