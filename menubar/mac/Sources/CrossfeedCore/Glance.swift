@@ -133,6 +133,18 @@ public struct Pool: Decodable, Equatable {
     public var gaugeError: String?
     public var staleAgeS: Double?
     public var readingSource: String?
+    /// Only a native finite-plan reader can request fast reset checks. Spend policy is independent.
+    public var watchPlanResets: Bool
+    public func needsResetCheck(at now: Date) -> Bool {
+        guard watchPlanResets, !isRetired, gaugeError == nil else { return false }
+        return limits.contains { w in
+            guard w.kind == "window", w.isActive, let used = w.usedPercent, used > 0 else { return false }
+            if used >= 100 { return true }
+            guard let end = w.resetAt.flatMap(Presenter.controlDate) else { return false }
+            return (-600...30).contains(end.timeIntervalSince(now))
+        }
+    }
+
     /// Today's tokens and the last 14 days, from the saved usage-cost caches. Nil when nothing was read.
     public var tokens: TokenSeries?
     /// Limit resets held: Claude's carry a `key` the menu can use.
@@ -154,13 +166,14 @@ public struct Pool: Decodable, Equatable {
         case levelControl = "level_control", models, archivedModels = "archived"
         case credits, statusURL = "status_url", usageCost = "usage_cost", perModel = "per_model"
         case incident, billing, modelQuota = "model_quota", tokens, limitResets = "limit_resets", api
-        case resetCapacityPercent = "reset_capacity_percent", readingSource = "reading_source"
+        case resetCapacityPercent = "reset_capacity_percent", readingSource = "reading_source", watchPlanResets = "watch_plan_resets"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         pool = try c.decode(String.self, forKey: .pool)
         readingSource = try? c.decodeIfPresent(String.self, forKey: .readingSource)
+        watchPlanResets = (try? c.decode(Bool.self, forKey: .watchPlanResets)) ?? false
         subscription = try? c.decodeIfPresent(String.self, forKey: .subscription)
         name = (try? c.decode(String.self, forKey: .name)) ?? pool
         label = try? c.decodeIfPresent(String.self, forKey: .label)

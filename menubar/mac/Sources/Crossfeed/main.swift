@@ -257,18 +257,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
     /// Off still means off. The reader applies its own failure backoff.
     func scheduleReload() {
         let minutes = state.panel.refreshEveryMinutes
-        let waiting = glance?.pools.contains { p in
-            (p.readingSource == "claude-oauth-usage" || p.readingSource == "antigravity-oauth-usage")
-                && p.level != "off" && p.limits.contains { $0.kind == "window" && ($0.usedPercent ?? 0) >= 100 }
-        } ?? false
+        let now = Date()
+        let waiting = glance?.pools.contains { $0.needsResetCheck(at: now) } ?? false
         let seconds = TimeInterval(minutes > 0 && waiting ? min(30, minutes * 60) : minutes * 60)
         if let timer = reloadTimer, timer.timeInterval == seconds { return }
         reloadTimer?.invalidate()
         reloadTimer = nil
-        guard seconds > 0, !config.selftest, config.fixture.isEmpty else { return }
+        guard seconds > 0 else { return }
         let timer = Timer(timeInterval: seconds, repeats: true) { [weak self] _ in self?.reload(refresh: true) }
-        RunLoop.main.add(timer, forMode: .common)
         reloadTimer = timer
+        // Exercise the real interval and off switch in fixtures, but never arm a fixture's timer.
+        if !config.selftest && config.fixture.isEmpty { RunLoop.main.add(timer, forMode: .common) }
     }
 
     // MARK: panel.json choices the app acts on
@@ -582,6 +581,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             state.presenter = nil
         }
         if first && state.presenter != nil && !config.selftest { applyStartTab() }
+        scheduleReload() // a known deadline can approach between reads
         paintStatusItem()
         if panelHeight == nil || !menuIsOpen { remeasureHeights() }
         syncMenu()

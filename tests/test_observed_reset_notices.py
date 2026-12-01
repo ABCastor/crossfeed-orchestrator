@@ -49,7 +49,7 @@ class ObservedPlanResets(unittest.TestCase):
                 self.commit(snap(source, 12, t-90, t-10))
                 self.commit(snap(source, 2, t, t+604800))
                 notices = self.notices(source, t)
-                self.assertEqual(len([n for n in notices if n["id"] == "p:weekly:" + clock(t)]), 1)
+                self.assertEqual([n["id"] for n in notices], ["p:weekly:" + clock(t-10)])
                 self.assertEqual(notices[-1]["body"], "2% used")
                 self.assertEqual(notices, self.notices(source, t+1))
 
@@ -67,6 +67,34 @@ class ObservedPlanResets(unittest.TestCase):
                               (snap(s,0,-50,None),clock(500)), (snap("local-receipt",0,-30,None),None)]:
             self.commit(candidate, at=at)
         self.assertEqual(self.notices(s), [])
+
+    def test_natural_event_uses_the_ended_period_even_if_two_clients_read_late(self):
+        src = f.native_usage.CODEX_OAUTH_SOURCE
+        for offset in (10, 70):
+            r = {}
+            f._remember_plan_resets(r,"p",snap(src,60,-90,-10),snap(src,2,offset,604800),clock(offset))
+            self.assertEqual(list(r["observed_plan_resets"]),["p:weekly:"+clock(-10)])
+
+    def test_already_found_legacy_notice_cannot_follow_a_changed_or_removed_meter(self):
+        def pool(source,used,deadline):
+            return {"pool":"p","reading_source":source,"limits":[{"kind":"window","name":"weekly",
+                    "used_percent":used,"reset_at":clock(deadline)}]}
+        def read(pools,seconds):
+            return f.plan_reset_notices(pools,self.state,NOW+dt.timedelta(seconds=seconds),self.mode)
+        read([pool("legacy-a",65,-10)],-20)
+        self.assertEqual(len(read([pool("legacy-a",2,900)],0)),1)
+        self.assertEqual(read([pool("legacy-b",2,900)],2),[])
+        self.assertEqual(read([],3),[])
+
+    def test_legacy_read_on_same_source_but_new_plan_only_sets_a_baseline(self):
+        def read(plan,used,deadline,when):
+            with f.locked_runtime(self.state) as r:
+                r["quota_snapshots"] = {"p":dict(snap("legacy",used,when,deadline),plan=plan)}
+            return f.plan_reset_notices([{"pool":"p","reading_source":"legacy","limits":[
+                {"kind":"window","name":"weekly","used_percent":used,"reset_at":clock(deadline)}]}],
+                self.state,NOW+dt.timedelta(seconds=when),self.mode)
+        self.assertEqual(read("old",70,-10,-20),[])
+        self.assertEqual(read("different",2,900,0),[])
 
     def test_quiet_discovery_is_not_announced_one_minute_after_unmute(self):
         s = f.native_usage.COPILOT_SOURCE

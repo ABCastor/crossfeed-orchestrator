@@ -1896,8 +1896,17 @@ def refresh_stale_pools(
     return outcomes
 
 
+METER_FIELDS = ("source", "plan", "account_id", "account_binding", "reader_binding", "origin")
+
+
 def _same_meter(old: dict, new: dict) -> bool:
-    return all(old.get(k) == new.get(k) for k in ("source", "plan", "account_id", "account_binding", "reader_binding", "origin"))
+    return all(old.get(k) == new.get(k) for k in METER_FIELDS)
+
+
+def _meter_marker(snapshot: dict, view_source: str | None) -> str | None:
+    """Private equality marker for display history. Never persist an account name in notice records."""
+    fields = [view_source, *(snapshot.get(k) for k in METER_FIELDS)]
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest() if any(fields) else None
 
 
 def _early_refills(old: dict, new: dict, attempted_at: str) -> dict[str, str]:
@@ -7191,9 +7200,10 @@ def _remember_plan_resets(runtime: dict, pool: str, old: dict, new: dict, attemp
                 and e.get("reader_binding") == new.get("reader_binding") and e.get("batch") == attempted_at
                 and e.get("deadline") == a.get("reset_at") for e in events.values()):
             continue
-        ident = f"{pool}:{name}:{iso(stamp)}"
+        ident = f"{pool}:{name}:{iso(ended if natural or idle_reset else stamp)}"
         events.setdefault(ident, {"at": iso(stamp), "pool": pool, "window": name, "used": used,
-                                  "source": source, "batch": attempted_at, "reader_binding": new.get("reader_binding"),
+                                  "source": source, "meter": _meter_marker(new, source),
+                                  "batch": attempted_at, "reader_binding": new.get("reader_binding"),
                                   "deadline": a["reset_at"]})
     if events or "observed_plan_resets" in runtime:
         runtime["observed_plan_resets"] = dict(sorted(events.items(), key=lambda e: e[1]["at"])[-500:])
@@ -7221,11 +7231,15 @@ def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now:
     runtime = load_json(state_dir / "runtime.json", {}) or {}
     readers = runtime.get("reset_readers") or {}
     policy = panel_prefs.limit_policy(panel_prefs.load() if prefs is None else prefs)
+    snapshots = runtime.get("quota_snapshots") or {}
+    markers = {p["pool"]: _meter_marker(snapshots.get(p["pool"]) or {}, p.get("reading_source"))
+               for p in pools if p.get("pool")}
     managed = {p["pool"]: p for p in pools if p.get("pool") in readers and p.get("reading_source") == readers[p["pool"]]}
     notices = []
     for ident, event in (runtime.get("observed_plan_resets") or {}).items():
         pool = managed.get(event["pool"])
         if (not pool or event.get("source") != pool.get("reading_source")
+                or event.get("meter") != markers[event["pool"]]
                 or not 0 <= (now - parse_iso(event["at"])).total_seconds() <= PLAN_RESET_NOTICE_S):
             continue
         name = event["window"]
@@ -7250,10 +7264,11 @@ def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now:
                 continue
             key = f"{pool.get('pool')}/{name}"
             now_row = {"used": used, "reset_at": limit.get("reset_at"), "held": int(limit.get("resets_held") or 0),
-                       "title": _window_title(pool, limit), "source": pool.get("reading_source")}
+                       "title": _window_title(pool, limit), "source": pool.get("reading_source"),
+                       "meter": markers.get(pool.get("pool"))}
             seen[key] = now_row
             last = before.get(key)
-            if isinstance(last, dict) and last.get("source") != now_row["source"]:
+            if isinstance(last, dict) and (last.get("source") != now_row["source"] or last.get("meter") != now_row["meter"]):
                 continue
             if not isinstance(last, dict) or not isinstance(last.get("used"), (int, float)) or used >= last["used"]:
                 continue
@@ -7270,6 +7285,7 @@ def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now:
             ident = f"{pool.get('pool')}:{name}:{last.get('reset_at') or iso(now)}"
             if ident not in found:
                 found[ident] = {"at": iso(now), "muted": policy["mode"] == "quiet", "pool": pool.get("pool"), "window": name,
+                                "meter": now_row["meter"],
                                 "title": f"{now_row['title']} reset", "body": f"{round(used):g}% used"}
     kept = {}
     for ident, entry in found.items():
@@ -7289,7 +7305,8 @@ def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now:
     return notices + [{"kind": "plan_reset", "id": ident, "pool": entry["pool"], "window": entry["window"],
              "title": entry["title"], "body": entry["body"]}
             for ident, entry in kept.items()
-            if entry["pool"] not in managed and not entry.get("muted")
+            if entry["pool"] in markers and entry["pool"] not in managed
+            and entry.get("meter") == markers[entry["pool"]] and not entry.get("muted")
             and (now - parse_iso(entry["at"])).total_seconds() <= PLAN_RESET_NOTICE_S]
 
 
@@ -7599,6 +7616,8 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
                                                "last_observed_windows", "tokens",
                                                "incident", "billing", "billing_error", "model_quota")
                     if key in pool})
+        if pool.get("reading_source") in MEASURED_PLAN_READERS:
+            row["watch_plan_resets"] = True
         if pool.get("resets"):  # the reset rows beside the shipped reset clock, never over it
             row["limit_resets"] = pool["resets"]
         if pool.get("usage_cost"):  # hourly buckets feed the sharing card only; the glance stays small
