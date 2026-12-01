@@ -86,8 +86,10 @@ class StudioLane(unittest.TestCase):
                         patch('studio_repo.vault_guard.jail_status', return_value=('none', '')), \
                         patch('studio_repo.sp.check_output', side_effect=['aaaa', 'issued task']), \
                         patch('studio_repo.sp.run', side_effect=execute), \
-                        patch('sys.stdin', io.StringIO('https://aistudio.google.com/prompts/abcdefghij\n')):
+                        patch('studio_repo.run_identity.append') as ledger, patch('sys.stdin', io.StringIO('https://aistudio.google.com/prompts/abcdefghij\n')):
                     self.assertEqual(status, studio_repo.run(args))
+                ledger.assert_called_once()
+                self.assertIsNone(ledger.call_args.args[0]['actual_model'])
                 self.assertEqual(1, len(routes))
                 self.assertEqual(not status, (out / 'answer.md').exists())
                 self.assertEqual('completed' if not status else 'not-completed', json.loads((out / 'receipt.json').read_text())['status'])

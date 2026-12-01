@@ -448,3 +448,9 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - Authority: operator approval for scoped local/private repository work; BR-DATA-001 governs unverified lanes.
 - implemented-by: `scripts/studio_repo.py:run` · `scripts/fleetctl.py:build_parser`.
 - tested-by: `tests/test_business_studio_repo.py:StudioLane`.
+
+## BR-ROUTE-USAGE-001 — Count recorded jobs once, separately from allowances [DECIDED]
+- RULE: The console and menu use the same seven-day projection. Each terminal browser GPT request counts once in the gateway receipts, not again in wrapper records. Codex, native Antigravity Gemini and orchestrated Studio use distinct terminal worker run IDs. These counts imply no spend, remaining quota, eligibility or serving identity. Unreadable sources show unknown.
+- Authority: operator request for all supported browser modes and both Gemini surfaces in the tracker and menu.
+- implemented-by: `scripts/route_usage.py:project` · `scripts/fleetctl.py:glance_payload` · `scripts/usage_page.py:route_table`.
+- tested-by: `tests/test_route_usage.py:Routes`.

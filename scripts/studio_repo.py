@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 import vault_guard
+import run_identity
 
 
 def chat_id(url):
@@ -45,6 +46,8 @@ def scoped_snapshot(source, shares, root, git, env):
                 any(not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', part) for part in path.split('/')) or
                 Path(path).suffix.lower() not in {'.py', '.ts', '.js', '.go', '.rs', '.swift', '.md', '.txt', '.java', '.c', '.h', '.cpp', '.tsx', '.css', '.html'}):
             raise ValueError('Only explicit source/document paths with their reviewed Git blob IDs are allowed.')
+        if any(vault_guard._inside(source / path, protected) for protected in vault_guard.protected_roots()):
+            raise ValueError('Protected notes cannot be shared through this lane.')
         entry = read('ls-tree', '-z', revision, '--', path)
         if entry not in [f'{mode} blob {oid}\t{path}\0'.encode() for mode in ('100644', '100755')]:
             raise ValueError('A shared file is absent, not a regular file, or differs from the reviewed blob.')
@@ -90,7 +93,7 @@ def run(args):
     task = 'cf-' + secrets.token_hex(10)
     receipt = {'lane': 'studio-repo', 'provider': 'google-ai-studio', 'mode': 'read-only', 'task': task,
                'repo': 'scoped-local' if local else args.repo, 'requested_model_setting': expected,
-               'serving_model': None, 'model_setting': None, 'quota': 'unknown', 'status': 'not-completed'}
+               'serving_model': None, 'model_setting': None, 'started_at': run_identity.now(), 'quota': 'unknown', 'status': 'not-completed'}
     try:
         with tempfile.TemporaryDirectory() as temp:
             scratch = Path(temp).resolve()
@@ -117,9 +120,9 @@ def run(args):
             sp.run([*wrap, 'gws', 'drive', 'files', 'get', '--params', json.dumps({'fileId': drive, 'alt': 'media'}),
                     '--output', 'saved.json'], cwd=scratch, env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=60, check=True)
             receipt['model_setting'] = observed(json.loads((scratch / 'saved.json').read_text()), initial)
+            receipt['drive'] = drive
             if expected and receipt['model_setting'] != expected:
                 raise ValueError('Saved model setting missing or different; no repository results submitted.')
-            receipt['drive'] = drive
             with (directory / 'watch.log').open('x') as log:
                 result = sp.run([*cmd, 'watch', *flags, '--drive', drive, '--out', str(scratch / 'answer')], cwd=scratch,
                                 env=env, stdout=log, timeout=1800)
@@ -138,3 +141,11 @@ def run(args):
         return 2
     finally:
         (directory / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
+        if receipt.get('drive'):
+            run_identity.append({'schema': run_identity.SCHEMA, 'run_id': task, 'harness': 'studio-repo',
+                                 'selector': 'studio-repo', 'lane_id': 'studio-repo',
+                                 'requested_model': expected, 'configured_model': receipt['model_setting'],
+                                 'selected_model': receipt['model_setting'], 'actual_model': None,
+                                 'identity_source': 'unconfirmed', 'started_at': receipt['started_at'],
+                                 'ended_at': run_identity.now(), 'status': 'ok' if receipt['status'] == 'completed' else 'error',
+                                 'returncode': receipt.get('exit', 2)}, folder=getattr(args, 'state_dir', None))

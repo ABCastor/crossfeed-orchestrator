@@ -285,6 +285,23 @@ def history_charts(pools: list[dict[str, Any]], group_title: Callable[[str, list
 
 # ---- pages ----------------------------------------------------------------------------------------------
 
+def route_table(activity):
+    body = []
+    for r in activity.get('rows', []):
+        name = html.escape(r['name'])
+        selector = html.escape(r.get('configured_model') or r['selector'])
+        identity = html.escape(r.get('observed_model') or 'unconfirmed')
+        counts = ''.join(f'<td>{value if type(value) is int else "Unknown"}</td>' for value in
+                         (r['jobs'], r['completed'], r['refused']))
+        body.append(f'<tr><th scope="row">{name}<small>{selector} · Serving model: {identity}</small></th>{counts}</tr>')
+    if not body:
+        return ''
+    return ('<section class="us-cost"><h2>Jobs by route · 7 days</h2><p class="us-basis">Recorded terminal jobs, not '
+            'spend or remaining allowance. Refusals count explicit quota responses only.</p><table class="us-table">'
+            '<thead><tr><th>Route</th><th>Jobs</th><th>Completed</th><th>Refused</th></tr></thead><tbody>'
+            + ''.join(body) + '</tbody></table></section>')
+
+
 def render_usage(overview: dict[str, Any], series: dict[str, dict[str, dict[str, Any]]], now: float,
                  title: Callable[[dict[str, Any]], str], pretty: Callable[[str], str], stamp: str,
                  share: dict[str, Any] | None = None, window_title: Callable[[dict[str, Any]], str] | None = None,
@@ -309,7 +326,7 @@ def render_usage(overview: dict[str, Any], series: dict[str, dict[str, dict[str,
                   f'{pace_rows(pools, window_title)}<h3>Over time</h3>{history_charts(pools, group_title, line_label, series, now) or "<p class=us-empty>No allowance windows yet.</p>"}'
                   '</section>')
     return (f'<div class="us"><div class="wb-head us-head"><h1>Usage</h1>{link}</div>'
-            f'<p class="stamp">{html.escape(stamp)}</p>{cost}{allowances}</div>')
+            f'<p class="stamp">{html.escape(stamp)}</p>{route_table(overview.get("route_usage", {}))}{cost}{allowances}</div>')
 
 
 def card_html(model: dict[str, Any], person: dict[str, Any], lines: list[tuple[str, str]], text: str) -> str:
