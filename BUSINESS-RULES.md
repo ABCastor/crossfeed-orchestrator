@@ -444,7 +444,7 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - tested-by: `tests/test_business_max_first.py:MaxFirstRoutingTests` (Max takes a job Normal gives to a cheaper plan; control: a clearly worse Max route gets no preference; Chat keeps its text jobs; an exact request is never overridden).
 
 ## BR-STUDIO-001 — Explicit read-only Studio browser questions [DECIDED 2026-12-01]
-- RULE: The operator may explicitly choose the Google AI Studio browser for a public repository question. It has no automatic routing role, paid or alternate-method fallback, private workspace access, or write tools. Its allowance is unknown; a Studio model setting is not an Antigravity lane identity.
-- Authority: operator approval for occasional read-only use; BR-DATA-001 governs unverified lanes.
+- RULE: The operator may explicitly choose the Google AI Studio browser for a public repository question or for explicitly named, reviewed committed source/document blobs authorized for that account. Local mode requires an exact saved model setting and cannot see the original workspace. There is no automatic routing, paid or alternate-method fallback, or write tool. Its allowance is unknown; a Studio model setting is not an Antigravity lane identity.
+- Authority: operator approval for scoped local/private repository work; BR-DATA-001 governs unverified lanes.
 - implemented-by: `scripts/studio_repo.py:run` · `scripts/fleetctl.py:build_parser`.
 - tested-by: `tests/test_business_studio_repo.py:StudioLane`.

@@ -29,15 +29,51 @@ def observed(data, initial):
     return model if isinstance(model, str) and re.fullmatch(r'[A-Za-z0-9./:_-]{1,150}', model) else None
 
 
+def scoped_snapshot(source, shares, root, git, env):
+    """Export only explicitly reviewed immutable text blobs; no source .git, working files or hooks."""
+    source = source.expanduser().resolve(strict=True)
+    env = dict(env, GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='', GIT_NO_REPLACE_OBJECTS='1')
+    def read(*args):
+        return sp.check_output([*git, '--literal-pathspecs', *args], cwd=source, env=env, timeout=15)
+    if not (source / '.git').exists() or not 1 <= len(shares) <= 16:
+        raise ValueError('Name one Git repository root and 1–16 reviewed PATH=BLOB entries.')
+    revision = read('rev-parse', '--verify', 'HEAD^{commit}').decode().strip()
+    root.mkdir()
+    for spec in shares:
+        path, _, oid = spec.rpartition('=')
+        if (not re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', oid) or len(path) > 250 or
+                any(not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', part) for part in path.split('/')) or
+                Path(path).suffix.lower() not in {'.py', '.ts', '.js', '.go', '.rs', '.swift', '.md', '.txt', '.java', '.c', '.h', '.cpp', '.tsx', '.css', '.html'}):
+            raise ValueError('Only explicit source/document paths with their reviewed Git blob IDs are allowed.')
+        entry = read('ls-tree', '-z', revision, '--', path)
+        if entry not in [f'{mode} blob {oid}\t{path}\0'.encode() for mode in ('100644', '100755')]:
+            raise ValueError('A shared file is absent, not a regular file, or differs from the reviewed blob.')
+        if int(read('cat-file', '-s', oid)) > 65536:
+            raise ValueError('Share text files of at most 64 KiB each.')
+        content = read('cat-file', 'blob', oid)
+        if '\x00' in content.decode('utf-8'):
+            raise ValueError('Share UTF-8 text only.')
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open('xb') as f:
+            f.write(content)
+    sp.run([*git, 'init', '-q', '--template='], cwd=root, env=env, check=True, timeout=15)
+    return revision
+
+
 # BR-DATA-001 · BR-STUDIO-001
 def run(args):
-    if args.data_class != 'public' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*', args.repo):
-        raise ValueError('Studio requires public material and a public GitHub owner/repository.')
+    local = getattr(args, 'local_repo', None)
+    expected = getattr(args, 'expect_model', None)
+    if local and (args.data_class not in ('code', 'private') or not args.share or not expected):
+        raise ValueError('Local Studio requires --share, --expect-model and an explicit code/private classification.')
+    if not local and (getattr(args, 'share', None) or args.data_class != 'public' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*', args.repo)):
+        raise ValueError('Remote Studio requires public material and a public GitHub owner/repository.')
     directory = args.run_dir.expanduser().resolve()
     brief = args.prompt_file.expanduser().resolve()
     question = brief.read_text(encoding='utf-8').strip()
     if not question or len(question) > 16000:
-        raise ValueError('Supply a nonempty public question of at most 16000 characters.')
+        raise ValueError('Supply a nonempty approved question of at most 16000 characters.')
     reasons = vault_guard.check('studio', 'read-only', None, question, [str(directory)], working=[str(brief)])
     if reasons:
         raise ValueError('; '.join(reasons))
@@ -53,18 +89,22 @@ def run(args):
     directory.mkdir(mode=0o700, exist_ok=False)
     task = 'cf-' + secrets.token_hex(10)
     receipt = {'lane': 'studio-repo', 'provider': 'google-ai-studio', 'mode': 'read-only', 'task': task,
-               'repo': args.repo, 'model_setting': None, 'quota': 'unknown', 'status': 'not-completed'}
+               'repo': 'scoped-local' if local else args.repo, 'requested_model_setting': expected,
+               'serving_model': None, 'model_setting': None, 'quota': 'unknown', 'status': 'not-completed'}
     try:
         with tempfile.TemporaryDirectory() as temp:
             scratch = Path(temp).resolve()
-            root = scratch / args.repo.split('/')[1]
+            root = scratch / ('shared' if local else args.repo.split('/')[1])
             # Never grant a public prompt access to a local working copy or to Git credentials.
             git_env = {'PATH': '/usr/bin:/bin', 'HOME': str(scratch), 'GIT_TERMINAL_PROMPT': '0',
                        'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull}
             git = ['git', '-c', 'credential.helper=', '-c', 'core.hooksPath=' + os.devnull]
-            sp.run([*git, 'clone', '--quiet', '--depth=1', '--template=', 'https://github.com/' + args.repo + '.git', str(root)],
+            if local:
+                receipt['revision'] = scoped_snapshot(local, args.share, root, git, git_env)
+            else:
+                sp.run([*git, 'clone', '--quiet', '--depth=1', '--template=', 'https://github.com/' + args.repo + '.git', str(root)],
                    cwd=scratch, env=git_env, stdin=sp.DEVNULL, check=True, timeout=120)
-            receipt['revision'] = sp.check_output([*git, 'rev-parse', 'HEAD'], cwd=root, env=git_env, text=True).strip()
+                receipt['revision'] = sp.check_output([*git, 'rev-parse', 'HEAD'], cwd=root, env=git_env, text=True).strip()
             cmd = [*wrap, *bridge, 'studio']
             flags = ['--root', str(root), '--task', task]
             initial = sp.check_output([*cmd, 'instructions', *flags], text=True, timeout=30).strip() + '\n\n' + question
@@ -77,6 +117,8 @@ def run(args):
             sp.run([*wrap, 'gws', 'drive', 'files', 'get', '--params', json.dumps({'fileId': drive, 'alt': 'media'}),
                     '--output', 'saved.json'], cwd=scratch, env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=60, check=True)
             receipt['model_setting'] = observed(json.loads((scratch / 'saved.json').read_text()), initial)
+            if expected and receipt['model_setting'] != expected:
+                raise ValueError('Saved model setting missing or different; no repository results submitted.')
             receipt['drive'] = drive
             with (directory / 'watch.log').open('x') as log:
                 result = sp.run([*cmd, 'watch', *flags, '--drive', drive, '--out', str(scratch / 'answer')], cwd=scratch,

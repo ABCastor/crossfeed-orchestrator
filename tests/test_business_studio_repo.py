@@ -23,9 +23,34 @@ class StudioLane(unittest.TestCase):
 
     def test_explicit_and_discoverable(self):
         self.assertIn('studio-repo', self.command('--help').stdout)
-        self.assertIn('--data-class {public}', self.command('studio-repo', '--help').stdout)
+        help_text = self.command('studio-repo', '--help').stdout
+        for flag in ('--local-repo', '--share', '--expect-model', '--data-class {public,code,private}'):
+            self.assertIn(flag, help_text)
 
-    def test_private_or_local_never_starts(self):
+    def test_snapshot_contains_only_reviewed_commit_blob(self):
+        with tempfile.TemporaryDirectory() as t:
+            base = Path(t)
+            src = base / 'private'; src.mkdir()
+            git = ['git', '-c', 'core.hooksPath=/dev/null']
+            env = {'PATH': '/usr/bin:/bin', 'HOME': t, 'GIT_CONFIG_NOSYSTEM': '1'}
+            def run(*cmd):
+                return subprocess.check_output([*git, *cmd], cwd=src, env=env, text=True).strip()
+            run('init', '-q', '--template=')
+            (src / 'allowed.py').write_text('port = 4329\n')
+            (src / 'other.txt').write_text('not approved')
+            (src / 'link.py').symlink_to('other.txt')
+            run('add', '.'); run('-c', 'user.email=a@example.invalid', '-c', 'user.name=Fixture', 'commit', '-qm', 'fixture')
+            oid = run('rev-parse', 'HEAD:allowed.py')
+            (src / 'allowed.py').write_text('not approved either')
+            root = base / 'shared'
+            studio_repo.scoped_snapshot(src, ['allowed.py=' + oid], root, git, env)
+            self.assertEqual('port = 4329\n', (root / 'allowed.py').read_text())
+            self.assertEqual({'.git', 'allowed.py'}, {p.name for p in root.iterdir()})
+            for i, spec in enumerate(('other.txt=' + oid, '../allowed.py=' + oid, 'link.py=' + run('rev-parse', 'HEAD:link.py'))):
+                with self.assertRaises(ValueError):
+                    studio_repo.scoped_snapshot(src, [spec], base / str(i), git, env)
+
+    def test_unscoped_private_or_local_never_starts(self):
         with tempfile.TemporaryDirectory() as t:
             out = Path(t) / 'run'
             for repo, cls in [('owner/project', 'private'), ('owner/project', 'code'), ('/tmp/repo', 'public')]:

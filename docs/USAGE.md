@@ -78,7 +78,7 @@ Thinking levels come from the overlay's `effort` table. `route --json` includes 
 
 Each wrapper prints the worker's final message on stdout and its model receipt on stderr, and exits 0 on success; the exit codes for kills, refusals and empty answers are listed at the top of each script. `dispatch` selects and runs one wrapper, streams its final text, and names the receipt and diagnostic files on stderr. [the skill](../skill/SKILL.md) is the operating manual: modes, the brief contract, isolation and liveness.
 
-### Ask AI Studio about a public repository
+### Ask AI Studio about a repository
 
 `crossfeed studio-repo` is an explicit browser lane, separate from Antigravity, ChatGPT Pro and automatic routing. Pair the [Crossfeed Chat extension and Studio watcher](https://github.com/Anneo22/crossfeed-chat/blob/main/docs/usage.md) once, with `gws` already signed in to the same Drive account. Install `crossfeed-chat` on PATH, or set `CROSSFEED_CHAT_DIR` to its trusted checkout with Node installed.
 
@@ -87,7 +87,17 @@ crossfeed studio-repo --repo owner/project --data-class public \
   --prompt-file ./public-question.txt --run-dir ./new-studio-run
 ```
 
-This clones the public default branch without credentials; no local changes or private repository are exposed. Review `initial.txt`, paste it as **one message** into a new saved Studio chat with **no API key selected**, press Run once, then enter its saved URL at the terminal. Leave that single tab open. If using a separate existing Drive profile, pass `--gws-config /path/to/config`. The extension supplies read-only results; `answer.md`, `watch.log` and `receipt.json` are in the new run directory. The receipt reports the saved Studio model setting when available, not an Antigravity identity or a guaranteed serving model. Quota is unknown. On refusal or timeout there is no automatic retry via another method, paid API or model.
+For a local/private project, review the **committed** version of each named file and the question for secrets and personal/customer data. Only authorize material cleared for the paired Studio account. Pass the exact blob ID you reviewed, not a moving revision. For example:
+
+```sh
+crossfeed studio-repo --local-repo ./project --data-class code \
+  --share "src/example.py=$reviewed_blob_id" --expect-model "$studio_model_id" \
+  --prompt-file ./approved-question.txt --run-dir ./new-local-run
+```
+
+Local mode builds a disposable Git root containing only the named UTF-8 blobs, not history, uncommitted changes or the source workspace. The saved model setting must match before the watcher can return any repository content. Select the strongest eligible model for the task (prefer Neon where available); this check verifies a setting, not serving identity. No model is substituted. Studio can **propose** a patch as text but cannot apply edits or issue shell commands. For native edits, use the admitted Antigravity write lane in an isolated worktree, then review the diff before integration. Do not retry a refused job via Studio or another lane.
+
+The public command clones the public default branch without credentials; no local changes or private repository are exposed. Review `initial.txt`, paste it as **one message** into a new saved Studio chat with **no API key selected**, press Run once, then enter its saved URL at the terminal. Leave that single tab open. If using a separate existing Drive profile, pass `--gws-config /path/to/config`. The extension supplies read-only results; `answer.md`, `watch.log` and `receipt.json` are in the new run directory. The receipt reports the saved Studio model setting when available, not an Antigravity identity or a guaranteed serving model. Quota is unknown. On refusal or timeout there is no automatic retry via another method, paid API or model.
 
 ### Use your lanes from an API client
 
