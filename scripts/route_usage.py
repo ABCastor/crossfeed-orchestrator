@@ -11,6 +11,10 @@ ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:/-]{0,149}')
 
 
 def project(roster, state_dir, now, chat_file=None):
+    # A subscription-only installation has no job inventory or ledger. Do not invent
+    # Studio/Codex rows or read this machine's gateway for that deployment.
+    if not roster.get('lanes') and not roster.get('chatgpt_gateway') and not (state_dir / 'runs.jsonl').exists():
+        return {'period_days': PERIOD, 'rows': []}
     start = now - PERIOD * 86400
     rows, labels, latest = {}, {}, {}
 
@@ -85,8 +89,8 @@ def project(roster, state_dir, now, chat_file=None):
         # Gateway replaces a job's prior state by request ID. Never add wrapper runs to these counts.
         for d in {d['request']: d for d in data['receipts']}.values():
             stamp = (d.get('finish_at') or 0) / 1000
-            if start < stamp <= now and ID.fullmatch(d['label']):
-                sel = labels.get(d['label'], 'chatgpt:' + d['label'])
+            if start < stamp <= now and d['label'] in labels:
+                sel = labels[d['label']]
                 count(row('chatgpt-web', sel, sel), stamp, d['outcome'], configured=sel)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         unknown(True)

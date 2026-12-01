@@ -11,6 +11,13 @@ import usage_page
 
 
 class Routes(unittest.TestCase):
+    def test_subscription_only_does_not_read_an_unrelated_local_gateway(self):
+        with tempfile.TemporaryDirectory() as t:
+            base = Path(t)
+            file = base/'receipts.json'
+            file.write_text('{"version":1,"receipts":[{"request":"x","label":"unrelated","finish_at":1000,"outcome":"completed"}]}')
+            self.assertEqual([], route_usage.project({'lanes':[]}, base, 2, file)['rows'])
+
     def test_gateway_owns_chat_and_unknown_is_not_zero(self):
         with tempfile.TemporaryDirectory() as t:
             base = Path(t)

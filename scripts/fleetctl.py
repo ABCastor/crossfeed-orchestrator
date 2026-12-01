@@ -7392,7 +7392,9 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
     ledger = subscriptions.view(subscriptions.path_for(overlay), roster, overview, state_dir=state_dir)
     payload = menubar_renderer().as_json(overview, lead, subscriptions.tray_summary(ledger))
     if state_dir:
-        payload["route_usage"] = route_activity(roster, state_dir, time.time())
+        activity = route_activity(roster, state_dir, time.time())
+        if activity["rows"]:
+            payload["route_usage"] = activity
     payload["subscriptions"] = overview.get("subscriptions", [])
     # Enabled plugin tiles ride with the glance, cached per their own refresh_seconds. A broken plugin is
     # one error tile, never a failed reading.
