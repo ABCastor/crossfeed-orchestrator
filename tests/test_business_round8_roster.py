@@ -98,21 +98,23 @@ class RosterRules:
     def test_control_a_chain_that_names_argon_routes_it(self):
         roster = copy.deepcopy(self.roster)
         roster["routing"]["roles"]["writing"]["quality_first"] = [ARGON_HIGH]
-        self.assertEqual(self.route("writing", "private", roster=roster)["model_key"], ARGON)
+        # The positive control needs an otherwise eligible lane on the day before retirement.
+        with mock.patch.object(fleetctl, "dt", _clock(dt.date(2026, 11, 30))):
+            self.assertEqual(self.route("writing", "private", roster=roster)["model_key"], ARGON)
 
     # BR-ROSTER-001
     def test_argon_retires_on_its_dated_card_and_never_runs_afterwards(self):
         self.assertEqual(self.roster["model_cards"][ARGON]["retired_on"], "2026-12-01")
         with mock.patch.object(fleetctl, "dt", _clock(dt.date(2026, 11, 30))):
             self.assertIsNone(fleetctl.retired_on(self.roster, ARGON))
-        with mock.patch.object(fleetctl, "dt", _clock(dt.date(2026, 12, 1))):
-            self.assertEqual(fleetctl.retired_on(self.roster, ARGON), "2026-12-01")
-            # Even a chain that still names the lane cannot start it once the day has come.
-            roster = copy.deepcopy(self.roster)
-            roster["routing"]["roles"]["writing"]["quality_first"] = [ARGON_HIGH]
-            with self.assertRaises(fleetctl.FleetError) as refused:
-                self.route("writing", "private", roster=roster)
-            self.assertIn("model retired", str(refused.exception))
+        roster = copy.deepcopy(self.roster)
+        roster["routing"]["roles"]["writing"]["quality_first"] = [ARGON_HIGH]
+        for day in (dt.date(2026, 12, 1), dt.date(2026, 12, 2)):
+            with self.subTest(day=day), mock.patch.object(fleetctl, "dt", _clock(day)):
+                self.assertEqual(fleetctl.retired_on(self.roster, ARGON), "2026-12-01")
+                with self.assertRaises(fleetctl.FleetError) as refused:
+                    self.route("writing", "private", roster=roster)
+                self.assertIn("model retired", str(refused.exception))
 
     # BR-ROSTER-001
     def test_writing_chain_order(self):
