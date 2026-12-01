@@ -6,7 +6,13 @@ set -uo pipefail
 if [ "$(uname -s)" != Darwin ]; then echo "RESULT: skipped, the Swift menu bar app is macOS only"; exit 0; fi
 if ! command -v swift >/dev/null 2>&1; then echo "RESULT: skipped, no Swift toolchain"; exit 0; fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/crossfeed-mac-test.XXXXXX")"
+# Only the compiler output may need another disk. Do not move queue, lock or HTTP
+# timing fixtures by exporting TMPDIR for the whole suite.
+build_parent=${CROSSFEED_MAC_BUILD_ROOT:-${TMPDIR:-/tmp}}
+[[ "$build_parent" = /* && -d "$build_parent" && -w "$build_parent" ]] || {
+  echo "FAIL: Swift build root must be an existing writable absolute directory" >&2; exit 1;
+}
+WORK="$(mktemp -d "$build_parent/crossfeed-mac-test.XXXXXX")" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 export CLANG_MODULE_CACHE_PATH="$WORK/cache/clang"
 fail() { echo "FAIL: $*" >&2; exit 1; }

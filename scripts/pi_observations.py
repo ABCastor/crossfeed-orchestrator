@@ -1,0 +1,278 @@
+"""Local Pi activity, not jobs, provider balances, invoices or reset clocks.
+
+Call refresh only for an explicitly selected Pi sessions directory. summary never
+opens a journal. Cursors and hashed event keys live in an owner-only cache.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import closing
+import datetime as dt
+import hashlib
+import json
+import os
+import sqlite3
+import stat
+import time
+from pathlib import Path
+
+DAYS = 7
+MAX_LINE = 2 << 20
+SLICE = 2 << 20
+BUDGET = 32 << 20
+MAX_ENTRIES = 50_000
+TOKEN_FIELDS = ('input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens')
+
+
+def _digest(*parts):
+    return hashlib.sha256(json.dumps(parts, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
+
+
+def _stamp(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return int(parsed.timestamp()) if parsed.tzinfo else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _id(value):
+    return isinstance(value, str) and 0 < len(value) <= 512
+
+
+def _events(entry, now):
+    if not isinstance(entry, dict) or entry.get('type') != 'message':
+        return
+    stamp = _stamp(entry.get('timestamp'))
+    if stamp is None or not now - DAYS * 86400 < stamp <= now:
+        return
+    m = entry.get('message')
+    if not isinstance(m, dict):
+        return
+    details = m.get('details'); calls = details.get('calls') if isinstance(details, dict) else None
+    tool_result = m.get('role') == 'toolResult'
+    if (tool_result and m.get('toolName') in ('jev_find_tools','jev_find_skill')
+            and m.get('isError') is False and isinstance(details,dict)
+            and details.get('fallbackUsed') is False and isinstance(details.get('candidates'),list)
+            and details['candidates'] and _id(m.get('toolCallId'))):
+        # The extension evaluates all candidates in one call. Empty sets and local fallbacks do not prove usage.
+        yield (_digest('jev-discovery',m['toolCallId']), 'discovery', stamp, *(None for _ in TOKEN_FIELDS))
+    if tool_result and m.get('toolName') == 'codemode' and isinstance(calls, list):
+        for c in calls:
+            if (isinstance(c, dict) and c.get('name') == 'models.classify' and c.get('status') == 'ok'
+                    and c.get('args') == 'typesafe/jev-latest' and _id(c.get('id'))):
+                yield (_digest('jev', c['id']), 'jev', stamp, *(None for _ in TOKEN_FIELDS))
+    u = m.get('usage')
+    if not (m.get('role') == 'assistant' and m.get('provider') == 'google'
+            and m.get('api') == 'google-generative-ai' and isinstance(u, dict)):
+        return
+    counts = [v if type(v) is int and 0 <= v < 1 << 40 else None for v in (u.get(k) for k in TOKEN_FIELDS)]
+    if not any(counts):
+        return
+    if _id(m.get('responseId')):
+        key = _digest('google-response', m['responseId'])
+    elif _id(entry.get('id')):
+        key = _digest('google-message', entry['id'], entry['timestamp'])
+    else:
+        return
+    yield (key, 'google', stamp, *counts)
+
+
+def _cache(state, create=False):
+    folder = Path(state) / 'pi-observations'
+    if create:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = folder.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError('Pi observation cache must be a private directory')
+    path = folder / 'activity.sqlite3'
+    if create and not path.exists():
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            pass
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError('Pi observation cache must be a private regular file')
+    return path
+
+
+def _inventory(root, now):
+    """Pi stores one level per project. Bound discovery too, and expose any coverage gap."""
+    found = []; visited = 0; incomplete = False
+    stack = [(root, 0)]
+    while stack:
+        parent, depth = stack.pop()
+        try:
+            with os.scandir(parent) as entries:
+                for e in entries:
+                    visited += 1
+                    if visited > MAX_ENTRIES:
+                        return found, True
+                    info = e.stat(follow_symlinks=False)
+                    if info.st_uid != os.getuid():
+                        continue
+                    if depth == 0 and stat.S_ISDIR(info.st_mode):
+                        stack.append((Path(e.path), 1))
+                    elif (stat.S_ISREG(info.st_mode) and e.name.endswith('.jsonl')
+                          and info.st_mtime >= now - DAYS * 86400):
+                        found.append((_digest(info.st_dev, info.st_ino), Path(e.path), info))
+        except OSError:
+            incomplete = True
+    return found, incomplete
+
+
+def _tail(f, pos):
+    start = max(0, pos - 128); f.seek(start)
+    return hashlib.sha256(f.read(pos-start)).hexdigest()
+
+
+def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
+    """One read slice per chosen journal, with at most MAX_LINE extra bytes per slice.
+
+    The queue prefers least recently visited pending files. Growing, truncated,
+    replaced or branched journals do not turn an already seen receipt into new use.
+    Unterminated live records are retried after append. No inference or network.
+    """
+    now = int(time.time() if now is None else now)
+    root = Path(root); ri = root.lstat()
+    if not stat.S_ISDIR(ri.st_mode) or ri.st_uid != os.getuid():
+        raise ValueError('Choose an owned Pi sessions directory')
+    if budget <= 0 or file_limit <= 0:
+        raise ValueError('Positive scan bounds required')
+    path = _cache(state, True); inspected = processed = 0
+    db = sqlite3.connect(path, timeout=1)
+    try:
+        db.executescript('''CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS cursor(k TEXT PRIMARY KEY, pos INTEGER, size INTEGER, mtime INTEGER,
+            tail TEXT, dropping INTEGER, partial INTEGER, turn INTEGER, skipped INTEGER, touched INTEGER);
+        CREATE TABLE IF NOT EXISTS event(k TEXT PRIMARY KEY, route TEXT, t INTEGER,
+            a INTEGER,b INTEGER,c INTEGER,d INTEGER,e INTEGER);
+        CREATE INDEX IF NOT EXISTS event_time ON event(t);''')
+        db.execute('BEGIN IMMEDIATE')
+        def put(k,v): db.execute('INSERT OR REPLACE INTO meta VALUES (?,?)',(k,str(v)))
+        rootkey = _digest(ri.st_dev, ri.st_ino); old = db.execute("SELECT v FROM meta WHERE k='root'").fetchone()
+        if old and old[0] != rootkey:
+            raise ValueError('Use a separate state directory for a different Pi journal root')
+        files, incomplete = _inventory(root, now)
+        put('root',rootkey); cutoff = now-DAYS*86400
+        db.execute('DELETE FROM event WHERE t<=?',(cutoff,)); db.execute('DELETE FROM cursor WHERE touched<?',(cutoff-86400,))
+        cursors = {k: v for k,*v in db.execute('SELECT * FROM cursor')}
+        pending = []; turn = max((v[6] for v in cursors.values()), default=0)
+        for key,p,info in files:
+            cur = cursors.get(key)
+            if not cur or (info.st_size,info.st_mtime_ns) != (cur[1],cur[2]) or (not cur[5] and cur[0]<info.st_size):
+                pending.append((cur[6] if cur else -1, key,p,info,cur))
+        deferred = len(pending)
+        for _, key,p,info,cur in sorted(pending,key=lambda r:(r[0],r[1])):
+            if processed >= file_limit or inspected >= budget:
+                break
+            processed += 1; turn += 1
+            try:
+                fd = os.open(p,os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+                with os.fdopen(fd,'rb') as f:
+                    current = os.fstat(f.fileno())
+                    if (current.st_dev,current.st_ino,current.st_uid) != (info.st_dev, info.st_ino, os.getuid()) or not stat.S_ISREG(current.st_mode):
+                        incomplete = True; continue
+                    size=current.st_size; cap=min(SLICE,budget-inspected); read=0
+                    pos,drop,skips=(cur[0],cur[4],cur[7]) if cur else (0,0,0)
+                    if cur and (size < cur[1] or _tail(f,pos) != cur[3]):
+                        pos=drop=skips=0
+                    f.seek(pos); partial=0
+                    while pos<size and read<cap:
+                        line=f.readline(min(MAX_LINE+1,size-pos)); read+=len(line)
+                        if not line: incomplete=True; break
+                        if not line.endswith(b'\n'):
+                            if len(line)>MAX_LINE or drop:
+                                if not drop: skips+=1
+                                drop=1;pos+=len(line);continue
+                            partial=1;break
+                        pos+=len(line)
+                        if drop: drop=0;continue
+                        try:
+                            entry=json.loads(line); db.executemany('INSERT OR IGNORE INTO event VALUES (?,?,?,?,?,?,?,?)',_events(entry,now))
+                        except (ValueError,UnicodeError,RecursionError): skips+=1
+                    inspected+=read
+                    db.execute('INSERT OR REPLACE INTO cursor VALUES(?,?,?,?,?,?,?,?,?,?)',
+                        (key,pos,size,current.st_mtime_ns,_tail(f,pos),drop,partial,turn,skips,now))
+                    if pos==size: deferred-=1
+            except OSError:
+                incomplete=True
+        # An unchanged partial line remains pending until it is completed, even when not reread.
+        scheduled = {v[1] for v in pending}
+        tails = sum(bool(cursors[k][5]) for k,_,_ in files if k in cursors and k not in scheduled)
+        put('scanned_at',now); put('pending',deferred+tails); put('discovery_limited',int(incomplete)); put('files',len(files))
+        db.commit()
+    finally: db.close()
+    return {'bytes_read':inspected,'files_touched':processed,**summary(state,now=now)}
+
+
+def summary(state, *, now=None):
+    """Cheap local cache read. No cache is not zero. Missing token fields stay unknown."""
+    now = int(time.time() if now is None else now)
+    try:
+        path = _cache(state); db = sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, timeout=.2)
+        try:
+            meta=dict(db.execute('SELECT k,v FROM meta')); at=int(meta['scanned_at']); n=int(meta['files'])
+            skipped=db.execute('SELECT coalesce(sum(skipped),0) FROM cursor').fetchone()[0]
+            rows={r[0]:r[1:] for r in db.execute('SELECT route,count(*),sum(a),sum(b),sum(c),sum(d),sum(e),count(a),count(b),count(c),count(d),count(e) FROM event WHERE t>? AND t<=? GROUP BY route',(now-DAYS*86400,now))}
+        finally: db.close()
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return {'status':'not_read','period_days':DAYS}
+    coverage=('stale' if not 0 <= now-at <= 3600 else
+              'partial' if int(meta['pending']) or int(meta['discovery_limited']) or skipped else 'scanned')
+    unobserved = 0 if n and coverage=='scanned' else None
+    j=rows.get('jev'); d=rows.get('discovery'); g=rows.get('google'); count=g[0] if g else 0
+    return {'status':coverage if n else 'no_journals','period_days':DAYS,'last_scan':at,'pending_files':int(meta['pending']),
+            'skipped_records':skipped,'jev_classifications':j[0] if j else unobserved,
+            'jev_discovery_calls':d[0] if d else unobserved,
+            'google_assistant_records':count if g or (n and coverage=='scanned') else None,
+            'google_reported_tokens':{k:g[1+i] if g and g[6+i]==count else None for i,k in enumerate(TOKEN_FIELDS)}}
+
+
+def default_root():
+    return Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home()/'.pi'/'agent')/'sessions'
+
+
+def automatic(state, enabled):
+    """Enable only a root already explicitly read by this installation. No path is saved."""
+    path = _cache(state)
+    with closing(sqlite3.connect(path,timeout=1)) as db, db:
+        if enabled:
+            info=default_root().lstat()
+            row=db.execute("SELECT v FROM meta WHERE k='root'").fetchone()
+            if not row or row[0] != _digest(info.st_dev,info.st_ino):
+                raise ValueError('First scan your active Pi sessions directory using --sessions')
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('automatic',?)",(str(int(enabled)),))
+
+
+def refresh_if_enabled(state, now=None):
+    """Called only on explicit/dashboard refresh paths, never to render a Glance or web page."""
+    now=int(time.time() if now is None else now)
+    try:
+        path=_cache(state)
+        db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=.1)
+        try:
+            meta=dict(db.execute("SELECT k,v FROM meta WHERE k IN ('automatic','root','scanned_at','pending')"))
+        finally: db.close()
+        if meta.get('automatic')!='1' or now-int(meta['scanned_at']) < (60 if int(meta['pending']) else 300):
+            return
+        root=default_root(); info=root.lstat()
+        if meta.get('root')==_digest(info.st_dev,info.st_ino):
+            refresh(root,state,now=now,budget=8 << 20,file_limit=16)
+    except (OSError,ValueError,KeyError,sqlite3.Error):
+        return  # The last reading remains labeled with its age.
+
+
+if __name__ == '__main__':
+    parser=argparse.ArgumentParser(description=__doc__); parser.add_argument('--state',type=Path,required=True)
+    parser.add_argument('--sessions',type=Path,help='Read one bounded batch from this Pi sessions directory')
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument('--enable-auto',action='store_true',help='Opt in to incremental reads of the active Pi journals')
+    group.add_argument('--disable-auto',action='store_true',help='Stop automatic reading; retain the private cache')
+    opts=parser.parse_args()
+    result=refresh(opts.sessions,opts.state) if opts.sessions else summary(opts.state)
+    if opts.enable_auto or opts.disable_auto: automatic(opts.state,opts.enable_auto)
+    print(json.dumps(result))

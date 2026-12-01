@@ -111,6 +111,13 @@ except ImportError:
     _api_spec.loader.exec_module(api_usage)
 
 try:
+    import pi_observations
+except ImportError:
+    _pi_spec = importlib.util.spec_from_file_location("fleet_pi_observations", Path(__file__).with_name("pi_observations.py"))
+    pi_observations = importlib.util.module_from_spec(_pi_spec)
+    _pi_spec.loader.exec_module(pi_observations)
+
+try:
     import plugins as plugin_tiles
 except ImportError:
     _plugins_spec = importlib.util.spec_from_file_location("fleet_plugins", Path(__file__).with_name("plugins.py"))
@@ -7575,6 +7582,7 @@ def refresh_api_usage(state_dir: Path, roster: dict[str, Any], *, force: bool = 
     """
     if auto_refresh_disabled() and not force:
         return
+    pi_observations.refresh_if_enabled(state_dir)
     try:
         api_usage.refresh(state_dir, roster, force=force)
     except (OSError, ValueError, TypeError, KeyError, FleetError):
@@ -7586,7 +7594,11 @@ def route_activity(roster, state_dir, now):
         from scripts.route_usage import project
     except ImportError:
         from route_usage import project
-    return project(roster, state_dir, now)
+    activity = project(roster, state_dir, now)
+    pi = pi_observations.summary(state_dir, now=now)
+    if pi["status"] != "not_read":
+        activity["pi_observations"] = pi  # not job rows; never sent to scoring or quota logic
+    return activity
 
 
 def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None,
@@ -7595,7 +7607,7 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
     payload = menubar_renderer().as_json(overview, lead, subscriptions.tray_summary(ledger))
     if state_dir:
         activity = route_activity(roster, state_dir, time.time())
-        if activity["rows"]:
+        if activity["rows"] or "pi_observations" in activity:
             payload["route_usage"] = activity
     payload["subscriptions"] = overview.get("subscriptions", [])
     # Enabled plugin tiles ride with the glance, cached per their own refresh_seconds. A broken plugin is

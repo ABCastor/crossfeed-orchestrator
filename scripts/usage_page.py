@@ -285,7 +285,30 @@ def history_charts(pools: list[dict[str, Any]], group_title: Callable[[str, list
 
 # ---- pages ----------------------------------------------------------------------------------------------
 
+def pi_observed_table(pi):
+    if not pi or pi.get("status") == "not_read":
+        return ""
+    def number(n):
+        return f"{n:,}" if type(n) is int and n >= 0 else "Unknown"
+    notes = {"partial": "Partial coverage. Counts include only the records read.",
+             "stale": "This scan is out of date.", "no_journals": "No recent journals were available.",
+             "scanned": "Scanned the selected local journals."}
+    last = (dt.datetime.fromtimestamp(pi["last_scan"]).astimezone().strftime("%d %b %H:%M %Z")
+            if type(pi.get("last_scan")) is int else "unknown")
+    total = number((pi.get("google_reported_tokens") or {}).get("totalTokens"))
+    return ('<section class="us-cost"><h2>Pi API activity · 7 days</h2>'
+            f'<p class="us-basis">{notes.get(pi.get("status"), "Coverage unknown.")} Last scan: {html.escape(last)}. '
+            'These are local observations, not dispatched jobs, billed spend or remaining credit.</p>'
+            '<table class="us-table"><thead><tr><th>Activity</th><th>Observed</th></tr></thead><tbody>'
+            f'<tr><th>Jev · successful classifications</th><td>{number(pi.get("jev_classifications"))}</td></tr>'
+            f'<tr><th>Jev · successful discovery calls</th><td>{number(pi.get("jev_discovery_calls"))}</td></tr>'
+            f'<tr><th>Google API · assistant responses with usage</th><td>{number(pi.get("google_assistant_records"))}</td></tr>'
+            f'<tr><th>Google API · reported total tokens</th><td>{total}</td></tr>'
+            '</tbody></table></section>')
+
+
 def route_table(activity):
+    pi = pi_observed_table(activity.get("pi_observations"))
     body = []
     for r in activity.get('rows', []):
         name = html.escape(r['name'])
@@ -297,11 +320,11 @@ def route_table(activity):
                          (r['jobs'], r['completed'], r['refused']))
         body.append(f'<tr><th scope="row">{name}<small>{selector} · Serving model: {identity}</small></th>{counts}</tr>')
     if not body:
-        return ''
+        return pi
     return ('<section class="us-cost"><h2>Jobs by route · 7 days</h2><p class="us-basis">Recorded terminal jobs, not '
             'spend or remaining allowance. Refusals count explicit quota responses only.</p><table class="us-table us-routes">'
             '<thead><tr><th>Route</th><th>Jobs</th><th>Completed</th><th>Refused</th></tr></thead><tbody>'
-            + ''.join(body) + '</tbody></table></section>')
+            + ''.join(body) + '</tbody></table></section>' + pi)
 
 
 def render_usage(overview: dict[str, Any], series: dict[str, dict[str, dict[str, Any]]], now: float,

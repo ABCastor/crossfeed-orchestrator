@@ -1,0 +1,150 @@
+"""Offline Pi receipts are observations, never a count of dispatched jobs or a spend reading."""
+import datetime as dt
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from scripts import pi_observations as p
+
+
+class PiObservations(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)/'sessions'
+        self.state = Path(temp.name)/'state'
+        self.project = self.root/'private-project-needle'
+        self.project.mkdir(parents=True)
+        self.a = self.project/'thread.jsonl'
+        self.now = int(time.time())
+        self.t = dt.datetime.fromtimestamp(self.now-2,dt.timezone.utc).isoformat()
+
+    def rec(self, role, **kw):
+        return {'type':'message','timestamp':self.t,'id':'private-response-id',
+                'message':dict(role=role,content='private-prompt-needle',**kw)}
+
+    def jev(self):
+        return self.rec('toolResult',toolName='codemode',details={'calls':[dict(status='ok',name='models.classify',
+                           id='private-call-id',args='typesafe/jev-latest')]})
+
+    def google(self):
+        return self.rec('assistant',provider='google',api='google-generative-ai',usage={'input':31,'output':7})
+
+    def append(self, path, *rows):
+        with path.open('ab') as out:
+            for row in rows:
+                out.write(json.dumps(row).encode()+b'\n')
+
+    def scan(self, **kw):
+        return p.refresh(self.root,self.state,now=self.now,**kw)
+
+    def test_usage_table_does_not_count_observations_as_jobs(self):
+        from scripts import usage_page
+        self.append(self.a,self.jev(),self.google())
+        view=usage_page.route_table({'rows':[],'pi_observations':self.scan()})
+        self.assertIn('Jev · successful classifications</th><td>1',view)
+        self.assertIn('Google API · assistant responses with usage</th><td>1',view)
+        self.assertIn('Google API · reported total tokens</th><td>Unknown',view)
+        self.assertNotIn('Jobs by route',view)
+        self.assertEqual(usage_page.route_table({'rows':[]}),'')
+
+    def test_explicit_sources_and_no_claim_of_money(self):
+        self.assertEqual(p.summary(self.state)['status'],'not_read')
+        self.assertIsNone(self.scan()['jev_classifications'])
+        a=self.jev(); a['message']['details']['calls'].append(dict(a['message']['details']['calls'][0],id='failed',status='error'))
+        b=self.google(); c=self.google(); c['message']['provider']='openrouter'; d=self.google();d['message']['usage']={'output':0}
+        self.append(self.a,a,b,c,d)
+        v=self.scan()
+        self.assertEqual((v['status'],v['jev_classifications'],v['google_assistant_records']),('scanned',1,1))
+        self.assertEqual(v['google_reported_tokens'],dict(input=31,output=7,totalTokens=None,cacheRead=None,cacheWrite=None))
+        self.assertNotIn('cost',v); self.assertNotIn('balance',v)
+        content=(self.state/'pi-observations/activity.sqlite3').read_bytes()+json.dumps(v).encode()
+        for private in (b'private-response-id',b'private-call-id',b'private-project-needle',b'private-prompt-needle'):
+            self.assertNotIn(private,content)
+        aged=p.summary(self.state,now=self.now+8*86400)
+        self.assertEqual(aged['status'],'stale')
+        self.assertIsNone(aged['google_assistant_records'])
+
+    def test_copies_append_and_repeated_scan(self):
+        self.append(self.a,self.jev(),self.google())
+        self.scan()
+        self.assertEqual(self.scan()['bytes_read'],0)
+        (self.project/'copy.jsonl').write_bytes(self.a.read_bytes())
+        v=self.scan()
+        self.assertEqual((v['google_assistant_records'],v['jev_classifications']),(1,1))
+        # Two different turns, with one missing output counter, don't make a known combined output.
+        g=self.google();g['id']='other';g['message']['usage']={'input':5}
+        self.append(self.a,g); v=self.scan()
+        self.assertEqual((v['google_assistant_records'],v['google_reported_tokens']['input']),(2,36))
+        self.assertIsNone(v['google_reported_tokens']['output'])
+
+    def test_jev_discovery_receipts_not_candidate_or_fallback_counts(self):
+        def lookup(tool, key, candidates, fallback):
+            return self.rec('toolResult',toolName=tool,toolCallId=key,isError=False,
+                            details={'candidates':candidates,'fallbackUsed':fallback})
+        one=lookup('jev_find_tools','lookup-one',['a','b'],False)
+        two=lookup('jev_find_skill','lookup-two',['a'],False)
+        bad=self.jev();bad['message']['toolName']='unrelated'
+        self.append(self.a,one,one,two,lookup('jev_find_skill','none',[],False),
+                    lookup('jev_find_tools','fallback',['a'],True),
+                    lookup('jev_find_tools','malformed',['a'],None),bad)
+        self.append(self.project/'branch.jsonl',two)
+        v=self.scan()
+        self.assertEqual(v['jev_discovery_calls'],2)
+        self.assertEqual(v['jev_classifications'],0)
+        from scripts import usage_page
+        view=usage_page.route_table({'rows':[],'pi_observations':v})
+        self.assertIn('Jev · successful discovery calls</th><td>2',view)
+
+    def test_partial_and_rotation(self):
+        raw=json.dumps(self.google()).encode()
+        self.a.write_bytes(raw[:70]);v=self.scan()
+        self.assertEqual(v['status'],'partial'); self.assertIsNone(v['google_assistant_records'])
+        self.assertEqual(self.scan()['bytes_read'],0)
+        with self.a.open('ab') as f:f.write(raw[70:]+b'\n')
+        self.assertEqual(self.scan()['google_assistant_records'],1)
+        self.a.write_bytes(b'');self.append(self.a,self.jev())
+        v=self.scan();self.assertEqual((v['jev_classifications'],v['google_assistant_records']),(1,1))
+        self.a.rename(self.project/'archive.jsonl');self.append(self.a,self.google())
+        self.assertEqual(self.scan()['google_assistant_records'],1)
+
+    def test_budget_eventual_progress_and_oversize_recovery(self):
+        with patch.object(p,'MAX_LINE',512),patch.object(p,'SLICE',700):
+            self.a.write_bytes(b'x'*2800+b'\n')
+            self.append(self.a,self.jev())
+            self.append(self.project/'other.jsonl',self.google())
+            for i in range(10):
+                v=self.scan(budget=600,file_limit=1)
+                self.assertLessEqual(v['bytes_read'],1113)
+                if v['pending_files']==0:break
+            self.assertEqual((v['pending_files'],v['jev_classifications'],v['google_assistant_records']),(0,1,1))
+            self.assertEqual(v['skipped_records'],1)
+            self.assertEqual(v['status'],'partial')
+
+    def test_normal_reads_only_follow_an_explicitly_enabled_root(self):
+        with patch.object(p,'default_root',return_value=self.root):
+            self.append(self.a,self.google());p.refresh_if_enabled(self.state,self.now)
+            self.assertEqual(p.summary(self.state)['status'],'not_read')
+            self.scan();self.append(self.a,self.jev())
+            p.refresh_if_enabled(self.state,self.now+301)
+            self.assertEqual(p.summary(self.state)['jev_classifications'],0)
+            p.automatic(self.state,True)
+            with patch.object(p,'_inventory',side_effect=AssertionError('unexpected scan')):
+                p.refresh_if_enabled(self.state,self.now+15)
+                p.summary(self.state)
+            p.refresh_if_enabled(self.state,self.now+301)
+            self.assertEqual(p.summary(self.state,now=self.now+301)['jev_classifications'],1)
+            p.automatic(self.state,False)
+            with patch.object(p,'_inventory',side_effect=AssertionError('disabled')):
+                p.refresh_if_enabled(self.state,self.now+700)
+
+    def test_missing_and_different_source_never_become_zero(self):
+        self.append(self.a,self.google());self.scan()
+        other=self.root.parent/'other';other.mkdir()
+        with self.assertRaises(ValueError):p.refresh(other,self.state)
+        self.a.unlink();self.assertEqual(self.scan()['status'],'no_journals')
+        # A known historical observation remains a fact, even after the journal disappears.
+        self.assertEqual(p.summary(self.state)['google_assistant_records'],1)

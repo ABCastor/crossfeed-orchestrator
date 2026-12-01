@@ -165,6 +165,20 @@ Each pool's numbers come from the source you name in the `oracle` field of its `
 
 or `{"available": false, "reason": "not logged in"}`. `window_minutes` lets the router estimate a burn rate; `will_last_to_reset` and `eta_seconds` take precedence when your source computes them. `scripts/oracle-codex-local.py` is a working `command` source for Codex that needs no extra software: it reads the rate-limit records Codex already writes into its own session files.
 
+### Optional: local Pi API activity
+
+The Usage page can show successful direct TypeSafe classifications, successful Jev tool and skill discovery calls, and direct Google assistant responses that reported token use in the last seven days. Discovery counts one call per completed lookup against the configured Jev endpoint, not one per candidate. Local fallbacks and empty candidate lists do not count. These are not Crossfeed jobs, a bill or a provider balance. A missing token counter stays **Unknown**. A partial scan tells you that the counts are a lower bound.
+
+To opt in on the machine that runs Pi, use the same local state directory as your dashboard:
+
+```sh
+STATE_DIR="${FLEET_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/orchestrator}"
+python3 scripts/pi_observations.py --state "$STATE_DIR" \
+  --sessions "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/sessions" --enable-auto
+```
+
+The first command reads a bounded batch. Later dashboard refreshes resume from private cursors. Repeat the command to catch up sooner. Rendering reads only the aggregate cache. To stop automatic reads, use `--disable-auto` instead of `--sessions … --enable-auto`. The cache holds counts, token fields and hashed deduplication keys, not prompts, raw IDs or project paths. Deleted, oversized or unavailable journals can leave gaps.
+
 ### Limits in the menu bar
 
 `fleetctl.py glance` prints one line (the lead pool, every pool at least 80% used, then the full ones) and every pool's limits with their resets, from the same snapshot routing reads. `scripts/menubar-plugin/crossfeed-limits.5m.sh` is a [SwiftBar](https://swiftbar.app) or xbar plugin around it: link it into the plugin folder and it refreshes every five minutes, reading a provider again only when its TTL has passed. `CROSSFEED_GLANCE_LEAD` names the pool always shown (default `claude`); a pool's optional `short_label` shortens its name in the line.
