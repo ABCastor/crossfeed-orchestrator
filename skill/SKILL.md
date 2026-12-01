@@ -50,7 +50,7 @@ pick: fleetctl.py select --role R [--stakes S]
 
 For a native Gemini edit, inspect `scripts/roster.sh list agy` and the current quota/admission evidence first. Prefer the strongest eligible Neon for the task; never treat an unknown cap as a cleared refusal. Use the exact admitted write lane with `scripts/agy-agent.sh --lane LANE --write --sandbox --dir CLEAN_ISOLATED_WORKTREE --prompt TASK` only with an approved sandbox and secret-free checkout. Review the diff outside it. Stop on refusal; never retry the job via Studio or a paid fallback. See [the Antigravity lane](references/lane-antigravity.md).
 
-Browser GPT (including Pro) is separate from Codex. Discover saved browser selectors via `scripts/roster.sh list chatgpt-chat`. `fleetctl.py glance --json --no-refresh` exposes seven-day terminal job counts in `route_usage`; these are not tokens, cash, or provider limits.
+Browser GPT (including Pro) is separate from Codex. For a named browser GPT task use `scripts/chatgpt-agent.sh run --exact --lane SELECTOR --prompt-file BRIEF` so a refused Pro job stops instead of following the general replacement policy. Discover saved browser selectors via `scripts/roster.sh list chatgpt-chat`. `fleetctl.py glance --json --no-refresh` exposes seven-day terminal job counts in `route_usage`; these are not tokens, cash, or provider limits.
 
 ## Pick the mode
 

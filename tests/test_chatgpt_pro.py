@@ -263,6 +263,15 @@ class ProRunnerTests(unittest.TestCase):
                 self.assertAlmostEqual(delta.total_seconds(), expected, delta=10)
                 self.assertEqual(len(set(self.gateway.keys[-2:])), 2)
 
+    def test_exact_lane_never_replaces_prelaunch_or_provider_refusal(self):
+        self.gateway.quota_blocked = ["chatgpt:latest-pro"]
+        self.assertNotEqual(self.run_adapter(extra=("--exact",)).returncode, 0)
+        self.assertEqual(self.gateway.payloads, [])
+        self.gateway.quota_blocked = []
+        self.gateway.mode_by_selector = {"chatgpt:latest-pro": "429"}
+        self.assertNotEqual(self.run_adapter(extra=("--exact",)).returncode, 0)
+        self.assertEqual([r["model"] for r in self.gateway.payloads], ["chatgpt:latest-pro"])
+
     def test_extra_high_failure_uses_high_and_never_medium(self):
         self.gateway.quota_blocked = ["chatgpt:latest-pro"]
         self.gateway.mode_by_selector = {"chatgpt:latest-xhigh": "503"}

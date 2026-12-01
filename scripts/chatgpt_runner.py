@@ -39,6 +39,7 @@ def seconds(value):
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lane", required=True)
+    parser.add_argument("--exact", action="store_true", help="stop if this lane is refused; never try a replacement")
     prompt = parser.add_mutually_exclusive_group()
     prompt.add_argument("--prompt-file", type=Path)
     prompt.add_argument("--prompt")
@@ -95,6 +96,8 @@ def lane_for(args):
     runtime = json.loads((run_identity.state_dir() / "runtime.json").read_text()) if (run_identity.state_dir() / "runtime.json").exists() else {}
     reason = chatgpt_pro.blocked(roster, runtime, lane)
     if reason:
+        if getattr(args, "exact", False):
+            raise Rejected(4, "Exact Pro lane is unavailable; no replacement submitted")
         choices = chatgpt_pro.replacements(roster, runtime, lane)
         if getattr(args, "effort_role", ""):
             choices = [choice for choice in choices if args.effort_role in choice.get("roles", [])]
@@ -438,7 +441,7 @@ def run(args):
                     raise
                 args.pro_downgraded = True
                 status = error.code
-        if status == 0 or interrupted or status in {124, 125, 129, 130, 143}:
+        if args.exact or status == 0 or interrupted or status in {124, 125, 129, 130, 143}:
             return status
         if not args.pro_downgraded and not lane.get("pro_fallback"):
             return status
