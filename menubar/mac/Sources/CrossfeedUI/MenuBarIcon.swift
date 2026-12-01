@@ -26,6 +26,45 @@ public enum MenuBarIcon {
         }
     }
 
+    public static func paint(_ summary: BarSummary, on button: NSStatusBarButton) {
+        let icon = image(for: summary)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        // The menu-bar material can be dark even when the app is light. Give the
+        // compositor one alpha mask for both the mark and the number, not a title
+        // whose attributed-string default ink can be resolved before composition.
+        if icon?.isTemplate != false && !summary.text.isEmpty {
+            let label = NSAttributedString(string: summary.text, attributes: [.font: font, .foregroundColor: NSColor.black])
+            let textSize = label.size()
+            let offset = icon.map { $0.size.width + 4 } ?? 0
+            let size = NSSize(width: ceil(offset + textSize.width), height: ceil(max(icon?.size.height ?? 0, textSize.height)))
+            let mask = NSImage(size: size, flipped: false) { rect in
+                if let icon {
+                    icon.draw(in: NSRect(x: 0, y: (rect.height - icon.size.height) / 2,
+                                         width: icon.size.width, height: icon.size.height))
+                }
+                label.draw(at: NSPoint(x: offset, y: (rect.height - textSize.height) / 2))
+                return true
+            }
+            mask.isTemplate = true
+            mask.accessibilityDescription = summary.tooltip
+            button.title = ""
+            button.imagePosition = .imageOnly
+            button.image = mask
+            button.contentTintColor = summary.deficit ? CF.humanNS : nil
+        } else {
+            // Colour marks keep their colours. A normal title gets AppKit's
+            // status-item ink; the panel's theme never supplies the bar's ink.
+            button.image = icon
+            button.font = font
+            button.title = summary.text
+            button.imagePosition = icon == nil ? .noImage : (summary.text.isEmpty ? .imageOnly : .imageLeft)
+            button.contentTintColor = icon?.isTemplate == true && summary.deficit ? CF.humanNS : nil
+            if summary.deficit && !summary.text.isEmpty {
+                button.attributedTitle = NSAttributedString(string: summary.text, attributes: [.font: font, .foregroundColor: CF.humanNS])
+            }
+        }
+    }
+
     static func tanks(for summary: BarSummary) -> NSImage {
         let image = NSImage(size: size, flipped: false) { rect in
             let ink = NSColor.labelColor

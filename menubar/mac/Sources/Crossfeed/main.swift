@@ -686,15 +686,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             }
             return
         }
-        let icon = MenuBarIcon.image(for: summary)
-        button.image = icon
-        button.imagePosition = icon == nil ? .noImage : .imageLeft
-        // A one-colour logo takes the terracotta of a deficit; the tanks and colour marks carry their own.
-        button.contentTintColor = icon?.isTemplate == true && summary.deficit ? CF.humanNS : nil
-        var attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)]
-        if summary.deficit { attrs[.foregroundColor] = CF.humanNS }
-        let lead = icon == nil ? "" : " "
-        button.attributedTitle = NSAttributedString(string: summary.text.isEmpty ? "" : lead + summary.text, attributes: attrs)
+        MenuBarIcon.paint(summary, on: button)
         // No hover tooltip: a tooltip window can outlive the item's repaint and stay on screen after the menu closes.
         // The sentence stays available to VoiceOver.
         button.toolTip = nil
