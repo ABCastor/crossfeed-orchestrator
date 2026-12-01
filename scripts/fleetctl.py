@@ -6636,11 +6636,15 @@ def build_parser() -> argparse.ArgumentParser:
     secret.add_argument("name", nargs="?", default="openrouter-management")
     secret.add_argument("--ref", default="", help="register a 1Password op:// reference instead of storing a value")
     secret.add_argument("--plaintext", action="store_true", help="allow a mode-600 file when no Keychain or Secret Service exists")
-    studio = sub.add_parser("studio-repo", help="explicit Google AI Studio browser lane for a public repository question")
-    studio.add_argument("--repo", required=True, help="public GitHub owner/repository (fresh anonymous clone)")
+    studio = sub.add_parser("studio-repo", help="explicit read-only Google AI Studio repository question")
+    sources = studio.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--local-repo", type=Path, help="local Git root; only explicitly approved committed blobs are visible")
+    studio.add_argument("--share", action="append", help="authorize one reviewed PATH=BLOB; repeat per file, never include credentials or personal data")
+    studio.add_argument("--expect-model", help="require this exact saved Studio model setting before returning repository content")
+    sources.add_argument("--repo", help="public GitHub owner/repository (fresh anonymous clone)")
     studio.add_argument("--prompt-file", required=True, type=Path)
     studio.add_argument("--run-dir", required=True, type=Path, help="new directory for initial.txt, answer.md and receipt.json")
-    studio.add_argument("--data-class", choices=["public"], required=True, help="classify the complete question and repository")
+    studio.add_argument("--data-class", choices=["public", "code", "private"], required=True, help="classify all shared material")
     studio.add_argument("--gws-config", type=Path, help="existing Drive CLI account config for this Studio profile")
     chatgpt = sub.add_parser("chatgpt", help="refresh saved gateway lanes")
     chatgpt.add_argument("action", choices=["sync"])
@@ -7560,10 +7564,22 @@ def refresh_api_usage(state_dir: Path, roster: dict[str, Any], *, force: bool = 
         pass
 
 
+def route_activity(roster, state_dir, now):
+    try:
+        from scripts.route_usage import project
+    except ImportError:
+        from route_usage import project
+    return project(roster, state_dir, now)
+
+
 def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None,
                    state_dir: Path | None = None, prefs: dict[str, Any] | None = None) -> dict:
     ledger = subscriptions.view(subscriptions.path_for(overlay), roster, overview, state_dir=state_dir)
     payload = menubar_renderer().as_json(overview, lead, subscriptions.tray_summary(ledger))
+    if state_dir:
+        activity = route_activity(roster, state_dir, time.time())
+        if activity["rows"]:
+            payload["route_usage"] = activity
     payload["subscriptions"] = overview.get("subscriptions", [])
     # Enabled plugin tiles ride with the glance, cached per their own refresh_seconds. A broken plugin is
     # one error tile, never a failed reading.

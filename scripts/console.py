@@ -2933,6 +2933,8 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                     now = time.time()
                     panel = _settings_content(overview, console.form_token, panel=True)
                     if url.path == '/usage':
+                        overview = dict(overview, route_usage=fleetctl.route_activity(
+                            overview['_brief_context']['roster'], console.state_dir, now))
                         page = render_usage_page(overview, fleetctl.usage_history.series(console.state_dir, now), now,
                                                  console.form_token, panel)
                     else:

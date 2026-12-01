@@ -44,6 +44,14 @@ pick: fleetctl.py select --role R [--stakes S]
 
 `price` is quota price (lambda): zero for projected surplus, fallback for unknown projections. `brief --verbose` gives limits, resets, plans, pins and effort warnings; `brief --json` gives full data. Console wins over every model name. Report confirmed receipt identity; if unconfirmed, report selected identity as selected. Never name a switched-off model in a command or report.
 
+## Repository work with Gemini and browser GPT
+
+`fleetctl.py studio-repo --help` describes opt-in browser reads. For local/private code, authorize only reviewed committed files with `--local-repo`, repeated `--share PATH=BLOB` and an exact `--expect-model`. Prefer Neon where eligible. A Studio answer may propose a patch, but cannot apply it. Never send secrets, personal data or a workspace archive.
+
+For a native Gemini edit, inspect `scripts/roster.sh list agy` and the current quota/admission evidence first. Prefer the strongest eligible Neon for the task; never treat an unknown cap as a cleared refusal. Use the exact admitted write lane with `scripts/agy-agent.sh --lane LANE --write --sandbox --dir CLEAN_ISOLATED_WORKTREE --prompt TASK` only with an approved sandbox and secret-free checkout. Review the diff outside it. Stop on refusal; never retry the job via Studio or a paid fallback. See [the Antigravity lane](references/lane-antigravity.md).
+
+Browser GPT (including Pro) is separate from Codex. For a named browser GPT task use `scripts/chatgpt-agent.sh run --exact --lane SELECTOR --prompt-file BRIEF` so a refused Pro job stops instead of following the general replacement policy. Discover saved browser selectors via `scripts/roster.sh list chatgpt-chat`. `fleetctl.py glance --json --no-refresh` exposes seven-day terminal job counts in `route_usage`; these are not tokens, cash, or provider limits.
+
 ## Pick the mode
 
 State the inferred mode.

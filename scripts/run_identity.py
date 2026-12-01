@@ -532,8 +532,8 @@ def receipt(record):
             f"exit {record['returncode']}; run {record['run_id']}." + note)
 
 
-def append(record):
-    folder = state_dir()
+def append(record, folder=None):
+    folder = folder or state_dir()
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "runs.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

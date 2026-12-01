@@ -877,6 +877,8 @@ details[open]:not(:is(.quota-explain,.efficient-effort)) > summary:not(:is(.pick
 .us-table :is(th,td):first-child{text-align:left}
 .us-table thead th{color:var(--quiet);font-size:13px;padding-top:0;border-bottom-color:var(--rule-strong)}
 .us-table tbody th{font-weight:500}
+.us-routes thead th:not(:first-child){padding-left:.6rem}
+.us-routes small{margin-left:0;overflow-wrap:anywhere}
 .us-table small{display:block;margin:.15rem 0 0 17px;color:var(--quiet);font-size:12.5px;font-weight:400}
 .us-table td{padding-left:1rem;white-space:nowrap}
 .us-table tfoot :is(th,td){border-bottom:0;font-weight:600;padding-top:.8rem}
