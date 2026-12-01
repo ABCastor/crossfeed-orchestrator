@@ -289,6 +289,8 @@ def route_table(activity):
     body = []
     for r in activity.get('rows', []):
         name = html.escape(r['name'])
+        if r['route'] == 'antigravity':
+            name = 'Antigravity · ' + name
         selector = html.escape(r.get('configured_model') or r['selector'])
         identity = html.escape(r.get('observed_model') or 'unconfirmed')
         counts = ''.join(f'<td>{value if type(value) is int else "Unknown"}</td>' for value in
@@ -297,7 +299,7 @@ def route_table(activity):
     if not body:
         return ''
     return ('<section class="us-cost"><h2>Jobs by route · 7 days</h2><p class="us-basis">Recorded terminal jobs, not '
-            'spend or remaining allowance. Refusals count explicit quota responses only.</p><table class="us-table">'
+            'spend or remaining allowance. Refusals count explicit quota responses only.</p><table class="us-table us-routes">'
             '<thead><tr><th>Route</th><th>Jobs</th><th>Completed</th><th>Refused</th></tr></thead><tbody>'
             + ''.join(body) + '</tbody></table></section>')
 
