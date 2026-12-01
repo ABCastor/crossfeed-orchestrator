@@ -132,6 +132,7 @@ public struct Pool: Decodable, Equatable {
     /// fleetctl sends null, a string, or an object with a `reason`; only the words survive.
     public var gaugeError: String?
     public var staleAgeS: Double?
+    public var readingSource: String?
     /// Today's tokens and the last 14 days, from the saved usage-cost caches. Nil when nothing was read.
     public var tokens: TokenSeries?
     /// Limit resets held: Claude's carry a `key` the menu can use.
@@ -153,12 +154,13 @@ public struct Pool: Decodable, Equatable {
         case levelControl = "level_control", models, archivedModels = "archived"
         case credits, statusURL = "status_url", usageCost = "usage_cost", perModel = "per_model"
         case incident, billing, modelQuota = "model_quota", tokens, limitResets = "limit_resets", api
-        case resetCapacityPercent = "reset_capacity_percent"
+        case resetCapacityPercent = "reset_capacity_percent", readingSource = "reading_source"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         pool = try c.decode(String.self, forKey: .pool)
+        readingSource = try? c.decodeIfPresent(String.self, forKey: .readingSource)
         subscription = try? c.decodeIfPresent(String.self, forKey: .subscription)
         name = (try? c.decode(String.self, forKey: .name)) ?? pool
         label = try? c.decodeIfPresent(String.self, forKey: .label)
@@ -320,7 +322,23 @@ public struct GlanceNotice: Decodable, Equatable {
     }
 }
 
+public struct RouteUsage: Decodable, Equatable {
+    public struct Row: Decodable, Equatable, Identifiable {
+        public var route: String
+        public var selector: String
+        public var name: String
+        public var jobs: Int?
+        public var completed: Int?
+        public var refused: Int?
+        public var id: String { route + ":" + selector }
+    }
+    public var rows: [Row]
+    public var periodDays: Int
+    enum CodingKeys: String, CodingKey { case rows, periodDays = "period_days" }
+}
+
 public struct Glance: Decodable, Equatable {
+    public var routeUsage: RouteUsage?
     public var schema: Int
     public var title: String
     public var pools: [Pool]
@@ -334,10 +352,11 @@ public struct Glance: Decodable, Equatable {
     /// that is used up the resets held and the credits left. Empty when the reading has none.
     public var notices: [GlanceNotice]
 
-    enum CodingKeys: String, CodingKey { case schema, title, pools, subscriptions, readings, spend = "subscription_spend", plugins, notices }
+    enum CodingKeys: String, CodingKey { case schema, title, pools, subscriptions, readings, spend = "subscription_spend", plugins, notices, routeUsage = "route_usage" }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        routeUsage = try? c.decodeIfPresent(RouteUsage.self, forKey: .routeUsage)
         schema = try c.decode(Int.self, forKey: .schema)
         guard schema == 1 else { throw GlanceError.unsupportedSchema(schema) }
         title = (try? c.decode(String.self, forKey: .title)) ?? ""

@@ -126,7 +126,7 @@ public struct PanelPrefs: Equatable {
     public static let apiTiles = ["spend", "balance", "models", "activity", "status", "links"]
     /// Overview's status tile is not in the default list: it appears by itself while a provider reports an incident,
     /// and the operator can pin it (then it stays, saying "No incidents").
-    public static let overviewTiles = ["alert", "providers", "subscriptions", "tokens", "links"]
+    public static let overviewTiles = ["alert", "providers", "subscriptions", "tokens", "routes", "links"]
     /// Tiles that sit two to a row when next to each other.
     public static let halfTiles: Set<String> = ["tokens", "policy", "credits", "balance", "activity"]
     public static let refreshChoices = [0, 1, 5, 15]

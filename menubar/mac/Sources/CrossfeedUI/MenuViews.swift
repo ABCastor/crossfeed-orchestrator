@@ -412,6 +412,7 @@ struct OverviewPageView: View {
         var ids = [TileID.alert, TileID.providers, TileID.links] + pluginIDs(presenter)
         if page.subscriptions != nil { ids.append(TileID.subscriptions) }
         if page.tokens != nil { ids.append(TileID.tokens) }
+        if presenter.glance.routeUsage?.rows.isEmpty == false { ids.append("routes") }
         // The status tile is there while a provider reports something; pinned by the operator it stays.
         if !page.incidents.isEmpty || state.panel.tiles[Presenter.overviewID]?.contains(TileID.status) == true { ids.append(TileID.status) }
         return ids
@@ -428,6 +429,8 @@ struct OverviewPageView: View {
                 return TileItem(id: id, content: AnyView(ProviderCardTile(card: card, state: state)))
             }
             switch id {
+            case "routes":
+                return presenter.glance.routeUsage.map { TileItem(id: id, link: .usage(nil), content: AnyView(RouteActivityTile(usage: $0))) }
             case TileID.subscriptions:
                 return page.subscriptions.map { TileItem(id: id, link: .console, content: AnyView(SubscriptionsTile(model: $0))) }
             case TileID.tokens:

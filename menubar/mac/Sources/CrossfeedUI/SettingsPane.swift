@@ -339,6 +339,7 @@ struct TilesEditor: View {
         let builtIns: [String] = {
             if tab == Presenter.overviewID {
                 return [TileID.alert, TileID.providers, TileID.links, TileID.status]
+                    + (presenter?.glance.routeUsage?.rows.isEmpty == false ? ["routes"] : [])
                     + (overview?.subscriptions != nil ? [TileID.subscriptions] : []) + (overview?.tokens != nil ? [TileID.tokens] : [])
             }
             return presenter?.providerPage(for: tab, show: state.panel.show)?.available ?? PanelPrefs.providerTiles

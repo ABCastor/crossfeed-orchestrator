@@ -253,13 +253,22 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
     var forcedTab: String?
     var quitMonitor: Any?
 
-    /// The reading interval is the operator's choice (Settings, General: Off, 1, 5 or 15 minutes); the 20 s timer only moves countdowns.
+    /// While a directly metered plan is full, check for an early provider reset.
+    /// Off still means off. The reader applies its own failure backoff.
     func scheduleReload() {
+        let minutes = state.panel.refreshEveryMinutes
+        let waiting = glance?.pools.contains { p in
+            (p.readingSource == "claude-oauth-usage" || p.readingSource == "antigravity-oauth-usage")
+                && p.level != "off" && p.limits.contains { $0.kind == "window" && ($0.usedPercent ?? 0) >= 100 }
+        } ?? false
+        let seconds = TimeInterval(minutes > 0 && waiting ? min(30, minutes * 60) : minutes * 60)
+        if let timer = reloadTimer, timer.timeInterval == seconds { return }
         reloadTimer?.invalidate()
         reloadTimer = nil
-        let minutes = state.panel.refreshEveryMinutes
-        guard minutes > 0 else { return }
-        reloadTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(minutes * 60), repeats: true) { [weak self] _ in self?.reload(refresh: true) }
+        guard seconds > 0, !config.selftest, config.fixture.isEmpty else { return }
+        let timer = Timer(timeInterval: seconds, repeats: true) { [weak self] _ in self?.reload(refresh: true) }
+        RunLoop.main.add(timer, forMode: .common)
+        reloadTimer = timer
     }
 
     // MARK: panel.json choices the app acts on
@@ -552,6 +561,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         switch result {
         case .success(let data):
             glance = data
+            scheduleReload()
             loadedAt = Date()
             state.failure = nil
             let presenter = Presenter(glance: data, loadedAt: loadedAt, now: loadedAt, resetClock: state.prefs.reset == .clock)

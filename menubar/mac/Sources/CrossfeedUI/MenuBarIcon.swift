@@ -29,9 +29,8 @@ public enum MenuBarIcon {
     public static func paint(_ summary: BarSummary, on button: NSStatusBarButton) {
         let icon = image(for: summary)
         let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        // The menu-bar material can be dark even when the app is light. Give the
-        // compositor one alpha mask for both the mark and the number, not a title
-        // whose attributed-string default ink can be resolved before composition.
+        // Lay out the monochrome mark and number together so they cannot end
+        // up with different ink when the host changes the selection material.
         if icon?.isTemplate != false && !summary.text.isEmpty {
             let label = NSAttributedString(string: summary.text, attributes: [.font: font, .foregroundColor: NSColor.black])
             let textSize = label.size()
@@ -45,12 +44,27 @@ public enum MenuBarIcon {
                 label.draw(at: NSPoint(x: offset, y: (rect.height - textSize.height) / 2))
                 return true
             }
-            mask.isTemplate = true
-            mask.accessibilityDescription = summary.tooltip
+            // MenuBarAgent may draw even a template black over its dark
+            // selected material. Own BOTH the ink and its immediate backing.
+            let ink = NSImage(size: size, flipped: false) { area in
+                mask.draw(in: area)
+                (summary.deficit ? NSColor(srgbRed: 1, green: 0.70, blue: 0.50, alpha: 1) : .white).setFill()
+                area.fill(using: .sourceIn)
+                return true
+            }
+            let padded = NSSize(width: size.width + 8, height: size.height + 2)
+            let result = NSImage(size: padded, flipped: false) { rect in
+                NSColor(srgbRed: 0.13, green: 0.13, blue: 0.13, alpha: 1).setFill()
+                NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+                ink.draw(in: NSRect(origin: NSPoint(x: 4, y: 1), size: size))
+                return true
+            }
+            result.isTemplate = false
+            result.accessibilityDescription = summary.tooltip
             button.title = ""
             button.imagePosition = .imageOnly
-            button.image = mask
-            button.contentTintColor = summary.deficit ? CF.humanNS : nil
+            button.image = result
+            button.contentTintColor = nil
         } else {
             // Colour marks keep their colours. A normal title gets AppKit's
             // status-item ink; the panel's theme never supplies the bar's ink.

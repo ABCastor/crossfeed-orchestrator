@@ -481,6 +481,24 @@ struct ProviderCardTile: View {
     }
 }
 
+struct RouteActivityTile: View {
+    let usage: RouteUsage
+
+    var body: some View {
+        TileChrome {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Recorded jobs · \(usage.periodDays) days").font(CF.face(13, .semibold))
+                ForEach(usage.rows) { row in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(row.name).font(CF.face(12)).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(row.jobs.map { String($0) } ?? "Not read").font(CF.face(12)).monospacedDigit()
+                    }.accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+}
+
 struct SubscriptionsTile: View {
     let model: SubscriptionsModel
 
