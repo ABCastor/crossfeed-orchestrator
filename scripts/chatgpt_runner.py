@@ -441,7 +441,7 @@ def run(args):
                     raise
                 args.pro_downgraded = True
                 status = error.code
-        if args.exact or status == 0 or interrupted or status in {124, 125, 129, 130, 143}:
+        if getattr(args, "exact", False) or status == 0 or interrupted or status in {124, 125, 129, 130, 143}:
             return status
         if not args.pro_downgraded and not lane.get("pro_fallback"):
             return status
