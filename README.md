@@ -87,6 +87,8 @@ crossfeed menubar
 
 On macOS this installs the menu bar app from the latest [GitHub release](https://github.com/ABCastor/crossfeed-orchestrator/releases) after checking that Apple notarised it. On Linux it installs the tray after checking the release's SHA-256 sums. While no release carries a build, it prints the steps to build one from source (Swift on macOS, Go on Linux). The console also serves a narrow panel at `/panel` that works on a phone. [Menu bar and tray details](docs/CROSSFEED-TRAY.md).
 
+[Open the full dashboard on your phone](docs/REMOTE-CONSOLE.md) over your own private Tailscale network, or use Cloudflare Access if you prefer a browser-only login.
+
 ## Limits
 
 - **Windows is not supported.** Linux runs the core and the tests; the tray has not been run in a real desktop panel. See [Linux](docs/LINUX.md).

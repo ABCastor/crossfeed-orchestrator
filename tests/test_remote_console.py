@@ -4,6 +4,8 @@ import http.client
 import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -32,7 +34,7 @@ class RemoteDashboardTests(unittest.TestCase):
         overlay.write_text(json.dumps(base_overlay()))
         self.app = remote.RemoteConsole(overlay, root, 0, ORIGIN,
                                         lambda h: h.get_all("Cf-Access-Jwt-Assertion", []) == ["test-operator"])
-        self.server = remote.console._Server(("127.0.0.1", 0), remote.handler(self.app))
+        self.server = remote.LoopbackServer(("127.0.0.1", 0), remote.handler(self.app))
         stack.callback(self.server.server_close)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         stack.callback(self.server.shutdown)
@@ -71,6 +73,52 @@ class RemoteDashboardTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/login", signed=False)[0], 404)
         for path in ("/", "/panel.json", "/static/console.css"):
             self.assertEqual(self.request("GET", path, signed=False)[0], 401)
+
+
+    def test_serve_owner_can_open_dashboard_and_no_other_login_can_read_or_write(self):
+        self.app.identity = remote.ServeIdentity("you@example.com")
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=8)
+        self.addCleanup(conn.close)
+
+        def request(method, path, headers):
+            conn.request(method, path, headers={"Host": HOST, "Origin": ORIGIN, **headers})
+            response = conn.getresponse()
+            return response.status, response.read()
+
+        owner = {"Tailscale-User-Login": "you@example.com"}
+        status, page = request("GET", "/", owner)
+        self.assertEqual(status, 200)
+        self.assertIn(b'/level', page)
+        self.assertEqual(request("GET", "/", dict(owner, Host="localhost"))[0], 421)
+        for headers in ({}, {"Tailscale-User-Login": "other@example.com"},
+                        {"Cf-Access-Jwt-Assertion": "test-operator"}):
+            self.assertEqual(request("GET", "/", headers)[0], 401)
+            self.assertEqual(request("GET", "/static/console.css", headers)[0], 401)
+            self.assertEqual(request("POST", "/level", headers)[0], 401)
+        self.assertFalse(self.server.verify_request(None, ("192.0.2.1", 12345)))
+
+
+class ServeConfigTests(unittest.TestCase):
+    def test_ambiguous_owner_headers_are_rejected(self):
+        identity = remote.ServeIdentity("you@example.com")
+        headers = Message()
+        headers["Tailscale-User-Login"] = "you@example.com"
+        headers["Tailscale-User-Login"] = "you@example.com"
+        self.assertFalse(identity(headers))
+        with self.assertRaises(ValueError):
+            remote.ServeIdentity("*")
+
+    def test_cli_delegates_to_remote_and_refuses_mixed_modes_or_unsafe_ports(self):
+        cli = Path(__file__).resolve().parents[1] / "scripts/crossfeed_cli.py"
+        cmd = [sys.executable, str(cli), "remote"]
+        help_text = subprocess.check_output(cmd + ["--help"], text=True, timeout=10)
+        self.assertIn("--tailscale", help_text)
+        for options in (("--tailscale", "--team", "test"), ("--tailscale", "--audience", "abc"),
+                        ("--team", "test"), ("--tailscale", "--port", "8768"),
+                        ("--tailscale", "--port", "18768")):
+            result = subprocess.run(cmd + ["--origin", ORIGIN, "--owner", "you@example.com", *options],
+                                    capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 2, result.stderr)
 
 
 class SignedIdentityTests(unittest.TestCase):

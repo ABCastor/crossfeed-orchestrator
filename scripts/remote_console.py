@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The normal operator dashboard behind Cloudflare Access; never a public listener."""
+"""The normal operator dashboard behind Tailscale Serve or Cloudflare Access; never a public listener."""
 from __future__ import annotations
 
 import argparse
@@ -48,6 +48,22 @@ class AccessIdentity:
             return False
 
 
+class ServeIdentity:
+    """Serve removes client-supplied identity headers before adding its own."""
+    def __init__(self, owner):
+        if not re.fullmatch(r"[^\s,@]+@[^\s,@]+", owner):
+            raise ValueError("Supply the exact Tailscale operator login email.")
+        self.owner = owner
+
+    def __call__(self, headers):
+        return headers.get_all("Tailscale-User-Login", []) == [self.owner]
+
+
+class LoopbackServer(console._Server):
+    def verify_request(self, request, client_address):
+        return client_address[0] == "127.0.0.1"
+
+
 class RemoteConsole(console.Console):
     def __init__(self, overlay, state, port, origin, identity):
         self.hostname = https_host(origin)
@@ -93,17 +109,24 @@ def handler(app):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin", required=True)
-    parser.add_argument("--team", required=True)
-    parser.add_argument("--audience", required=True)
+    provider = parser.add_mutually_exclusive_group(required=True)
+    provider.add_argument("--team", help="Cloudflare Access team slug")
+    provider.add_argument("--tailscale", action="store_true", help="trust only a dedicated local Serve proxy")
+    parser.add_argument("--audience", help="Cloudflare Access application audience tag")
     parser.add_argument("--owner", required=True)
-    parser.add_argument("--port", type=int, default=18768)
+    parser.add_argument("--port", type=int, help="default: 18768 for Cloudflare, 18769 for Tailscale")
     parser.add_argument("--overlay", type=Path, default=console.fleetctl.DEFAULT_OVERLAY)
     parser.add_argument("--state-dir", type=Path, default=console.fleetctl.DEFAULT_STATE_DIR)
     args = parser.parse_args()
-    app = RemoteConsole(args.overlay.expanduser(), args.state_dir.expanduser(), args.port, args.origin,
-                        AccessIdentity(args.team, args.audience, args.owner))
+    if bool(args.team) != (args.audience is not None):
+        parser.error("--audience is required with --team and not valid with --tailscale")
+    port = args.port if args.port is not None else (18769 if args.tailscale else 18768)
+    if port == 8768 or (args.tailscale and port == 18768):
+        parser.error("Use a dedicated remote port, not the desktop or Cloudflare listener's port.")
+    identity = ServeIdentity(args.owner) if args.tailscale else AccessIdentity(args.team, args.audience, args.owner)
+    app = RemoteConsole(args.overlay.expanduser(), args.state_dir.expanduser(), port, args.origin, identity)
     # No port fallback: a connector must reach exactly the service it was configured for.
-    with console._Server(("127.0.0.1", args.port), handler(app)) as server:
+    with LoopbackServer(("127.0.0.1", port), handler(app)) as server:
         server.serve_forever()
 
 
