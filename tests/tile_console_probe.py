@@ -16,8 +16,19 @@ def check(browser, engine, width, height, theme, shots):
         page = ctx.new_page()
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.set_default_timeout(6500)
+        def open_providers(navigate):
+            # networkidle can precede the dashboard's delayed first refresh. A reload
+            # then cancels its request in WebKit. Verify the real snapshot first.
+            with page.expect_response(ORIGIN + '/snapshot') as seen:
+                navigate()
+            response = seen.value
+            assert response.ok and response.finished() is None, response.status
+
         for path in ('/usage', '/settings', '/benchmarks', '/'):
-            page.goto(ORIGIN + path, wait_until='networkidle')
+            if path == '/':
+                open_providers(lambda: page.goto(ORIGIN + path, wait_until='networkidle'))
+            else:
+                page.goto(ORIGIN + path, wait_until='networkidle')
             tiles = page.locator('.board-tile:visible')
             assert tiles.count() >= 2, (path, errors)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1'), path
@@ -47,7 +58,7 @@ def check(browser, engine, width, height, theme, shots):
         assert tiles.nth(1).get_attribute('data-tile') == first, 'drag did not reorder'
         tiles.nth(1).locator('.tile-toggle').click()
         page.get_by_role('button', name='Done arranging').click()
-        page.reload(wait_until='networkidle')
+        open_providers(lambda: page.reload(wait_until='networkidle'))
         tile = page.locator(f'[data-tile="{first}"]')
         assert not tile.is_visible()
         page.get_by_role('button', name='Arrange tiles').click()
@@ -60,7 +71,7 @@ def check(browser, engine, width, height, theme, shots):
         level = page.locator('form[action="/level"]:has(input[value="claude"]) button[value="high"]').first
         (level.tap if width < 500 else level.click)()
         page.wait_for_function('document.querySelector(\'form[action="/level"]:has(input[value="claude"]) button[value="high"][aria-checked="true"]\')')
-        page.reload(wait_until='networkidle')
+        open_providers(lambda: page.reload(wait_until='networkidle'))
         assert level.get_attribute('aria-checked') == 'true' and any(p == '/level' and s in (200,303) for p,s in posts)
         assert not errors, errors
         print(f'{engine} {width}x{height} {theme}: four boards, drag, remove/add, expand, persisted layout and setting OK', flush=True)
