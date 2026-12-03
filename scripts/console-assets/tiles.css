@@ -19,6 +19,7 @@
 .tile-edit,.board-tile[hidden],.tile-hint[hidden],.tile-empty[hidden],.editing .board-tile>:not(.tile-edit){display:none}
 .tile-grid.focused{grid-template-columns:minmax(0,1fr)}.focused>.board-tile{min-height:65vh}
 .editing .board-tile{padding:.35rem .65rem}.editing .tile-edit{display:flex;min-height:60px}.tile-edit strong{flex:1;min-width:0}.tile-grip{cursor:grab;touch-action:none;font-size:22px}.tile-step{font-size:19px}.tile-step:disabled{opacity:.35}.tile-toggle{min-width:5rem}.removed{border-style:dashed;background:var(--paper)}.lifted{opacity:.65}.landing{outline:2px solid var(--ink);outline-offset:1px}
+.board-tile .us-table thead th{overflow-wrap:normal;word-break:normal}
 .tile-hint,.tile-empty{color:var(--quiet);font-size:14px}
 @media(max-width:760px){
  .tile-grid,.tile-grid.wb-wallet{grid-template-columns:minmax(0,1fr)}
@@ -32,9 +33,9 @@
  .board-tile .us-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
  .board-tile .us-table,.board-tile .us-table :is(tbody,tfoot){display:block;width:100%}
  .board-tile .us-table tr{display:flex;flex-wrap:wrap;gap:.45rem;padding:.7rem 0;border-top:1px solid var(--rule)}
- .board-tile .us-table :is(td,th){border:0;padding:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+ .board-tile .us-table :is(td,th){border:0;padding:0;text-align:left;white-space:normal}
  .board-tile .us-table th{flex:1 0 100%}.board-tile .us-table td{flex:1 1 4rem;min-width:0}
- .board-tile .us-table td::before{content:attr(data-column);display:block;font:400 12px/1.5 var(--face);color:var(--quiet)}
+ .board-tile .us-table td::before{overflow-wrap:normal;word-break:normal;content:attr(data-column);display:block;font:400 12px/1.5 var(--face);color:var(--quiet)}
  .board-tile .us-table small{margin-left:0}.board-tile .us-cell{justify-content:start}.board-tile .us-cell .num{text-align:left;min-width:0}
  .board-tile .connect-tools,.board-tile .us-grid{grid-template-columns:minmax(0,1fr)}
 }

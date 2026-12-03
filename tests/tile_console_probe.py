@@ -27,6 +27,17 @@ def check(browser, engine, width, height, theme, shots):
                 small = page.locator('main :is(a,button,select,summary,input:not([type=hidden])):visible, .mast :is(a,button):visible').evaluate_all('''nodes=>nodes.flatMap(n=>{
                     const r=n.getBoundingClientRect();return r.width<43.99||r.height<43.99?[[n.tagName,n.className,Math.round(r.width),Math.round(r.height)]]:[];})''')
                 assert not small, (path, small[:12])
+            if path == '/usage' and width >= 761:
+                broken = page.locator('.us-table thead th').evaluate_all(r'''headers => headers.flatMap(th => {
+                    const node = th.firstChild;
+                    if (node?.nodeType !== Node.TEXT_NODE) return [];
+                    return Array.from(node.textContent.matchAll(/\S+/g)).flatMap(m => {
+                        const range = document.createRange(); range.setStart(node,m.index);
+                        range.setEnd(node,m.index+m[0].length);
+                        return range.getClientRects().length > 1 ? [m[0]] : [];
+                    });
+                })''')
+                assert not broken, ('split header words', broken)
             if shots:
                 page.screenshot(path=str(shots / f'{engine}-{width}-{theme}-{path.strip("/") or "providers"}.png'))
         page.get_by_role('button', name='Arrange tiles').click()

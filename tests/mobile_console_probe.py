@@ -30,25 +30,28 @@ def relay_console(ctx, fixture, posts):
     ctx.route("**/*", relay)
 
 
-def main():
+def main(engine='webkit', viewport=None):
     fixture = RemoteDashboardTests()
     try:
         with sync_playwright() as pw:
-            browser = pw.webkit.launch()
+            browser = getattr(pw, engine).launch()
             fixture.setUp()  # only the console sees the temporary HOME, not browser discovery
-            ctx = browser.new_context(**pw.devices["iPhone 14"])
+            device = dict(pw.devices["iPhone 14"]) if not viewport or viewport[0] < 500 else {}
+            if viewport:
+                device['viewport'] = dict(zip(('width', 'height'), viewport))
+            ctx = browser.new_context(**device)
             posts = []
             relay_console(ctx, fixture, posts)
             page = ctx.new_page()
             page.goto(ORIGIN, wait_until="networkidle")
             level = page.locator('form[action="/level"]:has(input[value="claude"]) button[value="high"]').first
-            level.tap(timeout=5000)
+            (level.tap if device.get('has_touch') else level.click)(timeout=5000)
             page.wait_for_function("""() => document.querySelector('form[action="/level"]:has(input[value="claude"]) button[value="high"][aria-checked="true"]') !== null""")
             page.reload(wait_until="networkidle")
             assert level.get_attribute("aria-checked") == "true", "changed level did not survive reload"
             assert ("/level",200) in posts or ("/level",303) in posts, posts
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "horizontal overflow"
-            print("Mobile WebKit: dashboard opened; tap saved fixture policy; reload retained it; no page overflow.")
+            print(f"{engine} {page.viewport_size}: dashboard opened; fixture policy saved; reload retained it; no page overflow.")
             ctx.close()
             browser.close()
     finally:
@@ -56,4 +59,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--engine', choices=('webkit', 'chromium'), default='webkit')
+    parser.add_argument('--viewport', type=int, nargs=2, metavar=('WIDTH', 'HEIGHT'))
+    args = parser.parse_args()
+    main(args.engine, args.viewport)
