@@ -488,6 +488,7 @@ h1{margin-top:calc(17px + var(--line-w))}
     gap:0;margin:0;padding:4px env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     background:var(--paper);border-top:2px solid var(--machine);isolation:isolate}
   .mast .nav a{display:grid;place-items:center;min-height:44px;min-width:44px;margin:0;padding:0}
+  .mast .nav a,.mast .phone-settings{font-size:13px;letter-spacing:-.01em;white-space:nowrap}
   .mast{--rail:calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right));--stop:.1}
   .mast:has(.nav a:nth-child(2)[aria-current]){--stop:.3}
   .mast:has(.nav a:nth-child(3)[aria-current]){--stop:.5}
@@ -501,7 +502,7 @@ h1{margin-top:calc(17px + var(--line-w))}
   .mast .phone-settings{display:grid;place-items:center;position:fixed;z-index:31;
     right:env(safe-area-inset-right);bottom:env(safe-area-inset-bottom);min-height:44px;
     width:calc((100% - env(safe-area-inset-left) - env(safe-area-inset-right)) / 5);
-    font:400 14px/1 var(--face);color:var(--tab)}
+    font:400 13px/1 var(--face);color:var(--tab)}
   .mast .phone-settings[aria-current]{color:var(--ink);font-weight:700;text-decoration:underline;text-decoration-color:var(--between);text-underline-offset:6px}
   .mast::before{display:none}
   .mast:has(>.here)::after{background-image:none}
