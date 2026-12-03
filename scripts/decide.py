@@ -16,6 +16,8 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
+from http.client import HTTPException
 import subprocess
 import sys
 import tempfile
@@ -85,7 +87,30 @@ def parse(text, choices):
 def decide(kind, fields, *, lane=DEFAULT_LANE, data_class='private', fleetctl=None, timeout=300,
            entitled_only=False):
     """Return {'answer', 'confidence', 'reason', 'lane', 'latency_s'} or None (no opinion)."""
-    choices, _ = KINDS[kind]
+    choices, policy = KINDS[kind]
+    # BR-DECIDE-001: don't override explicit worker choices or retry after a decision send.
+    if kind == 'done' and lane == DEFAULT_LANE and not fleetctl and not entitled_only:
+        try:
+            from crossfeed_decisions.engine import config, run
+            from crossfeed_decisions.roster import select
+        except ModuleNotFoundError as exc:
+            if exc.name != 'crossfeed_decisions':
+                raise
+        else:
+            req = dict(task=kind, kind='choice', state={'crit': fields.get('Acceptance criterion'),
+                       'report': fields.get('Worker report')}, instructions=policy,
+                       criteria={k:k for k in choices}, data_class=data_class)
+            try:
+                overlay = config()
+                select(req, overlay.get('decisions', {}))
+            except (ValueError, OSError):
+                pass  # No eligible installed module: keep the original chat path.
+            else:
+                try:
+                    v = run(req, overlay=overlay)
+                    return {**v, 'confidence': None, 'reason': 'Typed decision; see decision ledger.'}
+                except (ValueError, OSError, KeyError, TypeError, sqlite3.Error, HTTPException, subprocess.SubprocessError):
+                    return None
     fleetctl = fleetctl or str(Path(__file__).resolve().with_name('fleetctl.py'))
     with tempfile.TemporaryDirectory(prefix='decide-') as tmp:
         work = Path(tmp, 'work')

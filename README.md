@@ -106,6 +106,8 @@ The suite uses fake CLIs and synthetic data, on Linux and macOS in CI. It does n
 
 ## Documentation
 
+[Optional decision models](docs/DECISIONS.md): short typed judgments with a separate hosted-model roster and spend ledger. No local models or always-on server.
+
 - [Usage guide](docs/USAGE.md): routing, wrappers, parallel jobs, providers and quota sources.
 - [Selector](docs/SELECTOR.md), [thinking levels](docs/EFFORT.md) and [adapter contracts](docs/ADAPTERS.md).
 - [Agent skill](skill/SKILL.md) and [skill installation](docs/SKILL-INSTALL.md).

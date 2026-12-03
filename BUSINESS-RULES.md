@@ -455,3 +455,14 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - Authority: operator request for all supported browser modes and both Gemini surfaces in the tracker and menu.
 - implemented-by: `scripts/route_usage.py:project` · `scripts/fleetctl.py:glance_payload` · `scripts/usage_page.py:route_table`.
 - tested-by: `tests/test_route_usage.py:Routes`.
+
+## BR-DECIDE-001 — Native hosted decisions are optional [DECIDED 2026-12-03 · owner]
+- RULE: Core works without the separately installed module; no local model and no daemon. Only use a decision lane for a task when labelled evidence meets that task’s baseline. The explicit paid controls and public-only free rule still apply.
+- Authority: operator chose a modular, optional native class and explicitly excluded local models, 3 Dec.
+- implemented-by: `scripts/crossfeed_cli.py:main`, `scripts/decide.py:decide`, `modules/decide/crossfeed_decisions/roster.py:select`.
+- tested-by: `tests/test_business_decisions.py:DecisionTests.test_optional_cli_and_stdio_eof`, `test_quality_privacy_and_positive_control`, `test_paid_explicit_and_free_public_only`.
+
+## BR-DECIDE-002 — Go decision share [PROPOSED 2026-12-03 by lead · not owner-approved policy]
+- Proposal: for an explicitly enabled Go decision lane, default to at most 10% of the monthly decision-only plan allowance, configurable by the operator. Count unresolved reservations; do not allow Extra Usage. No lane is enabled by this proposal.
+- implemented-by: `modules/decide/crossfeed_decisions/engine.py:reserve` (conservative trailing 31 days).
+- tested-by: `tests/test_business_decisions.py:DecisionTests.test_ambiguous_holds_cannot_overspend` and `test_extra_usage_freezes`.

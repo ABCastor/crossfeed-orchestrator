@@ -427,6 +427,7 @@ and sends every agent job to a plan that has room.
   brief      each plan's room, reset and price, in one table
   select     choose a plan, model and thinking level for a role (--role implementation --json)
   dispatch   choose and run a worker (see docs/USAGE.md)
+  decide     run a typed judgment (requires optional crossfeed-decisions module)
   studio-repo  ask Google AI Studio about a public or explicitly scoped local repository (opt-in, read-only)
   console    open the local console (--no-open prints the link instead)
   menubar    install the macOS menu bar app or the Linux tray
@@ -445,6 +446,16 @@ def main(argv: list[str] | None = None) -> int:
     if argv[0] in ("--version", "-V", "version"):
         print(version())
         return 0
+    if argv[0] == "decide":
+        # BR-DECIDE-001: core has no decision-module dependency.
+        try:
+            from crossfeed_decisions.cli import main as decision_main
+        except ModuleNotFoundError as exc:
+            if exc.name != "crossfeed_decisions":
+                raise
+            print("Optional decision module not installed. See docs/DECISIONS.md.", file=sys.stderr)
+            return 3
+        return decision_main(argv[1:])
     if argv[0] == "setup":
         parser = argparse.ArgumentParser(prog="crossfeed setup",
                                          description="Install Crossfeed, its agent skill and the crossfeed command.")
