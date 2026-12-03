@@ -1,0 +1,39 @@
+/* The board uses Crossfeed's paper, surface, ink and masthead in either theme. */
+.tile-page .wrap{max-width:76rem}
+@media (min-width:1001px){html.tile-page{--gut:max(1.25rem,calc((100% - 73.5rem)/2))}}
+.tile-page.dashboard main:has(#compare),.tile-page main :is(.settings,.us,.bench-page){max-width:none}
+.board-toolbar,.tile-bar,.tile-edit{display:flex;align-items:center;gap:.75rem}
+.board-toolbar{margin:1.75rem 0 1rem;flex-wrap:wrap}
+.board-heading{margin-right:auto}.board-heading h1{font:600 clamp(1.85rem,3.8vw,3rem)/1.08 var(--read);letter-spacing:-.03em;margin:.35rem 0 0}
+.board-toolbar .quota-reading{margin:0}.board-toolbar .quota-reading .stamp{margin:0}
+.board-toolbar .board-link,.board-arrange,.tile-step,.tile-toggle,.tile-focus,.tile-grip{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;color:var(--ink);font:500 14px/1.2 var(--face);background:none;border:0;border-radius:6px;cursor:pointer}
+.board-arrange,.tile-toggle{padding:0 .9rem;border:1px solid var(--rule-strong)}
+.board-arrange[aria-pressed=true]{color:var(--paper);background:var(--ink)}
+.tile-label{font:500 11px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--quiet)}
+.tile-grid,.tile-grid.wb-wallet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:14px;margin:0}
+.board-tile{min-width:0;background:var(--surface);border:1px solid var(--rule);border-radius:12px;padding:0 clamp(14px,1.8vw,24px) 18px;overflow-wrap:anywhere;scroll-margin-top:1rem}
+.tile-bar{justify-content:space-between;border-bottom:1px solid var(--rule);margin:0 0 .9rem}.tile-focus{color:var(--quiet);font-size:13px}.tile-focus:hover{color:var(--ink)}.us .board-tile{margin-top:0}
+.board-tile>.wb-ticket.pool{display:block;border:0;margin:0;padding:0;background:none}.board-tile>.wb-ticket .wb-head{margin:0}.board-tile .wb-ticket .wb-head h2{color:var(--ink)}
+.tile-page.dashboard .board-tile>#compare,.board-tile>.connect,.board-tile>.agents,.board-tile>.setting-row,.board-tile>.us-cost,.board-tile>.us-allow,.board-tile>.wb-archived,.board-tile>.wb-more{border:0;margin:0;padding:0;max-width:none}
+.board-tile>.wb .wb-head h1{font-size:1.45rem}.board-tile .wb-head{flex-wrap:wrap}.board-tile :is(pre,input,select){max-width:100%}.board-tile pre{overflow:auto}
+.tile-edit,.board-tile[hidden],.tile-hint[hidden],.tile-empty[hidden],.editing .board-tile>:not(.tile-edit){display:none}
+.tile-grid.focused{grid-template-columns:minmax(0,1fr)}.focused>.board-tile{min-height:65vh}
+.editing .board-tile{padding:.35rem .65rem}.editing .tile-edit{display:flex;min-height:60px}.tile-edit strong{flex:1;min-width:0}.tile-grip{cursor:grab;touch-action:none;font-size:22px}.tile-step{font-size:19px}.tile-step:disabled{opacity:.35}.tile-toggle{min-width:5rem}.removed{border-style:dashed;background:var(--paper)}.lifted{opacity:.65}.landing{outline:2px solid var(--ink);outline-offset:1px}
+.tile-hint,.tile-empty{color:var(--quiet);font-size:14px}
+@media(max-width:760px){
+ .tile-grid,.tile-grid.wb-wallet{grid-template-columns:minmax(0,1fr)}
+ .board-toolbar{margin-top:1.2rem;gap:.35rem .7rem}.board-heading:has(h1){flex-basis:100%}.board-toolbar .quota-reading{flex:1 1 100%;justify-content:start}.board-toolbar .board-link{margin-right:auto}
+ .tile-edit{gap:.15rem}.tile-toggle{min-width:4rem;padding:0 .45rem}.tile-edit strong{font-size:14px}
+ .tile-page .mast .brand a{display:inline-flex;align-items:center;min-height:44px;min-width:44px}.tile-page .mast .brand{align-items:center;margin-bottom:0}.tile-page .mast .brand a{padding-bottom:0}.tile-page .mast .bar-tools{margin:0 0 0 auto}.tile-page .mast{row-gap:8px}
+ .tile-page :is(.bar-tools,.nav) :is(a,button),.tile-page main :is(button,select,summary,input:not([type=hidden]),a[href]){min-width:44px;min-height:44px}
+ .tile-page main a[href]{display:inline-flex;align-items:center;max-width:100%;overflow-wrap:anywhere}
+ .board-tile .wb-toolbar{flex-wrap:wrap}.board-tile .wb-mode{flex-wrap:wrap}.board-tile .wb-matrix{max-width:100%}
+ .board-tile .us-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .board-tile .us-table,.board-tile .us-table :is(tbody,tfoot){display:block;width:100%}
+ .board-tile .us-table tr{display:flex;flex-wrap:wrap;gap:.45rem;padding:.7rem 0;border-top:1px solid var(--rule)}
+ .board-tile .us-table :is(td,th){border:0;padding:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+ .board-tile .us-table th{flex:1 0 100%}.board-tile .us-table td{flex:1 1 4rem;min-width:0}
+ .board-tile .us-table td::before{content:attr(data-column);display:block;font:400 12px/1.5 var(--face);color:var(--quiet)}
+ .board-tile .us-table small{margin-left:0}.board-tile .us-cell{justify-content:start}.board-tile .us-cell .num{text-align:left;min-width:0}
+ .board-tile .connect-tools,.board-tile .us-grid{grid-template-columns:minmax(0,1fr)}
+}

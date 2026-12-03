@@ -5,6 +5,31 @@ from playwright.sync_api import sync_playwright
 from tests.test_remote_console import HOST, ORIGIN, RemoteDashboardTests
 
 
+def relay_console(ctx, fixture, posts):
+    """Relay only this synthetic origin to the local authenticated fixture."""
+    def relay(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.hostname != HOST:
+            return route.abort()
+        headers = {"Host": HOST, "Cf-Access-Jwt-Assertion": "test-operator"}
+        for k, v in req.all_headers().items():
+            if k in {"origin", "sec-fetch-site", "content-type", "accept"}:
+                headers[k] = v
+        conn = http.client.HTTPConnection(*fixture.server.server_address, timeout=8)
+        try:
+            path = url.path + ("?" + url.query if url.query else "")
+            conn.request(req.method, path, headers=headers, body=req.post_data_buffer)
+            res = conn.getresponse()
+            if req.method == "POST":
+                posts.append((url.path, res.status))
+            route.fulfill(status=res.status, body=res.read(), headers={
+                k:v for k,v in res.getheaders() if k.lower() not in {"content-length","connection","transfer-encoding"}})
+        finally:
+            conn.close()
+    ctx.route("**/*", relay)
+
+
 def main():
     fixture = RemoteDashboardTests()
     try:
@@ -13,27 +38,7 @@ def main():
             fixture.setUp()  # only the console sees the temporary HOME, not browser discovery
             ctx = browser.new_context(**pw.devices["iPhone 14"])
             posts = []
-            def relay(route):
-                req = route.request
-                url = urlsplit(req.url)
-                if url.hostname != HOST:
-                    return route.abort()  # no external resource, identity provider, or real account
-                headers = {"Host": HOST, "Cf-Access-Jwt-Assertion": "test-operator"}
-                for k, v in req.all_headers().items():
-                    if k in {"origin", "sec-fetch-site", "content-type", "accept"}:
-                        headers[k] = v
-                conn = http.client.HTTPConnection(*fixture.server.server_address, timeout=8)
-                try:
-                    path = url.path + ("?" + url.query if url.query else "")
-                    conn.request(req.method, path, headers=headers, body=req.post_data_buffer)
-                    res = conn.getresponse()
-                    if req.method == "POST":
-                        posts.append((url.path, res.status))
-                    route.fulfill(status=res.status, body=res.read(), headers={
-                        k:v for k,v in res.getheaders() if k.lower() not in {"content-length","connection","transfer-encoding"}})
-                finally:
-                    conn.close()
-            ctx.route("**/*", relay)
+            relay_console(ctx, fixture, posts)
             page = ctx.new_page()
             page.goto(ORIGIN, wait_until="networkidle")
             level = page.locator('form[action="/level"]:has(input[value="claude"]) button[value="high"]').first
