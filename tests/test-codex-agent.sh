@@ -100,7 +100,10 @@ case "$prompt" in
     finish
     ;;
   ignore-term)
-    trap '' TERM
+    # Refuse TERM, but witness it. Group TERM also interrupts the foreground
+    # sleep, so bash runs this trap at delivery rather than after sleep exits.
+    trap 'trap "" TERM; echo term >"$FAKE_TERM_STATE"; sleep "$FAKE_TERM_BOUND"; echo late >"$FAKE_TERM_STATE"; exit 0' TERM
+    printf '%s\n' "$$" >"${FAKE_TARGET_PID_FILE:?}"
     sleep 10
     finish
     ;;
@@ -256,15 +259,6 @@ invoke() {
   PATH="$BASE_PATH" /bin/bash "$WRAPPER" "$@" >"$stdout_file" 2>"$stderr_file"
 }
 
-wait_for_file() {
-  local path="$1" attempts=0
-  while [ ! -s "$path" ] && [ "$attempts" -lt 100 ]; do
-    sleep 0.02
-    attempts=$((attempts + 1))
-  done
-  [ -s "$path" ]
-}
-
 assert_dead() {
   local pid_file="$1" label="$2" pid attempts=0
   [ -s "$pid_file" ] || { fail "$label PID was not recorded"; return 1; }
@@ -341,16 +335,18 @@ test_wall_clock_kill() {
 }
 
 test_sigkill_escalation() {
-  local case_dir="$TEST_ROOT/sigkill" rc started ended duration
+  local case_dir="$TEST_ROOT/sigkill" rc grace=2
   mkdir -p "$case_dir"
-  started="$(/bin/date +%s)"
-  invoke "$case_dir/stdout" "$case_dir/stderr" --prompt ignore-term --dir "$case_dir/work" \
-    --timeout 3 --idle-timeout 20 --kill-after 2
+  # Allow one watchdog poll beyond the grace period, measured by the worker
+  # from TERM. Slot acquisition, the wall budget and receipt cleanup are not grace.
+  FAKE_TARGET_PID_FILE="$case_dir/target-pid" FAKE_TERM_STATE="$case_dir/term-state" FAKE_TERM_BOUND=$((grace + 1)) \
+    invoke "$case_dir/stdout" "$case_dir/stderr" --prompt ignore-term --dir "$case_dir/work" \
+      --timeout 3 --idle-timeout 20 --kill-after "$grace"
   rc=$?
-  ended="$(/bin/date +%s)"
-  duration=$((ended - started))
   [ "$rc" -eq 124 ] || { fail "expected rc 124, got $rc"; return 1; }
-  [ "$duration" -le 8 ] || { fail "TERM-ignoring run was not bounded: ${duration}s"; return 1; }
+  assert_dead "$case_dir/target-pid" "TERM-ignoring worker" || return 1
+  [ -s "$case_dir/term-state" ] || { fail 'worker did not observe group TERM'; return 1; }
+  [ "$(cat "$case_dir/term-state")" = term ] || { fail "worker survived TERM beyond grace plus one poll"; return 1; }
   contains "$case_dir/stderr" 'KILL-AFTER LIMIT FIRED' || { fail "SIGKILL escalation missing"; return 1; }
 }
 
@@ -409,11 +405,15 @@ test_immediate_signal_cleanup() {
   marker="$case_dir/pgid-probe"
   FAKE_TARGET_PID_FILE="$pid_file" FAKE_PGID_MODE=miss FAKE_PGID_MARKER="$marker" \
     PATH="$BASE_PATH" /bin/bash "$WRAPPER" --prompt cancel-setup --dir "$case_dir/work" \
-      --idle-timeout 20 --kill-after 1 >"$case_dir/stdout" 2>"$case_dir/stderr" &
+      --timeout 3 --idle-timeout 20 --kill-after 1 >"$case_dir/stdout" 2>"$case_dir/stderr" &
   wrapper_pid=$!
 
-  if ! wait_for_file "$pid_file" || ! wait_for_file "$marker"; then
-    kill -KILL "$wrapper_pid" 2>/dev/null || true
+  # Wait for the worker and the PGID probe, not an arbitrary preflight time.
+  # If either marker is missing the wall watchdog ends the fixture instead.
+  while { [ ! -s "$pid_file" ] || [ ! -s "$marker" ]; } && kill -0 "$wrapper_pid" 2>/dev/null; do
+    sleep 0.02
+  done
+  if [ ! -s "$pid_file" ] || [ ! -s "$marker" ]; then
     wait "$wrapper_pid" 2>/dev/null || true
     fail "launch-window fixture did not reach PGID discovery"
     return 1
@@ -434,6 +434,7 @@ test_immediate_signal_cleanup() {
   rc=$?
   [ "$rc" -eq 143 ] || { fail "immediate TERM expected rc 143, got $rc"; return 1; }
   assert_dead "$pid_file" "Codex child" || return 1
+  ! contains "$case_dir/stderr" 'PROCESS-GROUP DISCOVERY WARNING' || { fail 'TERM missed the PGID discovery window'; return 1; }
   contains "$case_dir/stderr" 'EXTERNAL TERM RECEIVED' || { fail "pre-launch TERM trap did not run"; return 1; }
 }
 
