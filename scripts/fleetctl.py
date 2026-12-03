@@ -4280,7 +4280,7 @@ def clean_path_claims(runtime: dict[str, Any], now: dt.datetime | None = None) -
 
 
 def acquire_path_claim(
-    state_dir: Path, paths: list[str], owner: str, ttl_s: int
+    state_dir: Path, paths: list[str], owner: str, ttl_s: int, pid: int | None = None
 ) -> str:
     """Claim exclusive write access to paths across campaigns AND sessions.
 
@@ -4305,13 +4305,16 @@ def acquire_path_claim(
                             f"{claim['owner']} until {claim['expires_at']}; "
                             "serialize or claim disjoint paths"
                         )
+        parent = os.getppid()
+        if pid is not None and pid != parent:
+            raise FleetError("path claim owner is not the direct caller")
         token = str(uuid.uuid4())
         runtime.setdefault("path_claims", []).append(
             {
                 "token": token,
                 "owner": owner,
                 "paths": wanted,
-                "pid": os.getppid(),
+                "pid": parent,
                 "created_at": iso(),
                 "expires_at": iso(utc_now() + dt.timedelta(seconds=ttl_s)),
             }
@@ -6784,6 +6787,7 @@ def build_parser() -> argparse.ArgumentParser:
         "claim-paths",
         help="claim exclusive write access to paths (cross-campaign/session conflict, not clobber)",
     )
+    claim.add_argument("--pid", type=int, help="expected direct caller PID")
     claim.add_argument("--owner", required=True, help="who holds the claim, e.g. fanout:<run-id>")
     claim.add_argument("--ttl", type=int, default=14400, help="dead-process safety net in seconds")
     claim.add_argument("paths", nargs="+")
@@ -7615,6 +7619,10 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
     payload["plugins"] = plugin_tiles.glance(state_dir) if state_dir else []
     notice = auto_reset_notice(state_dir)
     payload["notices"] = [{"kind": "auto_reset", "text": notice["text"], "at": notice["at"]}] if notice else []
+    # BR-ROUTE-USAGE-003
+    pi_status = payload.get("route_usage", {}).get("pi_observations", {}).get("status")
+    if pi_status in ("error", "stale"):
+        payload["notices"].append({"kind": "pi_reader", "text": "Pi journal refresh failed or is stale. Pi token counts may be incomplete."})
     pools = {pool["pool"]: pool for pool in overview["pools"]}
     payload["reading_origin"] = ("mac" if any(pool.get("reading_origin") == "mac" for pool in pools.values())
                                  else "local")
@@ -8030,7 +8038,7 @@ def main() -> int:
             print("https://opencode.ai/auth")
             return 0
         if args.command == "claim-paths":
-            print(acquire_path_claim(state_dir, args.paths, args.owner, args.ttl))
+            print(acquire_path_claim(state_dir, args.paths, args.owner, args.ttl, args.pid))
             return 0
         if args.command == "release-paths":
             release_path_claim(state_dir, args.token)

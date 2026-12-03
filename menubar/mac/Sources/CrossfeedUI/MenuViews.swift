@@ -386,6 +386,10 @@ public struct CrossfeedMenuView: View {
     }
 
     @ViewBuilder private var failureBanner: some View {
+        if let notice = state.presenter?.glance.notices.first(where: { $0.kind == "pi_reader" }) {
+            Text(notice.text).font(CF.face(11)).foregroundStyle(CF.humanText)
+                .padding(.horizontal, MenuMetrics.horizontal).padding(.vertical, 6)
+        }
         if let failure = state.actionFailure {
             Text(failure).font(CF.face(11)).foregroundStyle(CF.humanText)
                 .padding(.horizontal, MenuMetrics.horizontal).padding(.vertical, 6)

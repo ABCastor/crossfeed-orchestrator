@@ -472,3 +472,10 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - Overlap: separate journal roots and Crossfeed's sessionless API workers add. When the bridge projects directory resolves to a native Claude projects root, the receipts lack a common response ID. Use the larger observation per day as a lower bound, not a sum that bills the same work twice. Likewise, don't add local observations to provider-wide API counts.
 - Authority: operator's 3 December report that graphs omit Pi chats and helpers; quota meters are already correct.
 - implemented-by: `scripts/pi_observations.py:daily_tokens,attach_tokens`; tested-by: `tests/test_pi_observations.py:PiObservations`.
+
+## BR-ROUTE-USAGE-003 — Recover the opted-in journal, never mix roots [OPERATOR-DIRECTED 2026-12-03]
+- RULE: If the selected Pi directory is recreated at the same canonical path, replay it under the existing opt-in. Keep previously observed receipts within the normal retention window; duplicate receipts remain one observation. Never merge a different path. Upgrade an inode-only binding only against its original identity.
+- If the reader fails, retain available evidence and label it as potentially incomplete in Glance and the dashboard. Unknown is not zero. Never start reading journals merely to render the warning.
+- Authority: operator’s 3 December Crossfeed reader-recovery brief.
+- implemented-by: `scripts/pi_observations.py:refresh,summary,refresh_if_enabled`; `scripts/fleetctl.py:glance_payload`; `scripts/usage_page.py:pi_observed_table`.
+- tested-by: `tests/test_pi_observations.py:PiObservations.test_recreated_root_replays_without_double_counting_or_new_opt_in,test_failed_reader_visible_with_last_observation_then_clears,test_missing_and_different_source_never_become_zero,test_inode_only_cache_migrates_only_on_original_identity`; `tests/test_business_round11_backend.py:GlanceTokens.test_unreadable_pi_cache_is_visible_in_glance`; `tests/panel.test.cjs` (dashboard warning).

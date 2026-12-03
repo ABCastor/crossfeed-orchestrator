@@ -521,7 +521,7 @@ window.buildModel = function (glance, preferences) {
   }
 
   window.VM = {
-    now: NOW, tabs, overview, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && n.kind === "auto_reset" && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds,
+    now: NOW, tabs, overview, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && ["auto_reset", "pi_reader"].includes(n.kind) && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds,
     pluginTiles, prefs: P, hiddenTabs, seriesLength, incidents, allSeries, sparkFor, tileOptions, dollars, isApi, barTitle,
     // Every tab id the panel can open: Overview, the strip, the More list and what is in it, and Other (inside More).
     tabIds: ["overview", ...stripOrder, "more", ...moreIds, ...(otherPools.length ? ["other"] : [])],

@@ -142,6 +142,16 @@ class GlanceTokens(unittest.TestCase):
         self.roster = json.loads((ROOT / "tests/fixtures/access-overlay.test.json").read_text())
         self.roster["quota_pools"]["claude"]["quota_refresh"] = {"oracle": "claude", "local_usage_cost": True}
 
+    # BR-ROUTE-USAGE-003
+    def test_unreadable_pi_cache_is_visible_in_glance(self):
+        cache = self.state / 'pi-observations'
+        cache.mkdir(mode=0o700)
+        (cache/'activity.sqlite3').write_bytes(b'broken database')
+        (cache/'activity.sqlite3').chmod(0o600)
+        glance = self.glance(runtime_with())
+        self.assertEqual(glance['route_usage']['pi_observations']['status'],'error')
+        self.assertTrue(any(n['kind']=='pi_reader' and 'incomplete' in n['text'] for n in glance['notices']))
+
     def cost_cache(self, rows):
         daily = [{"day": day, "tokens": tokens, "usd": 1.0} for day, tokens in rows]
         path = self.state / "claude-cli-usage-cost.json"

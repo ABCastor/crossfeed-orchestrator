@@ -109,7 +109,7 @@ def _cache(state, create=False):
 
 def _inventory(root, now):
     """Pi stores one level per project. Bound discovery too, and expose any coverage gap."""
-    found = []; visited = 0; incomplete = False
+    found = []; visited = 0; read_error = False
     stack = [(root, 0)]
     while stack:
         parent, depth = stack.pop()
@@ -118,7 +118,7 @@ def _inventory(root, now):
                 for e in entries:
                     visited += 1
                     if visited > MAX_ENTRIES:
-                        return found, True
+                        return found, True, read_error
                     info = e.stat(follow_symlinks=False)
                     if info.st_uid != os.getuid():
                         continue
@@ -128,8 +128,8 @@ def _inventory(root, now):
                           and info.st_mtime >= now - HISTORY_DAYS * 86400):
                         found.append((_digest(info.st_dev, info.st_ino), Path(e.path), info))
         except OSError:
-            incomplete = True
-    return found, incomplete
+            read_error = True
+    return found, False, read_error
 
 
 def _tail(f, pos):
@@ -142,7 +142,25 @@ DAILY_SQL = """SELECT route,date(t,'unixepoch','localtime'),
     FROM event WHERE t>? AND t<=? AND route NOT IN ('jev','discovery') GROUP BY 1,2"""
 
 
+def _record_failure(state):
+    # A full/locked database may be the failure itself. No paths or exception text on disk.
+    try:
+        marker = _cache(state).with_name('refresh-failed')
+        os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except (OSError, ValueError):
+        pass
+
+
+# BR-ROUTE-USAGE-003
 def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
+    try:
+        return _refresh(root,state,now=now,budget=budget,file_limit=file_limit)
+    except (OSError, ValueError, KeyError, sqlite3.Error):
+        _record_failure(state)
+        raise
+
+
+def _refresh(root, state, *, now, budget, file_limit):
     """One read slice per chosen journal, with at most MAX_LINE extra bytes per slice.
 
     The queue prefers least recently visited pending files. Growing, truncated,
@@ -167,9 +185,15 @@ def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
         db.execute('BEGIN IMMEDIATE')
         def put(k,v): db.execute('INSERT OR REPLACE INTO meta VALUES (?,?)',(k,str(v)))
         rootkey = _digest(ri.st_dev, ri.st_ino); old = db.execute("SELECT v FROM meta WHERE k='root'").fetchone()
-        if old and old[0] != rootkey:
+        # BR-ROUTE-USAGE-003: a legacy cache proves its path only while its inode still matches.
+        pathkey = _digest(str(root.resolve(strict=True)))
+        bound = db.execute("SELECT v FROM meta WHERE k='root_path'").fetchone()
+        if (bound and bound[0] != pathkey) or (not bound and old and old[0] != rootkey):
             raise ValueError('Use a separate state directory for a different Pi journal root')
-        files, incomplete = _inventory(root, now)
+        if old and old[0] != rootkey:
+            db.execute('DELETE FROM cursor')  # replay; receipt keys do not depend on root or file identity
+        put('root_path',pathkey)
+        files, incomplete, read_error = _inventory(root, now)
         # Old cursors skipped non-Google turns. Replay once, preserving opt-in and receipt keys.
         if not db.execute("SELECT 1 FROM meta WHERE k='pool_tokens_v1'").fetchone():
             db.execute('DELETE FROM cursor')
@@ -192,7 +216,7 @@ def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
                 with os.fdopen(fd,'rb') as f:
                     current = os.fstat(f.fileno())
                     if (current.st_dev,current.st_ino,current.st_uid) != (info.st_dev, info.st_ino, os.getuid()) or not stat.S_ISREG(current.st_mode):
-                        incomplete = True; continue
+                        read_error = True; continue
                     size=current.st_size; cap=min(SLICE,budget-inspected); read=0
                     pos,drop,skips=(cur[0],cur[4],cur[7]) if cur else (0,0,0)
                     if cur and (size < cur[1] or _tail(f,pos) != cur[3]):
@@ -200,7 +224,7 @@ def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
                     f.seek(pos); partial=0
                     while pos<size and read<cap:
                         line=f.readline(min(MAX_LINE+1,size-pos)); read+=len(line)
-                        if not line: incomplete=True; break
+                        if not line: read_error=True; break
                         if not line.endswith(b'\n'):
                             if len(line)>MAX_LINE or drop:
                                 if not drop: skips+=1
@@ -216,7 +240,7 @@ def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
                         (key,pos,size,current.st_mtime_ns,_tail(f,pos),drop,partial,turn,skips,now))
                     if pos==size: deferred-=1
             except OSError:
-                incomplete=True
+                read_error=True
         # An unchanged partial line remains pending until it is completed, even when not reread.
         scheduled = {v[1] for v in pending}
         tails = sum(bool(cursors[k][5]) for k,_,_ in files if k in cursors and k not in scheduled)
@@ -224,8 +248,13 @@ def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
         db.execute('CREATE TABLE IF NOT EXISTS daily(route TEXT, day TEXT, tokens INTEGER)')
         db.execute('DELETE FROM daily')
         db.execute('INSERT INTO daily '+DAILY_SQL,(cutoff,now))
+        current_root = root.lstat()
+        if (current_root.st_dev,current_root.st_ino) != (ri.st_dev,ri.st_ino):
+            raise ValueError('Pi sessions directory changed during scan')
+        put('read_error',int(read_error))
         put('scanned_at',now); put('pending',deferred+tails); put('discovery_limited',int(incomplete)); put('files',len(files))
         db.commit()
+        path.with_name('refresh-failed').unlink(missing_ok=True)
     finally: db.close()
     return {'bytes_read':inspected,'files_touched':processed,**summary(state,now=now)}
 
@@ -240,13 +269,17 @@ def summary(state, *, now=None):
             skipped=db.execute('SELECT coalesce(sum(skipped),0) FROM cursor').fetchone()[0]
             rows={r[0]:r[1:] for r in db.execute('SELECT route,count(*),sum(a),sum(b),sum(c),sum(d),sum(e),count(a),count(b),count(c),count(d),count(e) FROM event WHERE t>? AND t<=? AND route IN (?,?,?) GROUP BY route',(now-DAYS*86400,now,'google','jev','discovery'))}
         finally: db.close()
+        pending = int(meta['pending']); limited = int(meta['discovery_limited'])
+        failed = meta.get('read_error') == '1' or path.with_name('refresh-failed').exists()
+    except FileNotFoundError:
+        return {'status':'error' if (Path(state)/'pi-observations').exists() else 'not_read','period_days':DAYS}
     except (OSError,ValueError,sqlite3.Error,KeyError):
-        return {'status':'not_read','period_days':DAYS}
-    coverage=('stale' if not 0 <= now-at <= 3600 else
-              'partial' if int(meta['pending']) or int(meta['discovery_limited']) or skipped else 'scanned')
+        return {'status':'error','period_days':DAYS}
+    coverage=('error' if failed else 'stale' if not 0 <= now-at <= 3600 else
+              'partial' if pending or limited or skipped else 'scanned')
     unobserved = 0 if n and coverage=='scanned' else None
     j=rows.get('jev'); d=rows.get('discovery'); g=rows.get('google'); count=g[0] if g else 0
-    return {'status':coverage if n else 'no_journals','period_days':DAYS,'last_scan':at,'pending_files':int(meta['pending']),
+    return {'status':coverage if n or coverage != 'scanned' else 'no_journals','period_days':DAYS,'last_scan':at,'pending_files':pending,
             'skipped_records':skipped,'jev_classifications':j[0] if j else unobserved,
             'jev_discovery_calls':d[0] if d else unobserved,
             'google_assistant_records':count if g or (n and coverage=='scanned') else None,
@@ -310,10 +343,13 @@ def automatic(state, enabled):
     path = _cache(state)
     with closing(sqlite3.connect(path,timeout=1)) as db, db:
         if enabled:
-            info=default_root().lstat()
-            row=db.execute("SELECT v FROM meta WHERE k='root'").fetchone()
-            if not row or row[0] != _digest(info.st_dev,info.st_ino):
+            root=default_root()
+            info=root.lstat()
+            meta=dict(db.execute("SELECT k,v FROM meta WHERE k IN ('root','root_path')"))
+            pathkey = _digest(str(root.resolve(strict=True)))
+            if meta.get('root') != _digest(info.st_dev,info.st_ino) or meta.get('root_path',pathkey) != pathkey:
                 raise ValueError('First scan your active Pi sessions directory using --sessions')
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('root_path',?)",(pathkey,))
         db.execute("INSERT OR REPLACE INTO meta VALUES ('automatic',?)",(str(int(enabled)),))
 
 
@@ -328,11 +364,9 @@ def refresh_if_enabled(state, now=None):
         finally: db.close()
         if meta.get('automatic')!='1' or now-int(meta['scanned_at']) < (60 if int(meta['pending']) else 300):
             return
-        root=default_root(); info=root.lstat()
-        if meta.get('root')==_digest(info.st_dev,info.st_ino):
-            refresh(root,state,now=now,budget=8 << 20,file_limit=16)
+        refresh(default_root(),state,now=now,budget=8 << 20,file_limit=16)
     except (OSError,ValueError,KeyError,sqlite3.Error):
-        return  # The last reading remains labeled with its age.
+        _record_failure(state)
 
 
 if __name__ == '__main__':

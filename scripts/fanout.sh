@@ -460,7 +460,7 @@ if [ -s "$OUT/tasks/_write_scopes" ]; then
   while IFS= read -r scope; do
     [ -n "$scope" ] && SCOPES+=("$scope")
   done <"$OUT/tasks/_write_scopes"
-  if ! CLAIM_TOKEN="$("$HERE/fleetctl.py" claim-paths --owner "fanout:$(basename "$OUT")" --ttl 14400 "${SCOPES[@]}")"; then
+  if ! CLAIM_TOKEN="$(exec "$HERE/fleetctl.py" claim-paths --pid "$$" --owner "fanout:$(basename "$OUT")" --ttl 14400 "${SCOPES[@]}")"; then
     echo "fanout: write-claim CONFLICT — another campaign or session holds a claimed path (fleetctl.py claims); refusing to clobber" >&2
     exit 3
   fi

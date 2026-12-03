@@ -290,7 +290,8 @@ def pi_observed_table(pi):
         return ""
     def number(n):
         return f"{n:,}" if type(n) is int and n >= 0 else "Unknown"
-    notes = {"partial": "Partial coverage. Counts include only the records read.",
+    # BR-ROUTE-USAGE-003
+    notes = {"error": "Pi journal refresh failed. Counts may be incomplete.", "partial": "Partial coverage. Counts include only the records read.",
              "stale": "This scan is out of date.", "no_journals": "No recent journals were available.",
              "scanned": "Scanned the selected local journals."}
     last = (dt.datetime.fromtimestamp(pi["last_scan"]).astimezone().strftime("%d %b %H:%M %Z")

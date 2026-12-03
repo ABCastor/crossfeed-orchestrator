@@ -451,6 +451,13 @@ test("Use in the alert line opens the reset's own confirmation and never spends 
   assert.doesNotMatch(askgo, /useReset/);
 });
 
+// BR-ROUTE-USAGE-003
+test("Pi reader failures stay visible on the dashboard", () => {
+  const doc = heldGlance(10, 0);
+  doc.notices = [{ kind: "pi_reader", text: "Pi counts may be incomplete." }];
+  assert.match(render(build(doc), "overview", ["alert"]), /notice q">Pi counts may be incomplete\.</);
+});
+
 test("the automatic-use notice shows under the alert line", () => {
   const doc = heldGlance(10, 0);
   doc.notices = [{ kind: "auto_reset", text: "Used the weekly reset automatically", at: "2026-11-28T10:00:00Z" }];

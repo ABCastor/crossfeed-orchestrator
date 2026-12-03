@@ -163,6 +163,44 @@ class PiObservations(unittest.TestCase):
             self.assertEqual(v['skipped_records'],1)
             self.assertEqual(v['status'],'partial')
 
+    # BR-ROUTE-USAGE-003
+    def test_recreated_root_replays_without_double_counting_or_new_opt_in(self):
+        import sqlite3
+        from contextlib import closing
+        with patch.object(p,'default_root',return_value=self.root):
+            self.append(self.a,self.google(),self.jev())
+            self.scan(); p.automatic(self.state,True)
+            old=self.root.rename(self.root.with_name('old'))
+            self.project.mkdir(parents=True)
+            self.append(self.a,self.google(),self.jev(),self.rec('assistant',provider='openai-codex',
+                        responseId='new',usage={'totalTokens':15}))
+            p.refresh_if_enabled(self.state,self.now+301)
+            view=p.summary(self.state,now=self.now+301)
+            self.assertEqual(view['last_scan'],self.now+301)
+            self.assertEqual((view['google_assistant_records'],view['jev_classifications']),(1,1))
+            self.assertEqual(sum(p.daily_tokens(self.state,self.now+301)['codex'].values()),15)
+            with closing(sqlite3.connect(p._cache(self.state))) as db:
+                self.assertEqual(db.execute('select count(*) from event').fetchone()[0],3)
+                self.assertEqual(db.execute("select v from meta where k='automatic'").fetchone()[0],'1')
+            with self.assertRaises(ValueError): p.refresh(old,self.state)
+
+    # BR-ROUTE-USAGE-003
+    def test_failed_reader_visible_with_last_observation_then_clears(self):
+        from scripts import usage_page
+        with patch.object(p,'default_root',return_value=self.root):
+            self.append(self.a,self.google()); self.scan(); p.automatic(self.state,True)
+            away=self.root.rename(self.root.with_name('away'))
+            p.refresh_if_enabled(self.state,self.now+301)
+            view=p.summary(self.state,now=self.now+301)
+            self.assertEqual((view['status'],view['google_assistant_records']),('error',1))
+            self.assertIn('Pi journal refresh failed',usage_page.pi_observed_table(view))
+            away.rename(self.root); p.refresh_if_enabled(self.state,self.now+302)
+            self.assertEqual(p.summary(self.state,now=self.now+302)['status'],'scanned')
+            p._cache(self.state).write_bytes(b'broken database')
+            view=p.summary(self.state,now=self.now+302)
+            self.assertEqual(view['status'],'error')
+            self.assertIn('Unknown',usage_page.pi_observed_table(view))
+
     def test_normal_reads_only_follow_an_explicitly_enabled_root(self):
         with patch.object(p,'default_root',return_value=self.root):
             self.append(self.a,self.google());p.refresh_if_enabled(self.state,self.now)
@@ -180,6 +218,22 @@ class PiObservations(unittest.TestCase):
             with patch.object(p,'_inventory',side_effect=AssertionError('disabled')):
                 p.refresh_if_enabled(self.state,self.now+700)
 
+    # BR-ROUTE-USAGE-003
+    def test_inode_only_cache_migrates_only_on_original_identity(self):
+        import sqlite3
+        from contextlib import closing
+        self.append(self.a,self.google()); self.scan()
+        with closing(sqlite3.connect(p._cache(self.state))) as db, db:
+            db.execute("delete from meta where k='root_path'")
+        old=self.root.rename(self.root.with_name('original'))
+        self.root.mkdir()
+        with self.assertRaises(ValueError): self.scan()
+        self.root.rmdir(); old.rename(self.root)
+        self.assertEqual(self.scan()['status'],'scanned')
+        self.root.rename(self.root.with_name('again')); self.project.mkdir(parents=True)
+        self.assertEqual(self.scan()['google_assistant_records'],1)
+
+    # BR-ROUTE-USAGE-003
     def test_missing_and_different_source_never_become_zero(self):
         self.append(self.a,self.google());self.scan()
         other=self.root.parent/'other';other.mkdir()

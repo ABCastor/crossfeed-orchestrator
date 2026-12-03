@@ -86,6 +86,31 @@ class FleetPreflightTests(unittest.TestCase):
                 env={**os.environ, "FLEET_STATE_DIR": str(root / "state")},
             )
 
+    def test_live_fanout_owns_write_claim(self):
+        # A fake launch gate inspects the actual claim while fanout is waiting on it.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "state"
+            tasks = root / "tasks"
+            tasks.write_text(json.dumps(dict(id="a", agent="codex", mode="write", dir=tmp, prompt="A."))+"\n")
+            gate = root / "gate"
+            gate.write_text("import json, os, subprocess\nfrom pathlib import Path\n"
+                            f"state=Path({str(state)!r})\n"
+                            "claim=json.loads((state/'runtime.json').read_text())['path_claims'][0]\n"
+                            f"p=subprocess.run([{str(SCRIPTS/'fleetctl.py')!r},'claim-paths','--owner','second',{tmp!r}],capture_output=True,text=True)\n"
+                            "(state/'probe').write_text(json.dumps([os.getppid(), claim['pid'], p.stderr]))\n"
+                            "raise SystemExit(23)\n")
+            gate.chmod(0o700)
+            # Bash 3.2's -c evaluator does not elide the claim's subshell.
+            r = subprocess.run(["bash", "-c", 'source "$0" "$@"', str(SCRIPTS/"fanout.sh"), str(tasks), "--out", str(root/"out")],
+                               capture_output=True, text=True, env={**os.environ, "FLEET_STATE_DIR":str(state),
+                               "RESOURCE_GATE":"on", "FLEET_RESOURCE_GATE":str(gate)})
+            self.assertEqual(r.returncode, 23, r.stderr)
+            wrapper, owner, conflict = json.loads((state/"probe").read_text())
+            with self.subTest("owner"): self.assertEqual(owner, wrapper)
+            with self.subTest("exclusion"): self.assertIn("write conflict", conflict)
+            self.assertFalse(json.loads((state/"runtime.json").read_text())["path_claims"])
+
     def test_roster_validates_and_resolves(self):
         self.assertEqual(self.run_roster("validate").returncode, 0)
         resolved = self.run_roster("resolve-lane", "qwen3.7-plus", "opencode")
