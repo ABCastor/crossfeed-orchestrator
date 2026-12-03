@@ -462,8 +462,9 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - implemented-by: `scripts/crossfeed_cli.py:main`, `scripts/decide.py:decide`, `modules/decide/crossfeed_decisions/roster.py:select`.
 - tested-by: `tests/test_business_decisions.py:DecisionTests.test_optional_cli_and_stdio_eof`, `test_quality_privacy_and_positive_control`, `test_paid_explicit_and_free_public_only`.
 
-## BR-DECIDE-002 — Go decision share [PROPOSED 2026-12-03 by lead · not owner-approved policy]
-- Proposal: for an explicitly enabled Go decision lane, default to at most 10% of the monthly decision-only plan allowance, configurable by the operator. Count unresolved reservations; do not allow Extra Usage. No lane is enabled by this proposal.
+## BR-DECIDE-002 — Go decision share [OPERATOR-DIRECTED 2026-12-03]
+- RULE: for an explicitly enabled Go decision lane, default to at most 10% of the monthly decision-only plan allowance, configurable by the operator. Count unresolved reservations; do not allow Extra Usage. The cap enables no lane by itself.
+- Authority: operator approval of the 10% default.
 - implemented-by: `modules/decide/crossfeed_decisions/engine.py:reserve` (conservative trailing 31 days).
 - tested-by: `tests/test_business_decisions.py:DecisionTests.test_ambiguous_holds_cannot_overspend` and `test_extra_usage_freezes`.
 
