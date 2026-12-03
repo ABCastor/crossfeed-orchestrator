@@ -67,6 +67,15 @@ class RemoteDashboardTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(next(p["level"] for p in json.loads(data)["pools"] if p["pool"] == "claude"), "high")
 
+    def test_overview_reuses_the_authenticated_panel(self):
+        for path in ("/overview", "/panel.json", "/static/panel/model.js"):
+            self.assertEqual(self.request("GET", path, signed=False)[0], 401)
+            self.assertEqual(self.request("GET", path, host="localhost")[0], 421)
+            self.assertEqual(self.request("GET", path)[0], 200)
+        page = self.request("GET", "/overview")[1]
+        self.assertIn(b'href="/overview" aria-current="page"', page)
+        self.assertIn(b'/static/panel/panel.js', page)
+
     def test_local_login_is_not_an_alternative_and_assets_require_identity(self):
         self.assertEqual(self.request("GET", "/login", signed=False)[0], 404)
         for path in ("/", "/panel.json", "/static/console.css"):

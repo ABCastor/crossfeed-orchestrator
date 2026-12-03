@@ -180,7 +180,8 @@
       const total = panel.clientWidth - 12, gap = 2, ids = Object.keys(tels);
       for (const id of ids) { tels[id].style.width = "auto"; TW[id] = tels[id].offsetWidth; }
       const spare = (total - gap * (ids.length - 1) - ids.reduce((s, id) => s + TW[id], 0)) / ids.length;
-      for (const id of ids) TW[id] += spare;
+      const touchWidth = document.body.classList.contains("overviewpage") && matchMedia("(max-width:680px)").matches;
+      for (const id of ids) TW[id] = Math.max(touchWidth ? 44 : 0, TW[id] + spare);
     })();
     function tview(ord) {
       const out = {}; let x = 6;

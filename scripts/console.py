@@ -47,7 +47,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE / "console-assets"
 # `/#provider-setup` is the Add provider form: the menu's "Add provider" row signs in and lands on it, open (console.js).
-LOGIN_NEXT = {"/", "/usage", "/share", "/settings", "/benchmarks", "/panel", "/#provider-setup"}
+LOGIN_NEXT = {"/", "/usage", "/share", "/settings", "/benchmarks", "/panel", "/overview", "/#provider-setup"}
 COOKIE = "console_session"
 
 _spec = importlib.util.spec_from_file_location("fleetctl", HERE / "fleetctl.py")
@@ -556,14 +556,15 @@ _BN, _, _BD = PRODUCT_NAME.partition(" ")
 BRAND_WORDS = f'<span class="bn">{html.escape(_BN)}</span> <span class="bd">{html.escape(_BD)}</span>'
 
 
-def _masthead(settings: bool = False, settings_content: str = "", benchmarks: bool = False, usage: bool = False) -> str:
+def _masthead(settings: bool = False, settings_content: str = "", benchmarks: bool = False, usage: bool = False, overview: bool = False) -> str:
     """The Castor product header: everything stands on one line that is exactly the column.
 
     It is fixed to the screen and every part rides up with the page, 1:1, until the air above the
     name is halved; then it holds, the name at its own size (console.css, "v2.8 header").
     """
     name = html.escape(PRODUCT_NAME)
-    provider_current = ' aria-current="page"' if not settings and not benchmarks and not usage else ""
+    provider_current = ' aria-current="page"' if not settings and not benchmarks and not usage and not overview else ""
+    overview_current = ' aria-current="page"' if overview else ""
     usage_current = ' aria-current="page"' if usage else ""
     benchmark_current = ' aria-current="page"' if benchmarks else ''
     settings_current = ' aria-current="page"' if settings else ""
@@ -572,14 +573,15 @@ def _masthead(settings: bool = False, settings_content: str = "", benchmarks: bo
         '<header class="mast" data-line><i class="here" aria-hidden="true"></i><span class="brand">'
         f'<a class="product-mark" href="/" aria-label="{name} console">{MARK}</a>'
         f'<a class="compact-brand" href="/">{BRAND_WORDS}<span class="star" aria-hidden="true">*</span></a></span>'
-        f'<nav class="nav" aria-label="Main"><a href="/"{provider_current}><span class="tl" data-t="Providers">Providers</span></a>'
+        f'<nav class="nav" aria-label="Main"><a href="/overview"{overview_current}><span class="tl" data-t="Overview">Overview</span></a>'
+        f'<a href="/?section=providers"{provider_current}><span class="tl" data-t="Providers">Providers</span></a>'
         f'<a href="/usage"{usage_current}><span class="tl" data-t="Usage">Usage</span></a>'
         f'<a href="/benchmarks"{benchmark_current}><span class="tl" data-t="Benchmarks">Benchmarks</span></a></nav>'
         '<span class="bar-tools"><span class="find">'
         '<button class="find-lens" type="button" aria-label="Search everything  /" title="Search everything  /" '
         'aria-keyshortcuts="/ Meta+K Control+K" aria-expanded="false" aria-controls="find">'
         f'{LENS}</button></span>{THEME_TOGGLE}'
-        f'<a class="settings-toggle" href="/settings"{settings_current} aria-label="Settings" title="Settings"{settings_controls}>{SETTINGS_ICON}</a></span>'
+        f'<a class="settings-toggle" href="/settings"{settings_current} aria-label="Settings" title="Settings"{settings_controls}>{SETTINGS_ICON}</a><a class="phone-settings" href="/settings"{settings_current}><span>Settings</span></a></span>'
         '<div class="find-panel" id="find" hidden><label for="global-search-input">Search everything</label>'
         '<span class="find-field"><input id="global-search-input" type="search" autocomplete="off" '
         'placeholder="Find a provider or model" aria-controls="search-results" aria-keyshortcuts="Meta+K Control+K">'
@@ -597,6 +599,9 @@ def shell(title: str, body: str, front: bool = False, settings: bool = False, se
     fonts = "".join(f'<link rel="preload" href="/static/fonts/{font}" as="font" type="font/woff2" crossorigin>'
                     for font in PRELOAD_FONTS)
     front_class = ' class="dashboard"' if dashboard else ' class="front"' if front else ''
+    # Resolve a bare phone visit before painting the (much larger) Providers board.
+    entry = (f'<script src="/static/entry.js?v={_asset_version("entry.js")}"></script>'
+             if front or title == "Compare models" else "")
     board_assets = ''
     if settings or benchmarks or usage or (dashboard and title == 'Compare models'):
         board_assets = (f'<link rel="stylesheet" href="/static/tiles.css?v={_asset_version("tiles.css")}">'
@@ -604,9 +609,9 @@ def shell(title: str, body: str, front: bool = False, settings: bool = False, se
                                   for name in ('d2.js', 'tiles.js')))
     return keep_html(
         f'<!doctype html><html lang="en"{front_class}><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         '<meta name="color-scheme" content="light dark">'
-        f"<title>{html.escape(title)} · {html.escape(PRODUCT_NAME)}</title>{fonts}"
+        f"<title>{html.escape(title)} · {html.escape(PRODUCT_NAME)}</title>{entry}{fonts}"
         f'<link rel="icon" type="image/svg+xml" href="{TAB_ICON}">'  # inline: no favicon.ico request
         f'<link rel="stylesheet" href="/static/console.css?v={_asset_version("console.css")}">'
         f'{board_assets}<script src="/static/console.js?v={_asset_version("console.js")}" defer></script>'
@@ -2789,13 +2794,22 @@ def message_page(title: str, text: str) -> str:
     return shell(title, f"<h1>{html.escape(title)}</h1><p class=\"lede\">{html.escape(text)}</p>")
 
 
-def render_panel_page(token: str) -> str:
+def render_panel_page(token: str, *, overview: bool = False) -> str:
     """The panel page: one loopback page the Linux tray opens, signed in like any other.
 
     The form token and the asset version go into attributes, never an inline script: the panel's own
     script is a static file, so the page keeps a strict content policy.
     """
     template = (ASSETS / "panel" / "panel.html").read_text(encoding="utf-8")
+    template = (template.replace("{{SECTION}}", " overviewpage" if overview else "")
+                .replace("{{TITLE}}", "Overview · Crossfeed" if overview else "Crossfeed panel")
+                .replace("{{FOOTER}}", ('<nav class="overview-links" aria-label="Console links">'
+                                        '<a href="/?section=providers">Open providers</a>'
+                                        '<a href="/#about">About Crossfeed</a></nav>') if overview else "")
+                .replace("{{MAST}}", _masthead(overview=True) if overview else "")
+                .replace("{{DASH_ASSETS}}", (f'<link rel="stylesheet" href="/static/console.css?v={_asset_version("console.css")}">'
+                                             f'<script defer src="/static/console.js?v={_asset_version("console.js")}"></script>')
+                         if overview else ""))
     version = _asset_version("panel/panel.css")
     return (template.replace("{{TOKEN}}", html.escape(token, quote=True)).replace("{{VERSION}}", version))
 
@@ -2868,16 +2882,16 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                 self._static(url.path[len("/static/"):])
                 return
             if url.path not in {"/", "/snapshot", "/settings", "/benchmarks", "/model-cards.json", "/phone",
-                                "/usage", "/share", "/share/print", "/panel", "/panel.json"}:
+                                "/usage", "/share", "/share/print", "/overview", "/panel", "/panel.json"}:
                 self._refuse(404, "Nothing here", "This console has one page.")
                 return
             if not console.signed_in(self.headers):
                 self._refuse(401, "Signed out",
                              "Open the sign-in link printed by this installation's running console.")
                 return
-            if url.path == "/panel":
+            if url.path in {"/panel", "/overview"}:
                 # The Linux tray's "Open panel": the same signed-in page, drawn from the glance document.
-                self._send(200, render_panel_page(console.form_token).encode("utf-8"),
+                self._send(200, render_panel_page(console.form_token, overview=url.path == "/overview").encode("utf-8"),
                            "text/html; charset=utf-8", csp=PANEL_CSP)
                 return
             if url.path == "/panel.json":

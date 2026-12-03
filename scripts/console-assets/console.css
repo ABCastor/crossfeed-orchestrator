@@ -479,6 +479,39 @@ h1{margin-top:calc(17px + var(--line-w))}
   .find-panel,.settings-panel{right:0;width:min(25rem,100%)}
 }
 
+.phone-settings{display:none}
+/* On phones the same four section links sit above the home indicator. Equal tracks
+   place the knot without relying on CSS anchor positioning in older Safari. */
+@media screen and (max-width:680px){
+  body:has(.mast){padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+  .mast .nav{position:fixed;z-index:30;inset:auto 0 0;display:grid;grid-template-columns:repeat(5,1fr);
+    gap:0;margin:0;padding:4px env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background:var(--paper);border-top:2px solid var(--machine);isolation:isolate}
+  .mast .nav a{display:grid;place-items:center;min-height:44px;min-width:44px;margin:0;padding:0}
+  .mast{--rail:calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right));--stop:.1}
+  .mast:has(.nav a:nth-child(2)[aria-current]){--stop:.3}
+  .mast:has(.nav a:nth-child(3)[aria-current]){--stop:.5}
+  .mast:has(.nav a:nth-child(4)[aria-current]){--stop:.7}
+  .mast:has(.phone-settings[aria-current]){--stop:.9}
+  .mast .here{position:fixed;z-index:32;top:auto;bottom:calc(45px + env(safe-area-inset-bottom));
+    left:calc(env(safe-area-inset-left) + var(--rail) * var(--stop) - 4px)}
+  .mast .nav::before{content:"";position:absolute;left:env(safe-area-inset-left);top:-2px;height:2px;
+    background:var(--human);width:calc(var(--rail) * var(--stop))}
+  .mast>.bar-tools{translate:none;transform:none}
+  .mast .phone-settings{display:grid;place-items:center;position:fixed;z-index:31;
+    right:env(safe-area-inset-right);bottom:env(safe-area-inset-bottom);min-height:44px;
+    width:calc((100% - env(safe-area-inset-left) - env(safe-area-inset-right)) / 5);
+    font:400 14px/1 var(--face);color:var(--tab)}
+  .mast .phone-settings[aria-current]{color:var(--ink);font-weight:700;text-decoration:underline;text-decoration-color:var(--between);text-underline-offset:6px}
+  .mast::before{display:none}
+  .mast:has(>.here)::after{background-image:none}
+  @media (prefers-reduced-motion:no-preference){
+    .mast .here{view-transition-name:section-knot}
+    .mast .nav::before{view-transition-name:section-line}
+    ::view-transition-group(section-knot),::view-transition-group(section-line){animation-duration:240ms}
+  }
+}
+
 /* Keep page continuity; the masthead rule has no separate transition snapshots. */
 @media (prefers-reduced-motion:no-preference){
   @view-transition{navigation:auto}
@@ -488,6 +521,13 @@ h1{margin-top:calc(17px + var(--line-w))}
   ::view-transition-old(page){z-index:1;mix-blend-mode:normal;animation:vt-page-out 240ms cubic-bezier(.16,1,.3,1) both}
 }
 @keyframes vt-page-out{to{opacity:0}}
+/* Keep the thumb bar readable while its knot travels. A page-sized snapshot
+   otherwise covers the fixed labels with the outgoing board's bottom rows. */
+@media screen and (max-width:680px) and (prefers-reduced-motion:no-preference){
+  main{view-transition-name:none}
+  ::view-transition-old(root){display:none}
+  ::view-transition-new(root){animation:none}
+}
 
 
 /* Model receipts stay readable when the table is wider than a phone. */

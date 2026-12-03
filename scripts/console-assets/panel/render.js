@@ -118,7 +118,7 @@
   }
   function overviewStatusBlock() {
     if (!VM.incidents.length) return `<div class="thead">Status</div><div class="calm"><i></i><span>No incidents</span></div>`;
-    return `<div class="thead">Status</div>` + VM.incidents.map((i) => `<div class="statline${i.url ? " hit" : ""}" ${i.url ? hit(i.url) : ""}><div class="incident ${i.severe ? "severe" : ""}"><i></i><span><b>${esc(i.title)}</b> · ${esc(i.level)}<br><span class="q">${esc(i.text)}</span></span></div></div>`).join("");
+    return `<div class="thead">Status</div>` + VM.incidents.map((i) => `<div class="statline${i.url ? " hit" : ""}" ${i.url ? hit(i.url) : ""}><div class="incident ${i.severe ? "severe" : ""}"><i></i><span>${logo(i.logo, 14)} <b>${esc(i.title)}</b> · ${esc(i.level)}<br><span class="q">${esc(i.text)}</span></span></div></div>`).join("");
   }
   // ---- API pools: spend against the operator's budget, balance, models ----
   function spendBlock(t) {
@@ -136,8 +136,13 @@
     return `<div class="${href ? "hit" : ""}" ${href ? hit(href) : ""}><div class="thead">Balance</div>${bar}${kv("Credit", b.credits)}${kv("Left", b.left)}${kv("Key limit", b.limit)}${kv("Key left", b.remaining)}</div>`;
   }
   function modelsBlock(t) {
-    if (!t.api) return `<div class="thead">Models</div>` + t.planModels.map((name) => `<div class="kv"><span class="mn">${esc(name)}</span></div>`).join("");
-    const rows = t.api.models.map((m) => `<div class="kv" title="${esc(m.full)}"><span class="mn">${esc(m.name)}</span><span class="num">${m.text ? esc(m.text) : esc((m.requests == null ? 0 : m.requests).toLocaleString("en-US")) + " runs"}</span></div>`).join("");
+    const models = t.api && t.api.models.length ? t.api.models : t.modelRows || [];
+    const rows = models.map((m) => {
+      const id = m.full || m.model;
+      const stats = m.full ? `<span class="num">${esc(m.text || (m.requests || 0).toLocaleString("en-US") + " runs")}</span>` : "";
+      const name = `<span class="mn">${esc(m.name)}</span>${stats}`;
+      return id ? `<button type="button" class="kv model-copy" data-copy-model="${esc(id)}" aria-label="Copy ${esc(id)}">${name}<span class="copy-label">Copy</span></button>` : `<div class="kv">${name}</div>`;
+    }).join("");
     return `<div class="thead">Models</div>${rows}`;
   }
   function creditsBlock(t) {
@@ -173,8 +178,8 @@
   // Overview card for one provider: the same figure, bar and pace word, with the window under the bar.
   function overviewCard(id) {
     const o = VM.overview[id], r = o.row;
-    const held = o.resets ? `<span class="held num" title="${o.resets} limit resets held"><span class="em">${TICKET}</span>${o.resets}</span>` : "";
-    return `<a class="ocard" href="#" data-goto="${esc(id)}"><div class="line l1"><span class="oname">${logo(o.logo, 16)}<span class="t">${esc(o.title)}</span>${held}</span><span class="fig num ${r.hot ? "hot" : ""}">${fig(r)}</span></div>
+    const held = (r.held || o.resets) ? `<span class="held num" title="${r.held || o.resets} limit resets held"><span class="em">${TICKET}</span>${r.held || o.resets}${r.held ? " held" : ""}</span>` : "";
+    return `<a class="ocard" href="#" id="overview-${esc(id)}" data-search-label="${esc(o.title)}" data-goto="${esc(id)}"><div class="line l1"><span class="oname">${logo(o.logo, 16)}<span class="t">${esc(o.title)}</span>${held}</span><span class="fig num ${r.hot ? "hot" : ""}">${fig(r)}</span></div>
       ${bar(r, 5)}
       <div class="line l3"><span class="q owin"><span class="wn">${esc(r.window)}</span> · ${esc(r.resets)}</span>${r.full ? "" : paceWord(r)}</div></a>`;
   }
@@ -252,7 +257,7 @@
     if (id === "status") return !!(t.incident || t.status_url);
     if (id === "spend") return !!(t.api && ((t.api.bar && t.api.bar.key === "spend") || (t.api.spend && t.api.hasMoney)));
     if (id === "balance") return !!(t.api && t.api.balance);
-    if (id === "models") return !!(t.api ? t.api.models.length : t.planModels && t.planModels.length);
+    if (id === "models") return !!(t.api?.models.length || t.modelRows?.length);
     if (id === "activity") return !!(t.series && VM.sparkFor(t.series, tabId, "activity"));
     return false;
   }
@@ -366,8 +371,14 @@
     THEME = theme === "dark" ? "dark" : "light";
     const tabOrder = o.tabOrder || VM.stripOrder;
     const order = o.order || blocksFor(tabId, dir);
-    const blocks = order.map((id) => blockHTML(dir, tabId, id, { ...o, tabOrder })).join("");
-    return `<div class="panel dir${dir} ${theme}" data-dir="${dir}" data-tab="${esc(tabId)}" data-theme="${theme}" data-mode="${MODE}">${tabsHTML(tabId, tabOrder)}<div class="body">${header(tabId, o.tabKey)}<div class="blocks" data-scope="${tabId === "overview" ? "overview" : "provider"}">${blocks}</div>${tabId === "overview" ? addProvider("addtile") : ""}</div><div class="live" aria-live="polite"></div></div>`;
+    const alertHeader = o.dashboard && tabId === "overview" && order.includes("alert");
+    const blocks = order.filter((id) => !alertHeader || id !== "alert").map((id) => blockHTML(dir, tabId, id, { ...o, tabOrder })).join("");
+    // Plan tabs normally list limits, not a Models tile. Offer the runnable IDs
+    // below those tiles without changing the order or unhiding an operator-hidden tile.
+    const extraModels = VM.tabs[tabId] && available(tabId, "models") && !tileList(tabId).includes("models") &&
+      !((VM.prefs.hidden_tiles || {})[tabId] || []).includes("models")
+      ? `<details class="plan-models"><summary>Models</summary>${modelsBlock(VM.tabs[tabId])}</details>` : "";
+    return `<div class="panel dir${dir} ${theme}" data-dir="${dir}" data-tab="${esc(tabId)}" data-theme="${theme}" data-mode="${MODE}">${tabsHTML(tabId, tabOrder)}<div class="body">${alertHeader ? `<header class="hd ov reading-head"><div class="summary">${alertBlock()}</div>${iconBtns()}</header>` : header(tabId, o.tabKey)}<div class="blocks" data-scope="${tabId === "overview" ? "overview" : "provider"}">${blocks}</div>${extraModels}${tabId === "overview" ? addProvider("addtile") : ""}</div><div class="live" aria-live="polite"></div></div>`;
   };
   window.blockHTML = blockHTML;
   window.ICONS = ICON;

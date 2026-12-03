@@ -85,7 +85,7 @@ crossfeed model-toggle claude claude-opus-5-5 off
 crossfeed menubar
 ```
 
-On macOS this installs the menu bar app from the latest [GitHub release](https://github.com/ABCastor/crossfeed-orchestrator/releases) after checking that Apple notarised it. On Linux it installs the tray after checking the release's SHA-256 sums. While no release carries a build, it prints the steps to build one from source (Swift on macOS, Go on Linux). The console also serves a narrow panel at `/panel` that works on a phone. [Menu bar and tray details](docs/CROSSFEED-TRAY.md).
+On macOS this installs the menu bar app from the latest [GitHub release](https://github.com/ABCastor/crossfeed-orchestrator/releases) after checking that Apple notarised it. On Linux it installs the tray after checking the release's SHA-256 sums. While no release carries a build, it prints the steps to build one from source (Swift on macOS, Go on Linux). On a phone the dashboard opens **Overview**: the menu bar's plans, quota gauges and provider tabs, with the dashboard sections along the bottom. Tap a provider for its readings and model list, or **More** for the other providers. A model's Copy button copies its ID. Overview uses the same tile order, hidden tiles and Used/Left preference as the menu. Desktop users can select Overview in the header or open `/overview` directly. The standalone tray panel (`/panel`) and read-only readings (`/phone`) remain available. [Menu bar and tray details](docs/CROSSFEED-TRAY.md).
 
 ## Limits
 

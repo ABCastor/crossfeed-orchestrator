@@ -15,6 +15,8 @@
 .panel button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: default; }
 .panel :focus { outline: none; }
 .panel :focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; border-radius: 4px; }
+:where(.overviewpage) .num{font:inherit;letter-spacing:inherit;white-space:normal}
+:where(.overviewpage) .q{font-size:inherit;line-height:inherit}
 .num { font-variant-numeric: tabular-nums; }
 .q { color: var(--quiet); font-weight: 400; }
 .hot { color: var(--terraText) !important; }
@@ -391,3 +393,45 @@ body.panelpage .grip { cursor: grab; }
 
 /* the last tile does not touch the panel's rounded edge */
 .dirB .blocks { margin-bottom: 8px; }
+
+.panel .plan-models{margin:8px;padding:0 12px;border-radius:8px;background:var(--tile)}
+.plan-models summary{line-height:44px;cursor:pointer;font-weight:600}
+.plan-models .thead{display:none}
+.panel .model-copy{width:100%;min-height:36px;text-align:left;align-items:center;cursor:pointer}
+.model-copy .copy-label{font-size:12px;color:var(--tealText);margin-left:auto}
+.overview-links{display:flex;justify-content:space-between;padding:0 12px}
+.overview-links a{display:flex;align-items:center;min-height:44px;font-size:13px;color:inherit}
+.overviewpage.light{color-scheme:light}
+.overviewpage.dark{color-scheme:dark}
+body.overviewpage{display:block;box-sizing:border-box;padding:0 var(--gut) 36px;background:var(--paper);color:var(--ink)}
+.reading-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.reading-head .summary{min-width:0}
+.reading-head .notice{font-size:12px;margin-top:3px}
+.overviewpage .pagebar{display:none}
+.overviewpage .frame{width:min(390px,100%);margin:0 auto}
+.overviewpage #host{padding-top:16px}
+.overviewpage .panel,.overviewpage .sheet{width:100%}
+.overviewpage .dirB .blk.prov .lift{padding:0;background:none;box-shadow:none}
+.overviewpage .olist .ocard{padding:10px 12px;border:0;border-radius:8px;background:var(--tile);box-shadow:0 0 0 .5px var(--tileEdge)}
+.overviewpage .olist .ocard + .ocard{margin-top:6px}
+.overviewpage .panel .tok{white-space:normal}
+.overviewpage #pagelive:not(.live){margin:12px 0}
+@media screen and (max-width:680px){
+  body.overviewpage{padding:env(safe-area-inset-top) 0 calc(64px + env(safe-area-inset-bottom))}
+  .overviewpage .mast{padding:0;height:0}
+  .overviewpage .mast>:not(.nav,.bar-tools,.here),.overviewpage .bar-tools>:not(.phone-settings){display:none}
+  .overviewpage .bar-tools{display:contents}
+  .overviewpage .frame{width:100%;max-width:none;padding:0}
+  .overviewpage #host{padding:0}
+  .overviewpage .panel{border-radius:0;box-shadow:none}
+  .overviewpage .tabs{overflow-x:auto;overflow-y:hidden;touch-action:pan-x}
+  .overviewpage .panel .grip{display:none} /* Settings offers the same reorder controls without dragging. */
+  .overviewpage :is(.panel,.sheet) :is(button,a,[role=link],select,input):not(.grip){
+    min-height:44px;min-width:44px}
+  .overviewpage .panel .segc{height:auto}
+  .overviewpage .panel .links a,.overviewpage .panel .addp{display:flex;align-items:center}
+  .overviewpage .panel .tokline{flex-wrap:wrap}
+  .overviewpage .panel .tmore{position:static;opacity:1;float:right}
+  .overviewpage .sheet{box-sizing:border-box}
+  .overviewpage .sheet select{height:44px} /* WebKit's native menu ignores min-height. */
+}

@@ -1,15 +1,18 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Crossfeed panel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{TITLE}}</title>
+{{DASH_ASSETS}}
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/panel/panel.css?v={{VERSION}}">
 </head>
-<body class="panelpage" data-form-token="{{TOKEN}}" data-asset-base="/static/panel">
+<body class="panelpage{{SECTION}}" data-form-token="{{TOKEN}}" data-asset-base="/static/panel">
+{{MAST}}
 <main class="frame">
   <div class="pagebar"><span>Crossfeed</span><span class="sp"></span><a class="lnk" href="/">Console ↗</a></div>
   <div id="host"></div>
   <div id="sheet"></div>
+  {{FOOTER}}
   <div id="pagelive" class="live" role="status" aria-live="polite">Loading.</div>
 </main>
 <script src="/static/panel/logos.js?v={{VERSION}}"></script>

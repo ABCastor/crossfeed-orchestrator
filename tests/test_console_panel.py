@@ -106,6 +106,14 @@ class PanelServerTests(unittest.TestCase):
             status, _body, _headers = self.request("GET", path, self.signed)
             self.assertEqual(status, 200, path)
 
+    def test_overview_is_a_signed_dashboard_section(self):
+        self.assertEqual(self.request("GET", "/overview")[0], 401)
+        status, page, headers = self.request("GET", "/overview", self.signed)
+        self.assertEqual(status, 200)
+        self.assertIn('href="/overview" aria-current="page"', page)
+        self.assertNotIn("{{", page)
+        self.assertEqual(headers["Content-Security-Policy"], console.PANEL_CSP)
+
     def test_panel_json_is_the_glance_document_plus_the_preferences(self):
         fleetctl.panel_prefs.save({"show": "used"})   # a known starting point, whatever ran before
         status, body, _headers = self.request("GET", "/panel.json", self.signed)
@@ -116,6 +124,13 @@ class PanelServerTests(unittest.TestCase):
         self.assertEqual(document["panel"]["show"], "used")
         self.assertEqual(document["panel"]["tiles"]["overview"], ["alert", "providers", "subscriptions", "tokens", "links"])
         self.assertIsInstance(document["plugins"], list)
+
+    def test_current_plan_models_include_the_id_to_copy(self):
+        status, body, _ = self.request("GET", "/panel.json", self.signed)
+        self.assertEqual(status, 200)
+        models = [m for pool in json.loads(body)["pools"] for m in pool.get("models", [])]
+        self.assertTrue(models)
+        self.assertTrue(all(m.get("model") and m.get("name") for m in models))
 
     def test_the_panel_json_needs_the_session(self):
         self.assertEqual(self.request("GET", "/panel.json")[0], 401)

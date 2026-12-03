@@ -111,6 +111,29 @@ test("the plan label is the overlay plan's name without the vendor word the head
   assert.equal(build(agy, prefs).window.VM.tabs.antigravity.fullTitle, "Antigravity");
 });
 
+test("Overview reads the native fixture's plan, share, window-held count and supplied pace", () => {
+  const doc = JSON.parse(fs.readFileSync(path.join(ROOT, "menubar/mac/Fixtures/glance-round13.json")));
+  doc.generated_at = "2026-11-27T10:02:00Z";
+  const fable = doc.pools.find(p => p.pool === "claude").limits.find(l => l.scope);
+  fable.pace = {status:"surplus", points:19, words:"19% in surplus"};
+  const model = build(doc);
+  assert.equal(model.window.VM.tabs.claude.plan, "Max 20x");
+  assert.equal(model.window.VM.tabs.claude.updated, "Updated 4 min ago");
+  assert.match(render(model, "claude", ["limits"]), /19% surplus/);
+  assert.match(render(model, "overview", ["providers"]), /1 held/);
+  const spend = render(model, "overview", ["subscriptions"]);
+  assert.match(spend, /£183/);
+  assert.doesNotMatch(spend, /£183\.00/);
+});
+
+test("plan models copy the current ID rather than the pretty or archived name", () => {
+  const doc = glance();
+  doc.pools[0].models = [{model:"claude:fixture", name:"Friendly name"}, {model:"old", name:"Old", archived:true}];
+  const detail = render(build(doc), "claude");
+  assert.match(detail, /data-copy-model="claude:fixture"[^>]+><span class="mn">Friendly name/);
+  assert.doesNotMatch(detail, /data-copy-model="old"/);
+});
+
 test("the Resets tile names itself and its row button is Use", () => {
   const html = render(build(), "claude");
   assert.match(html, /<div class="rhead">Resets<\/div>/);

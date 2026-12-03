@@ -46,7 +46,8 @@ window.buildModel = function (glance, preferences) {
     const scope = l.scope ? String(l.scope).replace(/ only$/, "") : null;
     const r = { key: l.name, minutes: l.minutes == null ? 0 : l.minutes, used: Math.min(100, Number(l.used_percent) || 0) };
     r.window = scope ? `${scope} ${String(l.title || l.name).toLowerCase()}` : (l.title || l.name);
-    r.resets = l.resets ? "resets " + l.resets : (l.reset_at ? "resets " + when(l.reset_at) : (l.reset_unknown ? "reset unknown" : "no reset clock"));
+    const reset = when(l.reset_at) || l.resets;
+    r.resets = reset ? "resets " + reset : (l.reset_unknown ? "reset unknown" : "no reset clock");
     const p = l.pace;
     r.full = (Number(l.used_percent) || 0) >= 100;
     r.tick = p && p.elapsed_percent != null && !r.full ? Number(p.elapsed_percent) : null;
@@ -56,6 +57,14 @@ window.buildModel = function (glance, preferences) {
     r.paceWord = r.delta == null ? null : Math.abs(r.delta) < 1 ? "on pace" : `${Math.round(Math.abs(r.delta))}% ${r.delta > 0 ? "deficit" : "surplus"}`;
     if (runOut && r.delta > 0) r.paceWord = `${Math.round(r.delta)}% deficit`;
     r.state = r.full ? "full" : r.delta == null ? "none" : r.delta > 0 ? "deficit" : "surplus";
+    // The source may know the pace without supplying a tick for the bar.
+    const stated = words.match(/(\d+(?:\.\d+)?)%\s+(?:in\s+)?(deficit|surplus)/i);
+    const status = ["deficit", "surplus"].includes(p?.status) ? p.status : stated?.[2]?.toLowerCase();
+    const points = p?.points ?? stated?.[1];
+    if (!r.full && status && points != null && Number.isFinite(Number(points))) {
+      r.state = status;
+      r.paceWord = Math.round(Math.abs(Number(points))) + "% " + status;
+    }
     r.runsOutS = runOut ? parseSpan(runOut[1])
       : (p && p.status === "deficit" && p.runs_out_in_s ? Number(p.runs_out_in_s) : null);
     // A reset held for this window is capacity: nothing about it "runs out" (BR-QUOTA-005).
@@ -94,7 +103,8 @@ window.buildModel = function (glance, preferences) {
     return { today: Number(t.today) || 0, todayText: big(Number(t.today) || 0), days: t.days.map(Number) };
   };
   const updated = (p) => {
-    const apiAge = p.api && p.api.observed_at ? (NOW - Date.parse(p.api.observed_at)) / 1000 : NaN;
+    const stamp = p.api?.observed_at || p.reading_observed_at;
+    const apiAge = stamp ? (NOW - Date.parse(stamp)) / 1000 : NaN;
     const age = p.reading_age_s != null ? Number(p.reading_age_s) : (Number.isFinite(apiAge) ? Math.max(0, apiAge) : NaN);
     if (Number.isFinite(age)) return age <= 60 ? "Updated just now" : `Updated ${Math.round(age / 60)} min ago`;
     return p.reading_observed_at ? "Read " + when(p.reading_observed_at) : "Not read yet";
@@ -269,11 +279,12 @@ window.buildModel = function (glance, preferences) {
       id, title, fullTitle: id === "antigravity" ? "Antigravity" : API_NAME[id] || PLAN_NAME[id] || title,
       shortTitle: id === "antigravity" ? "AGY" : title,
       logo: logoFor(id, pools),
-      plan: planLabel((lead.plan || {}).name, id),
+      plan: planLabel(lead.plan?.name || (G.subscription_spend?.plans || []).find((p) => p.id === lead.subscription || p.id === id)?.name || lead.billing?.plan, id),
       updated: updated(lead),
       badge: full ? { word: "Used up", tone: "hot" } : worst >= 90 ? { word: "Low", tone: "hot" } : null,
       sections, resets, credits, tokens, series, api, isApi: isApi(id),
       // The models a plan runs now, by the names the operator knows (GPT-6 Pro first on Crossfeed Chat).
+      modelRows: pools.flatMap((p) => p.models || []).filter((m) => m && m.name && !m.archived && !m.retired_on),
       planModels: (lead.models || []).filter((m) => m && m.name && !m.archived).map((m) => String(m.name)),
       policy: policy(lead.subscription),
       incident: incident(lead),
@@ -506,9 +517,9 @@ window.buildModel = function (glance, preferences) {
   const subs = plans.map((p) => ({
     id: p.id, name: p.name || p.id, note: null,
     shareText: p.share === "1/2" ? "½" : (p.share && p.share !== "1/1" ? p.share : null),
-    full: money(p.amount, p.currency),
+    full: p.share ? money(p.amount, p.currency) : "",
     yoursText: p.operator_usd != null ? "$" + Math.round(Number(p.operator_usd))
-      : (p.operator_amount != null ? money(p.operator_amount, p.currency) : "—"),
+      : money(String(p.operator_amount ?? p.amount).replace(/\.00$/, ""), p.currency),
   }));
   const usd = spend.usd || null;
   const total = usd ? "≈ $" + Math.round(Number(usd.operator != null ? usd.operator : usd.total) || 0) : "";

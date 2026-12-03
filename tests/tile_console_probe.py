@@ -26,7 +26,7 @@ def check(browser, engine, width, height, theme, shots):
 
         for path in ('/usage', '/settings', '/benchmarks', '/'):
             if path == '/':
-                open_providers(lambda: page.goto(ORIGIN + path, wait_until='networkidle'))
+                open_providers(lambda: page.goto(ORIGIN + '/?section=providers', wait_until='networkidle'))
             else:
                 page.goto(ORIGIN + path, wait_until='networkidle')
             tiles = page.locator('.board-tile:visible')

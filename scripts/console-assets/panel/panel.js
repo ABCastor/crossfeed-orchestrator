@@ -50,7 +50,7 @@
       order: S.order && S.orderTab === S.tab ? S.order : order,
       tabOrder: S.tabOrder.length ? S.tabOrder : window.VM.stripOrder,
       confirm: S.confirm, used: S.used, confirmError: S.confirmError, mode: S.mode,
-      appearance: prefs().appearance || "system",
+      appearance: prefs().appearance || "system", dashboard: location.pathname === "/overview",
     });
     const panel = host.querySelector(".panel");
     if (S.refreshing) panel.querySelectorAll('[data-act="refresh"]').forEach((b) => b.classList.add("spin"));
@@ -114,6 +114,7 @@
     location.hash = "#tab=" + encodeURIComponent(id);
     if (id !== "more") { prefs().last_tab = id; change({ last_tab: id }); }   // the list is a place to pass through, never one to reopen on
     render();
+    if (location.pathname === "/overview") window.scrollTo(0, 0);
   }
 
   // A tile that is listed but not drawn (no reading yet) keeps its place next to its neighbours.
@@ -178,6 +179,15 @@
   }
   host.addEventListener("click", (event) => {
     if (longPressed) { longPressed = false; event.preventDefault(); return; }
+    const copy = event.target.closest("[data-copy-model]");
+    if (copy) {
+      const label = copy.querySelector(".copy-label");
+      (navigator.clipboard ? navigator.clipboard.writeText(copy.dataset.copyModel) : Promise.reject()).then(() => {
+        label.textContent = "Copied";
+        live.textContent = "Copied " + copy.dataset.copyModel;
+      }).catch(() => { label.textContent = "Copy failed"; });
+      return;
+    }
     if (event.target.closest("button, a, input, .cmenu")) return;
     const hit = event.target.closest("[data-href]");
     if (hit && host.contains(hit)) follow(hit.dataset.href);
@@ -635,6 +645,7 @@
     const allowed = selectable();
     const named = hash.get("tab");
     if (named && allowed.includes(named)) return named;
+    if (location.pathname === "/overview") return "overview";
     const open = prefs().open_on || "last";
     const wanted = open === "last" ? prefs().last_tab : open;
     return allowed.includes(wanted) ? wanted : "overview";
@@ -667,7 +678,7 @@
       return;
     }
     if (S.settings) { S.settings = null; renderSheet(true); }
-    const tab = hash.get("tab");
+    const tab = hash.get("tab") || (location.pathname === "/overview" ? "overview" : null);
     if (tab && selectable().includes(tab) && (tab !== S.tab || hash.get("use"))) {
       S.tab = tab; S.confirm = null; S.confirmError = null;
       applyUse(hash);
@@ -675,6 +686,17 @@
     }
   });
   if (dark && dark.addEventListener) dark.addEventListener("change", () => { if ((prefs().appearance || "system") === "system") { render(); } });
+
+  // The draggable layout measures pixels; remeasure on rotation or a resized desktop.
+  if (location.pathname === "/overview") {
+    let width = host.clientWidth;
+    new ResizeObserver(() => {
+      if (width !== host.clientWidth) {
+        width = host.clientWidth;
+        if (window.__ready) render();
+      }
+    }).observe(host);
+  }
 
   // ---- start ---------------------------------------------------------------------------------
   async function boot() {
@@ -690,7 +712,7 @@
       window.__ready = true;
       refreshOnOpen();
     } catch (error) {
-      if (live) live.textContent = "Could not read the panel: " + String(error);
+      if (live) { live.classList.remove("live"); live.textContent = "Could not read the panel. Reload to try again."; }
     }
   }
   const api2 = () => ({ S, render, reload, refreshAndReload, selectTab, openSettings, save, api: () => api });

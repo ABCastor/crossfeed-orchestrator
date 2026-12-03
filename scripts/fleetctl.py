@@ -7646,7 +7646,7 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
         # Glance needs attribution, not free-form reasons, ceilings or history.
         row["level_control"] = {key: record[key] for key in ("actor", "when") if key in record} or None
         row.update(subscription=pool.get("subscription"), **control_attribution(record))
-        row["models"] = [{"name": ("ChatGPT media" if option["model"] == "chatgpt:media-unattended" else None)
+        row["models"] = [{"model": option["model"], "name": ("ChatGPT media" if option["model"] == "chatgpt:media-unattended" else None)
                                   or (chat_row_name(by_model.get(option["model"])) if row["pool"] == "chatgpt-work" else None)
                                   or names.get(option["model"]) or pretty_model_name(option["model"]),
                           "family": option.get("family"), "typical_cost_usd": option.get("typical_cost_usd"),

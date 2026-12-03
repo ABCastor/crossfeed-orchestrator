@@ -1,0 +1,123 @@
+"""Optional no-network Overview journey; OVERVIEW_SHOTS keeps the comparison frames."""
+import json
+import os
+from pathlib import Path
+from unittest.mock import patch
+from playwright.sync_api import sync_playwright
+from tests.mobile_console_probe import ORIGIN, RemoteDashboardTests, relay_console
+from scripts import panel_prefs
+
+ROOT = Path(__file__).resolve().parents[1]
+GLANCE = json.loads((ROOT / 'menubar/mac/Fixtures/glance-round13.json').read_text())
+NOW = '2026-11-27T10:02:00Z'
+
+
+def check(browser, engine, width, height, theme):
+    mobile = width < 500
+    fixture = RemoteDashboardTests()
+    ctx = browser.new_context(viewport={'width': width, 'height': height}, color_scheme=theme,
+                              timezone_id='Europe/Rome', is_mobile=mobile, has_touch=mobile,
+                              reduced_motion='reduce')
+    try:
+        if engine == 'chromium':
+            ctx.grant_permissions(['clipboard-read', 'clipboard-write'], origin=ORIGIN)
+        fixture.setUp()
+        fixture.enterContext(patch.dict(os.environ, {'FLEET_PANEL_PREFS': str(fixture.app.state_dir / 'panel.json')}))
+        panel_prefs.save({'refresh': {'on_open': False, 'every_minutes': 0}, 'last_tab': 'claude'})
+        fixture.app.panel_payload = lambda: dict(GLANCE, generated_at=NOW, panel=panel_prefs.load())
+        posts, errors = [], []
+        relay_console(ctx, fixture, posts)
+        page = ctx.new_page()
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.set_default_timeout(6000)
+        def shot(view):
+            if os.environ.get('OVERVIEW_SHOTS'):
+                page.screenshot(path=str(Path(os.environ['OVERVIEW_SHOTS']) / f'{engine}-{width}-{view}-{theme}.png'))
+        def metrics():
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+            if mobile:
+                small = page.locator('#host :is(button,a,summary,[role=link]):visible, #sheet :is(button,select,input):visible, .nav a:visible, .phone-settings:visible').evaluate_all('''ns=>ns.filter(n=>{const r=n.getBoundingClientRect();return r.width<43.99||r.height<43.99}).map(n=>[n.tagName,n.className,n.getAttribute("type"),n.getAttribute("aria-label"),n.clientWidth,n.clientHeight])''')
+                assert not small, small
+        nav = page.get_by_role('navigation', name='Main')
+        page.goto(ORIGIN, wait_until='networkidle')
+        if not mobile:
+            assert page.url == ORIGIN + '/'
+            assert nav.bounding_box()['y'] < height / 2
+            nav.get_by_text('Overview').click()
+        page.wait_for_url(ORIGIN + '/overview')
+        page.locator('.panel[data-tab=overview]').wait_for()
+        metrics()
+        shot('overview')
+        if mobile:
+            def knot():
+                selected = page.locator('.mast :is(.nav a,.phone-settings)[aria-current]:visible')
+                box = selected.bounding_box()
+                dot = page.locator('.mast .here').bounding_box()
+                assert dot['width'] == 8 and abs(dot['x']+4-box['x']-box['width']/2) < 1
+                assert abs(dot['y']+4-nav.bounding_box()['y']-1) < 1
+                return dot['x']
+            start = knot()
+            assert nav.bounding_box()['y'] >= height-80
+            nav.get_by_text('Usage').click()
+            assert knot() > start and nav.bounding_box()['y'] >= height-80
+            page.locator('.phone-settings').click()
+            assert knot() > start
+            nav.get_by_text('Overview').click()
+        page.locator('.ocard[data-goto=claude]').click()
+        page.locator('.panel[data-tab=claude]').wait_for()
+        metrics()
+        shot('claude')
+        page.go_back()
+        page.locator('.panel[data-tab=overview]').wait_for()
+        page.get_by_role('tab', name='More').click()
+        page.locator('.panel[data-tab=more]').wait_for()
+        metrics()
+        if mobile:
+            shot('more')
+        page.locator('[data-more-id=openrouter-free]').click()
+        copy = page.locator('[data-copy-model="anthropic/claude-sonnet-5.5"]')
+        copy.click()
+        page.get_by_text('Copied', exact=True).wait_for()
+        if mobile:
+            shot('model-copy')
+        # Paste into an ordinary editable field. No clipboard permission shim or mock.
+        page.evaluate('''() => {let t=document.createElement('textarea');t.id='paste-check';document.body.append(t);t.focus()}''')
+        page.keyboard.press('Meta+v')
+        assert page.locator('#paste-check').input_value() == 'anthropic/claude-sonnet-5.5'
+        page.locator('#paste-check').evaluate('n=>n.remove()')
+        page.locator('[data-act=settings]').click()
+        metrics()
+        page.locator('[data-set=show][data-value=left]').click()
+        page.wait_for_function("document.querySelector('.panel').dataset.mode === 'left'")
+        page.locator('[data-sheet=close]').click()
+        page.reload(wait_until='networkidle')
+        page.locator('.panel[data-mode=left]').wait_for()
+        assert ('/panel/prefs', 200) in posts and panel_prefs.load()['show'] == 'left'
+        # A change made by the menu, not this browser: reread the same preference file.
+        prefs = panel_prefs.load()
+        prefs['tiles']['overview'] = ['tokens', 'subscriptions', 'providers', 'links', 'alert']
+        prefs['hidden_tiles']['overview'] = ['subscriptions']
+        prefs['tabs'] = ['overview', 'codex', 'claude', *[t for t in prefs['tabs'] if t not in ('overview', 'codex', 'claude')]]
+        panel_prefs.save(prefs)
+        page.goto(ORIGIN + '/overview')
+        page.locator('.panel[data-tab=overview]').wait_for()
+        blocks = page.locator('.blk').evaluate_all("ns=>ns.map(n=>n.dataset.block)")
+        assert blocks[0] == 'tokens' and 'subscriptions' not in blocks, blocks
+        assert page.locator('.ocard').first.get_attribute('data-goto') == 'codex'
+        assert not errors, errors
+        print(f'{engine} {width}x{height} {theme}: navigation, provider, More, clipboard paste, persistent Left and layout OK', flush=True)
+    finally:
+        ctx.close()
+        fixture.doCleanups()
+
+
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        for engine in os.getenv('OVERVIEW_ENGINES', 'webkit chromium').split():
+            browser = getattr(pw, engine).launch()
+            try:
+                for width, height in [(390, 844), (1440, 900)]:
+                    for theme in ['light', 'dark']:
+                        check(browser, engine, width, height, theme)
+            finally:
+                browser.close()

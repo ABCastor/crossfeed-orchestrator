@@ -44,6 +44,9 @@ def main(engine='webkit', viewport=None):
             relay_console(ctx, fixture, posts)
             page = ctx.new_page()
             page.goto(ORIGIN, wait_until="networkidle")
+            if not viewport or viewport[0] <= 680:
+                page.wait_for_url(ORIGIN + "/overview")
+                page.get_by_role("navigation", name="Main").get_by_text("Providers").click()
             level = page.locator('form[action="/level"]:has(input[value="claude"]) button[value="high"]').first
             (level.tap if device.get('has_touch') else level.click)(timeout=5000)
             page.wait_for_function("""() => document.querySelector('form[action="/level"]:has(input[value="claude"]) button[value="high"][aria-checked="true"]') !== null""")
