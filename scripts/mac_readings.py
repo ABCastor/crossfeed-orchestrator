@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 try:
-    import native_usage
+    import native_usage, pi_observations, api_usage
 except ImportError:  # imported from the console as scripts.mac_readings
-    from scripts import native_usage
+    from scripts import native_usage, pi_observations, api_usage
 
 SCHEMA = 1
 CONFIG = "readings-source.json"
@@ -58,7 +58,7 @@ def _clean(snapshot: Any) -> dict[str, Any] | None:
 
 def _pool_tokens(state_dir: Path, roster: dict[str, Any] | None, now: dt.datetime | None) -> dict[str, Any]:
     """{pool: {today, days}} from this machine's saved usage-cost caches; a pool with no cache has none."""
-    out: dict[str, Any] = {}
+    rows = {pool: {"pool": pool} for pool in (roster or {}).get("quota_pools", {})}
     for pool, config in ((roster or {}).get("quota_pools") or {}).items():
         reader = (config or {}).get("quota_refresh") if isinstance(config, dict) else None
         oracle = (reader or {}).get("oracle") if isinstance(reader, dict) else None
@@ -70,8 +70,12 @@ def _pool_tokens(state_dir: Path, roster: dict[str, Any] | None, now: dt.datetim
         except (OSError, ValueError):
             continue
         if isinstance(cost, dict) and (block := native_usage.token_history(cost, now)):
-            out[pool] = block
-    return out
+            rows[pool].update(tokens=block, usage_cost=cost)
+    entries = list(rows.values())
+    api_usage.attach(entries, state_dir, now=now)
+    pi_observations.attach_tokens(entries, state_dir, now or dt.datetime.now(dt.timezone.utc),
+                                  native_usage._local_cost_roots("claude"))
+    return {row["pool"]: row["tokens"] for row in entries if "tokens" in row}
 
 
 def export(state_dir: Path, now: dt.datetime | None = None,
@@ -84,11 +88,17 @@ def export(state_dir: Path, now: dt.datetime | None = None,
     snapshots = runtime.get("quota_snapshots") if isinstance(runtime, dict) else None
     cleaned = {pool: row for pool, snap in sorted((snapshots or {}).items())
                if isinstance(pool, str) and (row := _clean(snap))}
-    for pool, block in _pool_tokens(state_dir, roster, now).items():
+    tokens = _pool_tokens(state_dir, roster, now)
+    for pool, block in tokens.items():
         if pool in cleaned:
             cleaned[pool] = {**cleaned[pool], "tokens": block}
     stamp = (now or dt.datetime.now(dt.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"schema": SCHEMA, "generated_at": stamp, "snapshots": cleaned}
+    result = {"schema": SCHEMA, "generated_at": stamp, "snapshots": cleaned}
+    observed = {p:b for p,b in tokens.items() if b.get("observed")}
+    if observed:
+        # A Google API key need not have an allowance snapshot. Never invent one.
+        result.update(token_day=(now or dt.datetime.now()).astimezone().date().isoformat(), observed_tokens=observed)
+    return result
 
 
 def source_url(state_dir: Path) -> str | None:
@@ -148,6 +158,12 @@ def pull(state_dir: Path, *, fetch: Callable[[str, float], bytes] | None = None,
                      if isinstance(pool, str) and (row := _clean(snap))}
         kept = {"fetched_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "snapshots": snapshots}
         state_dir.mkdir(parents=True, exist_ok=True)
+        observed = data.get("observed_tokens")
+        if isinstance(observed, dict) and isinstance(data.get("token_day"), str):
+            day = dt.date.fromisoformat(data["token_day"])
+            kept.update(token_day=day.isoformat(), observed_tokens={pool:block for pool,value in observed.items()
+                        if pool in pi_observations.POOLS.values() and (block := native_usage._token_block(value))
+                        and block.get("observed")})
         temporary = cache.with_suffix(".tmp")
         temporary.write_text(json.dumps(kept, sort_keys=True), encoding="utf-8")
         os.replace(temporary, cache)
@@ -186,6 +202,27 @@ def adopt(runtime: dict[str, Any], kept: dict[str, Any] | None, pools: set[str] 
         errors.pop(pool, None)
         adopted.append(pool)
     return adopted
+
+
+def attach_shared_tokens(rows, state_dir, now):
+    """Use the last Mac presentation reading, independent of the allowance clock."""
+    if not state_dir or not (state_dir / CACHE).exists() or not source_url(state_dir):
+        return
+    kept = _last_good(state_dir / CACHE) or {}
+    try:
+        age = (now.astimezone().date() - dt.date.fromisoformat(kept["token_day"])).days
+    except (ValueError, KeyError, TypeError):
+        return
+    observed = kept.get("observed_tokens")
+    if not isinstance(observed, dict):
+        return
+    for row in rows:
+        block = native_usage._token_block(observed.get(row["pool"]))
+        if block and 0 <= age < 30 and block.get("observed"):
+            days = (block["days"] + [0] * age)[-30:]
+            row["tokens"] = {**block, "days": days, "today": days[-1]}
+        elif age >= 30 and row.get("reading_origin") == "mac" and (row.get("tokens") or {}).get("observed"):
+            row.pop("tokens")
 
 
 def origin_of(snapshot: dict[str, Any]) -> str:

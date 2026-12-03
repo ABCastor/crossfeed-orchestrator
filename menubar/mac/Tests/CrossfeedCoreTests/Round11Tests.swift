@@ -348,6 +348,15 @@ final class TileModelTests: XCTestCase {
         XCTAssertNil(none.total, "no USD total from fleetctl: no total is made up")
     }
 
+    func testObservedPoolReplacesItsOwnApiTokensButKeepsOtherPools() throws {
+        let json = #"{"schema":1,"pools":[{"pool":"gemini-metered","tokens":{"observed":true,"today":41,"days":[21,41]},"api":{"days":[{"tokens":9}]}},{"pool":"openrouter-free","api":{"days":[{"tokens":5}]}}]}"#
+        let g = try Glance.decode(Data(json.utf8))
+        let chart = try XCTUnwrap(try presenter().tokensModel(g.pools))
+        XCTAssertEqual(chart.days, [21, 46])
+        XCTAssertEqual(chart.today, "46")
+        XCTAssertEqual(chart.caption, " observed tokens today")
+    }
+
     func testOverviewTokensSumEveryProviderPerDay() throws {
         let tokens = try presenter().overviewPage(order: [], show: .used).tokens!
         XCTAssertEqual(tokens.today, "958M")

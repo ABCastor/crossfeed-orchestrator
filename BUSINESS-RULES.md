@@ -455,3 +455,9 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - Authority: operator request for all supported browser modes and both Gemini surfaces in the tracker and menu.
 - implemented-by: `scripts/route_usage.py:project` · `scripts/fleetctl.py:glance_payload` · `scripts/usage_page.py:route_table`.
 - tested-by: `tests/test_route_usage.py:Routes`.
+
+## BR-ROUTE-USAGE-002 — Attribute observed Pi tokens to the paying pool [OPERATOR-DIRECTED 2026-12-03]
+- RULE: The opted-in Pi journal reader counts an assistant receipt once (provider response ID, otherwise journal message ID and timestamp). The OAuth OpenAI route belongs to Codex; Claude Bridge to Claude; GitHub Copilot to Copilot; OpenCode Go to Go; Google Generative AI to Gemini Metered, never Antigravity; OpenRouter to the OpenRouter account. Unknown routes, including Typesafe without an attributed pool, are not guessed. Calendar-day observations include cache tokens where reported. They change neither money, requests, quota percentages nor routing.
+- Overlap: separate journal roots and Crossfeed's sessionless API workers add. When the bridge projects directory resolves to a native Claude projects root, the receipts lack a common response ID. Use the larger observation per day as a lower bound, not a sum that bills the same work twice. Likewise, don't add local observations to provider-wide API counts.
+- Authority: operator's 3 December report that graphs omit Pi chats and helpers; quota meters are already correct.
+- implemented-by: `scripts/pi_observations.py:daily_tokens,attach_tokens`; tested-by: `tests/test_pi_observations.py:PiObservations`.

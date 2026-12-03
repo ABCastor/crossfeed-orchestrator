@@ -177,13 +177,15 @@ python3 scripts/pi_observations.py --state "$STATE_DIR" \
   --sessions "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/sessions" --enable-auto
 ```
 
+The same opt-in feeds the menu bar and web dashboard's observed token graphs (30 local calendar days): OpenAI OAuth → Codex, Claude Bridge → Claude, GitHub Copilot → Copilot, OpenCode Go → Go, Google API → Gemini Metered, and OpenRouter → OpenRouter. The provider's own allowance and spend readings do not change. If the bridge shares Claude Code's projects directory, the two logs can describe the same responses without a common ID: each day shows the larger observed count as a lower bound, not their sum.
+
 The first command reads a bounded batch. Later dashboard refreshes resume from private cursors. Repeat the command to catch up sooner. Rendering reads only the aggregate cache. To stop automatic reads, use `--disable-auto` instead of `--sessions … --enable-auto`. The cache holds counts, token fields and hashed deduplication keys, not prompts, raw IDs or project paths. Deleted, oversized or unavailable journals can leave gaps.
 
 ### Limits in the menu bar
 
 `fleetctl.py glance` prints one line (the lead pool, every pool at least 80% used, then the full ones) and every pool's limits with their resets, from the same snapshot routing reads. `scripts/menubar-plugin/crossfeed-limits.5m.sh` is a [SwiftBar](https://swiftbar.app) or xbar plugin around it: link it into the plugin folder and it refreshes every five minutes, reading a provider again only when its TTL has passed. `CROSSFEED_GLANCE_LEAD` names the pool always shown (default `claude`); a pool's optional `short_label` shortens its name in the line.
 
-The glance also carries each pool's usable limit resets and, where the provider has a usage log, today's tokens and the last 14 daily totals for the menu's sparkline. Reset grants are named by the first window they clear, and `fleetctl.py use-reset claude --key <key>` says which grant it would use and sends nothing; `--yes` sends that one claim and reports the grant's remaining count afterwards. The first live use is the operator's.
+The glance also carries each pool's usable limit resets and, where the provider has a usage log, today's observed tokens and up to 30 daily totals for the menu's sparkline. Reset grants are named by the first window they clear, and `fleetctl.py use-reset claude --key <key>` says which grant it would use and sends nothing; `--yes` sends that one claim and reports the grant's remaining count afterwards. The first live use is the operator's.
 
 Each limit with a known length and reset also shows its pace, as CodexBar does: elapsed share of the window minus used share. `18% surplus` means usage is 18 points behind an even spend, so at this rate the reset destroys allowance; `21% in deficit, runs out in 5d 14h` means usage is ahead and, at the oracle's ETA or else the window's average rate, runs out before the reset. Under a tenth of the way into a window the deficit is said without a run-out time (`too early to project`); differences under one point read `on pace`. A reading kept through a failed read shows no pace, because its usage can only have grown. The verbose brief and `brief --json` carry the same reading on every limit (`limits[].pace`).
 

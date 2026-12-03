@@ -316,15 +316,20 @@ extension Presenter {
     private func series(_ pools: [Pool], _ metric: ChartMetric) -> (values: [Double], today: Double?)? {
         switch metric {
         case .tokens:
-            let own = pools.compactMap(\.tokens)
-            if !own.isEmpty {
-                let length = own.map { $0.days.count }.max() ?? 0
-                var days = [Double](repeating: 0, count: length)
-                for s in own { for (offset, value) in s.days.reversed().enumerated() { days[length - 1 - offset] += Double(value) } }
-                return (days, Double(own.reduce(0) { $0 + $1.today }))
+            // Choose one series per pool: the observed block includes that pool's native/API
+            // counts. Other API-only pools still contribute to a mixed overview.
+            let parts = pools.compactMap { pool -> ([Int64], Int64)? in
+                if let own = pool.tokens { return (own.days, own.today) }
+                guard let api = pool.api, api.days.contains(where: { $0.tokens != nil }) else { return nil }
+                let days = api.days.map { $0.tokens ?? 0 }
+                return (days, days.last ?? 0)
             }
-            let api = pools.compactMap(\.api).filter { $0.days.contains { $0.tokens != nil } }
-            return merged(api) { $0.tokens.map(Double.init) }.map { ($0, $0.last) }
+            guard let length = parts.map({ $0.0.count }).max() else { return nil }
+            var days = [Double](repeating: 0, count: length)
+            for (part, _) in parts {
+                for (offset, value) in part.reversed().enumerated() { days[length - 1 - offset] += Double(value) }
+            }
+            return (days, parts.reduce(0.0) { $0 + Double($1.1) })
         case .cost:
             let api = pools.compactMap(\.api).filter { $0.days.contains { $0.usd != nil } }
             let todays = api.compactMap { $0.spend?.todayUSD }
@@ -360,7 +365,7 @@ extension Presenter {
         let today = data.today ?? shown.last ?? 0
         let figure: String, caption: String, days: [Int64]
         switch metric {
-        case .tokens: figure = Self.big(Int64(today)); caption = " tokens today"; days = shown.map { Int64($0) }
+        case .tokens: figure = Self.big(Int64(today)); caption = " observed tokens today"; days = shown.map { Int64($0) }
         case .cost: figure = Self.usd(today); caption = " spent today"; days = shown.map { Int64(($0 * 100).rounded()) }
         case .requests: figure = Self.big(Int64(today)); caption = " requests today"; days = shown.map { Int64($0) }
         }

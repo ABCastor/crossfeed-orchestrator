@@ -338,6 +338,20 @@ test("the graph offers the metrics a pool has and a 7, 14 or 30 day range, and k
   assert.match(render(costly, "claude", ["tokens"]), /\$3\.00<\/b> <span class="q">today/);
 });
 
+test("observed tokens win over native and API graph data without replacing the dollar series", () => {
+  const doc = structuredClone(withApi());
+  for (const [id, tile] of [["claude", "tokens"], ["openrouter-free", "activity"]]) {
+    const row = doc.pools.find(p => p.pool === id);
+    row.tokens = { observed: true, today: 456, days: [123, 456] };
+    row.usage_cost = {daily: [{tokens: 4, usd: 1}]};
+    const w = build(doc, apiPrefs({tile_options: {[id + "/" + tile]: {metric: "tokens"}}})).window;
+    const sp = w.sparkInfo(id, tile);
+    assert.deepEqual([...sp.values], [123, 456]);
+    assert.match(render(w, id, [tile]), /observed tokens today/);
+    assert.ok(sp.metrics.includes("cost"));
+  }
+});
+
 test("the menu bar title follows icon, text, provider, window, count and extra", () => {
   const model = (menubar) => build(withApi(), apiPrefs({ menubar })).window.VM;
   const base = model({}).barTitle({});
