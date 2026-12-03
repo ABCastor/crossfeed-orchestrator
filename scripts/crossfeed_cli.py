@@ -430,6 +430,7 @@ and sends every agent job to a plan that has room.
   decide     run a typed judgment (requires optional crossfeed-decisions module)
   studio-repo  ask Google AI Studio about a public or explicitly scoped local repository (opt-in, read-only)
   console    open the local console (--no-open prints the link instead)
+  remote     serve the owner-only phone dashboard (see docs/REMOTE-CONSOLE.md)
   menubar    install the macOS menu bar app or the Linux tray
 
 Every other fleetctl command works too: crossfeed <command> --help.
@@ -471,6 +472,9 @@ def main(argv: list[str] | None = None) -> int:
         parser = argparse.ArgumentParser(prog="crossfeed menubar",
                                          description="Install the menu bar app (macOS) or the tray (Linux).")
         return menubar(parser.parse_args(argv[1:]))
+    if argv[0] == "remote":
+        script = ROOT / "scripts" / "remote_console.py"
+        os.execv(sys.executable, [sys.executable, str(script), *argv[1:]])
     fleetctl = ROOT / "scripts" / "fleetctl.py"
     os.execv(sys.executable, [sys.executable, str(fleetctl), *argv])
     return 0  # not reached

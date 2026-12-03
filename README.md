@@ -87,6 +87,8 @@ crossfeed menubar
 
 On macOS this installs the menu bar app from the latest [GitHub release](https://github.com/ABCastor/crossfeed-orchestrator/releases) after checking that Apple notarised it. On Linux it installs the tray after checking the release's SHA-256 sums. While no release carries a build, it prints the steps to build one from source (Swift on macOS, Go on Linux). On a phone the dashboard opens **Overview**: the menu bar's plans, quota gauges and provider tabs, with the dashboard sections along the bottom. Tap a provider for its readings and model list, or **More** for the other providers. A model's Copy button copies its ID. Overview uses the same tile order, hidden tiles and Used/Left preference as the menu. Desktop users can select Overview in the header or open `/overview` directly. The standalone tray panel (`/panel`) and read-only readings (`/phone`) remain available. [Menu bar and tray details](docs/CROSSFEED-TRAY.md).
 
+[Open the full dashboard on your phone](docs/REMOTE-CONSOLE.md) over your own private Tailscale network, or use Cloudflare Access if you prefer a browser-only login.
+
 ## Limits
 
 - **Windows is not supported.** Linux runs the core and the tests; the tray has not been run in a real desktop panel. See [Linux](docs/LINUX.md).
