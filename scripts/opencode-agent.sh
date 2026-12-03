@@ -372,7 +372,8 @@ while : ; do
   lease_budget="$ROSTER_TIMEOUT"
   if [ -n "$TIMEOUT" ] && [ "$TIMEOUT" -gt "$lease_budget" ]; then lease_budget="$TIMEOUT"; fi
   lease_ttl=$((lease_budget + KILL_AFTER + 60))
-  if lease_token="$("$HERE/fleetctl.py" acquire --lane "$LANE" --ttl "$lease_ttl" 2>"$acquire_err")"; then
+  # Replace the $(...) subshell so fleetctl's direct parent is the wrapper, even on Bash 3.2.
+  if lease_token="$(exec "$HERE/fleetctl.py" acquire --lane "$LANE" --ttl "$lease_ttl" --pid "$$" 2>"$acquire_err")"; then
     break
   fi
   # Only lane contention is recoverable here; quota exhaustion is not.

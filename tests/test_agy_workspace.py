@@ -1,7 +1,9 @@
 """Read-only execution contract against a fake Antigravity executable."""
+import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 from tests.test_switch_respected import Sandbox, SCRIPTS
 
@@ -71,6 +73,43 @@ printf 'fake result\\n'
         self.assertEqual(self.tracked.read_text(), 'canary 1\n')
         self.assertEqual(self.untracked.read_text(), 'untracked 1\n')
         self.assert_copy_was_granted_and_removed()
+
+    def test_live_wrapper_owns_single_slot(self):
+        lane = next(row for row in self.roster['lanes'] if row['lane_id'] == self.lane)
+        lane['max_parallel'] = 1
+        self.write_roster(self.roster)
+        ready = self.root / 'started'
+        finish = self.root / 'finish'
+        self.fake_cli('agy', '''
+if [ -n "${HOLD:-}" ]; then
+  touch "$READY"
+  while [ ! -f "$FINISH" ]; do sleep 0.1; done
+fi
+printf 'fake result\\n'
+''')
+        cmd = ['bash', str(SCRIPTS / 'agy-agent.sh'), '--lane', self.lane,
+               '--prompt', 'test', '--dir', str(self.work), '--timeout', '60']
+        with subprocess.Popen(cmd, cwd=self.root, env=dict(self.env, HOLD='1', READY=str(ready),
+                              FINISH=str(finish)), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True) as holder:
+            try:
+                deadline = time.monotonic() + 30
+                while not ready.exists() and holder.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(ready.exists(), 'first fake worker never started')
+                leases = json.loads((self.state / 'runtime.json').read_text())['leases']
+                with self.subTest('recorded owner is the long-lived wrapper'):
+                    self.assertEqual([lease['pid'] for lease in leases], [holder.pid])
+                with self.subTest('second wrapper is denied while first runs'):
+                    second = subprocess.run(cmd, cwd=self.root, env=self.env, text=True,
+                                            capture_output=True, timeout=30)
+                    self.assertEqual(second.returncode, 5, second.stderr)
+                    self.assertIn('1 active lease(s), cap is 1', second.stderr)
+            finally:
+                finish.touch()
+                _, err = holder.communicate(timeout=30)
+            self.assertEqual(holder.returncode, 0, err)
+        self.assertEqual(json.loads((self.state / 'runtime.json').read_text())['leases'], [])
 
     def test_original_change_discards_answer(self):
         # BR-AGY-001 — control: each type of persistent original change is detected.

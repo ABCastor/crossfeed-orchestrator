@@ -243,7 +243,8 @@ if [ -n "$LANE" ]; then
   # A long lease trades throughput for correctness, and dead holders are reaped.
   # Parent-managed renewal would keep the slot for exactly as long as the worker needs it.
   lease_ttl="${TIMEOUT:-86400}"
-  if ! lease_token="$("$HERE/fleetctl.py" acquire --lane "$LANE" --ttl "$lease_ttl" 2>&1)"; then
+  # Replace the $(...) subshell so fleetctl's direct parent is the wrapper, even on Bash 3.2.
+  if ! lease_token="$(exec "$HERE/fleetctl.py" acquire --lane "$LANE" --ttl "$lease_ttl" --pid "$$" 2>&1)"; then
     echo "agy-agent: lease refused for $LANE: $lease_token" >&2
     exit 5
   fi

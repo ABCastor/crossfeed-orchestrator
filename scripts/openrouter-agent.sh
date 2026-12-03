@@ -218,7 +218,8 @@ lease_budget="${TIMEOUT:-$IDLE_TIMEOUT}"
 [ "$lease_budget" -gt 0 ] || lease_budget=86400
 lease_ttl=$((lease_budget + 60))
 acquire_err="$(mktemp)"
-if ! lease_token="$("$HERE/fleetctl.py" acquire --lane "$LANE" --ttl "$lease_ttl" 2>"$acquire_err")"; then
+# Replace the $(...) subshell so fleetctl's direct parent is the wrapper, even on Bash 3.2.
+if ! lease_token="$(exec "$HERE/fleetctl.py" acquire --lane "$LANE" --ttl "$lease_ttl" --pid "$$" 2>"$acquire_err")"; then
   cat "$acquire_err" >&2; rm -f "$acquire_err"
   echo "openrouter-agent: lane $LANE is at capacity; retry shortly" >&2
   exit 4
