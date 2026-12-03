@@ -80,6 +80,10 @@ import sys
 path, label, binary, python, fleet = sys.argv[1:]
 with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as handle:
     plistlib.dump({'Label': label, 'ProgramArguments': [binary, '-python', python, '-fleetctl', fleet],
+                   # Match the scheduled quota poller. A GUI login's system-only PATH
+                   # cannot find gh or the operator's 1Password CLI wrapper.
+                   'EnvironmentVariables': {'PATH': os.path.expanduser('~/.local/bin') +
+                                            ':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'},
                    'RunAtLoad': True}, handle)
 PY
 /usr/bin/plutil -lint "$agent" >/dev/null
