@@ -558,6 +558,7 @@ function boot(document, window) {
   if (hint) hint.textContent = Crossfeed.keyHint(window.navigator);
   let returnFocus = null;
   function reveal(target) {
+    target.closest('[data-tile]')?.dispatchEvent(new Event('crossfeed:reveal', {bubbles: true}));
     for (let parent = target.parentElement; parent; parent = parent.parentElement) {
       if (parent.matches('details')) parent.open = true;
     }

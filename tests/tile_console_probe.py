@@ -1,0 +1,73 @@
+"""Optional Playwright board acceptance. Set TILE_SHOTS to save the tested views."""
+import os
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+from tests.mobile_console_probe import ORIGIN, RemoteDashboardTests, relay_console
+
+
+def check(browser, engine, width, height, theme, shots):
+    fixture = RemoteDashboardTests()
+    ctx = browser.new_context(viewport={'width': width, 'height': height}, color_scheme=theme,
+                              is_mobile=width < 500, has_touch=width < 500, reduced_motion='reduce')
+    try:
+        fixture.setUp()
+        posts, errors = [], []
+        relay_console(ctx, fixture, posts)
+        page = ctx.new_page()
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.set_default_timeout(6500)
+        for path in ('/usage', '/settings', '/benchmarks', '/'):
+            page.goto(ORIGIN + path, wait_until='networkidle')
+            tiles = page.locator('.board-tile:visible')
+            assert tiles.count() >= 2, (path, errors)
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1'), path
+            cols = page.locator('.tile-grid').evaluate("g=>getComputedStyle(g).gridTemplateColumns.split(' ').length")
+            assert cols == (1 if width < 500 else 2), (path, cols)
+            if width < 500:
+                small = page.locator('main :is(a,button,select,summary,input:not([type=hidden])):visible, .mast :is(a,button):visible').evaluate_all('''nodes=>nodes.flatMap(n=>{
+                    const r=n.getBoundingClientRect();return r.width<43.99||r.height<43.99?[[n.tagName,n.className,Math.round(r.width),Math.round(r.height)]]:[];})''')
+                assert not small, (path, small[:12])
+            if shots:
+                page.screenshot(path=str(shots / f'{engine}-{width}-{theme}-{path.strip("/") or "providers"}.png'))
+        page.get_by_role('button', name='Arrange tiles').click()
+        grips = page.locator('.tile-grip:visible')
+        first = tiles.first.get_attribute('data-tile')
+        grips.first.drag_to(grips.nth(1))
+        assert tiles.nth(1).get_attribute('data-tile') == first, 'drag did not reorder'
+        tiles.nth(1).locator('.tile-toggle').click()
+        page.get_by_role('button', name='Done arranging').click()
+        page.reload(wait_until='networkidle')
+        tile = page.locator(f'[data-tile="{first}"]')
+        assert not tile.is_visible()
+        page.get_by_role('button', name='Arrange tiles').click()
+        assert tiles.nth(1).get_attribute('data-tile') == first
+        tile.locator('.tile-toggle').click()
+        page.get_by_role('button', name='Done arranging').click()
+        tile.locator('.tile-focus').click()
+        assert tiles.count() == 1 and tile.locator('.tile-focus').get_attribute('aria-expanded') == 'true'
+        page.get_by_role('button', name='Back to board').click()
+        level = page.locator('form[action="/level"]:has(input[value="claude"]) button[value="high"]').first
+        (level.tap if width < 500 else level.click)()
+        page.wait_for_function('document.querySelector(\'form[action="/level"]:has(input[value="claude"]) button[value="high"][aria-checked="true"]\')')
+        page.reload(wait_until='networkidle')
+        assert level.get_attribute('aria-checked') == 'true' and any(p == '/level' and s in (200,303) for p,s in posts)
+        assert not errors, errors
+        print(f'{engine} {width}x{height} {theme}: four boards, drag, remove/add, expand, persisted layout and setting OK', flush=True)
+    finally:
+        ctx.close()
+        fixture.doCleanups()
+
+
+if __name__ == '__main__':
+    shots = Path(os.environ['TILE_SHOTS']).resolve() if os.environ.get('TILE_SHOTS') else None
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as pw:
+        for engine in os.getenv('TILE_ENGINES','chromium webkit').split():
+            browser = getattr(pw, engine).launch()
+            try:
+                for width,height in [(390,844),(1440,900)]:
+                    for theme in ['light','dark']:
+                        check(browser, engine, width, height, theme, shots)
+            finally:
+                browser.close()

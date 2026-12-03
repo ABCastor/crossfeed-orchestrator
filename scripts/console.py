@@ -586,7 +586,7 @@ def _masthead(settings: bool = False, settings_content: str = "", benchmarks: bo
         '<kbd class="key-hint" aria-hidden="true">⌘K</kbd></span>'
         '<p class="search-status" role="status"></p><ul id="search-results"></ul></div>'
         + (f'<section class="settings-panel" id="settings-panel" aria-labelledby="settings-title" hidden>'
-           f'<h2 id="settings-title">Settings</h2>{settings_content}</section>' if settings_content else '')
+           f'<h2 id="settings-title">Settings</h2><a href="/settings">Open settings board</a>{settings_content}</section>' if settings_content else '')
         + '</header>'
     )
 
@@ -597,6 +597,11 @@ def shell(title: str, body: str, front: bool = False, settings: bool = False, se
     fonts = "".join(f'<link rel="preload" href="/static/fonts/{font}" as="font" type="font/woff2" crossorigin>'
                     for font in PRELOAD_FONTS)
     front_class = ' class="dashboard"' if dashboard else ' class="front"' if front else ''
+    board_assets = ''
+    if settings or benchmarks or usage or (dashboard and title == 'Compare models'):
+        board_assets = (f'<link rel="stylesheet" href="/static/tiles.css?v={_asset_version("tiles.css")}">'
+                        + ''.join(f'<script defer src="/static/{name}?v={_asset_version(name)}"></script>'
+                                  for name in ('d2.js', 'tiles.js')))
     return keep_html(
         f'<!doctype html><html lang="en"{front_class}><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -604,7 +609,7 @@ def shell(title: str, body: str, front: bool = False, settings: bool = False, se
         f"<title>{html.escape(title)} · {html.escape(PRODUCT_NAME)}</title>{fonts}"
         f'<link rel="icon" type="image/svg+xml" href="{TAB_ICON}">'  # inline: no favicon.ico request
         f'<link rel="stylesheet" href="/static/console.css?v={_asset_version("console.css")}">'
-        f'<script src="/static/console.js?v={_asset_version("console.js")}" defer></script>'
+        f'{board_assets}<script src="/static/console.js?v={_asset_version("console.js")}" defer></script>'
         f'<script src="/static/keep.js?v={_asset_version("keep.js")}" defer></script></head>'
         f'<body><div class="wrap">{_masthead(settings, settings_content, benchmarks, usage)}<main>{body}</main>{FOOTER}</div></body></html>'
     )
