@@ -16,7 +16,12 @@ import stat
 import time
 from pathlib import Path
 
-DAYS = 7
+DAYS = 7  # existing /usage observation window
+HISTORY_DAYS = 30
+# Pi provider identities, not the vendor named by the selected model.
+POOLS = {'openai': 'codex', 'openai-codex': 'codex', 'claude-bridge': 'claude',
+         'github-copilot': 'github-copilot-student', 'opencode-go': 'opencode-go',
+         'google': 'gemini-metered', 'openrouter': 'openrouter-free'}
 MAX_LINE = 2 << 20
 SLICE = 2 << 20
 BUDGET = 32 << 20
@@ -46,7 +51,7 @@ def _events(entry, now):
     if not isinstance(entry, dict) or entry.get('type') != 'message':
         return
     stamp = _stamp(entry.get('timestamp'))
-    if stamp is None or not now - DAYS * 86400 < stamp <= now:
+    if stamp is None or not now - HISTORY_DAYS * 86400 < stamp <= now:
         return
     m = entry.get('message')
     if not isinstance(m, dict):
@@ -65,19 +70,22 @@ def _events(entry, now):
                     and c.get('args') == 'typesafe/jev-latest' and _id(c.get('id'))):
                 yield (_digest('jev', c['id']), 'jev', stamp, *(None for _ in TOKEN_FIELDS))
     u = m.get('usage')
-    if not (m.get('role') == 'assistant' and m.get('provider') == 'google'
-            and m.get('api') == 'google-generative-ai' and isinstance(u, dict)):
+    provider = m.get('provider')
+    if not (m.get('role') == 'assistant' and isinstance(provider, str) and provider in POOLS
+            and (provider != 'google' or m.get('api') == 'google-generative-ai') and isinstance(u, dict)):
         return
     counts = [v if type(v) is int and 0 <= v < 1 << 40 else None for v in (u.get(k) for k in TOKEN_FIELDS)]
     if not any(counts):
         return
+    # Provider aliases for the same OAuth pool can carry the very same response.
+    namespace = 'openai' if provider == 'openai-codex' else provider
     if _id(m.get('responseId')):
-        key = _digest('google-response', m['responseId'])
+        key = _digest(namespace + '-response', m['responseId'])
     elif _id(entry.get('id')):
-        key = _digest('google-message', entry['id'], entry['timestamp'])
+        key = _digest(namespace + '-message', entry['id'], entry['timestamp'])
     else:
         return
-    yield (key, 'google', stamp, *counts)
+    yield (key, provider, stamp, *counts)
 
 
 def _cache(state, create=False):
@@ -117,7 +125,7 @@ def _inventory(root, now):
                     if depth == 0 and stat.S_ISDIR(info.st_mode):
                         stack.append((Path(e.path), 1))
                     elif (stat.S_ISREG(info.st_mode) and e.name.endswith('.jsonl')
-                          and info.st_mtime >= now - DAYS * 86400):
+                          and info.st_mtime >= now - HISTORY_DAYS * 86400):
                         found.append((_digest(info.st_dev, info.st_ino), Path(e.path), info))
         except OSError:
             incomplete = True
@@ -127,6 +135,11 @@ def _inventory(root, now):
 def _tail(f, pos):
     start = max(0, pos - 128); f.seek(start)
     return hashlib.sha256(f.read(pos-start)).hexdigest()
+
+
+DAILY_SQL = """SELECT route,date(t,'unixepoch','localtime'),
+    sum(coalesce(nullif(e,0),coalesce(a,0)+coalesce(b,0)+coalesce(c,0)+coalesce(d,0)))
+    FROM event WHERE t>? AND t<=? AND route NOT IN ('jev','discovery') GROUP BY 1,2"""
 
 
 def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
@@ -157,7 +170,11 @@ def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
         if old and old[0] != rootkey:
             raise ValueError('Use a separate state directory for a different Pi journal root')
         files, incomplete = _inventory(root, now)
-        put('root',rootkey); cutoff = now-DAYS*86400
+        # Old cursors skipped non-Google turns. Replay once, preserving opt-in and receipt keys.
+        if not db.execute("SELECT 1 FROM meta WHERE k='pool_tokens_v1'").fetchone():
+            db.execute('DELETE FROM cursor')
+            put('pool_tokens_v1', 1)
+        put('root',rootkey); cutoff = now-HISTORY_DAYS*86400
         db.execute('DELETE FROM event WHERE t<=?',(cutoff,)); db.execute('DELETE FROM cursor WHERE touched<?',(cutoff-86400,))
         cursors = {k: v for k,*v in db.execute('SELECT * FROM cursor')}
         pending = []; turn = max((v[6] for v in cursors.values()), default=0)
@@ -166,7 +183,7 @@ def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
             if not cur or (info.st_size,info.st_mtime_ns) != (cur[1],cur[2]) or (not cur[5] and cur[0]<info.st_size):
                 pending.append((cur[6] if cur else -1, key,p,info,cur))
         deferred = len(pending)
-        for _, key,p,info,cur in sorted(pending,key=lambda r:(r[0],r[1])):
+        for _, key,p,info,cur in sorted(pending,key=lambda r:(r[0],-r[3].st_mtime_ns,r[1])):
             if processed >= file_limit or inspected >= budget:
                 break
             processed += 1; turn += 1
@@ -203,6 +220,10 @@ def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
         # An unchanged partial line remains pending until it is completed, even when not reread.
         scheduled = {v[1] for v in pending}
         tails = sum(bool(cursors[k][5]) for k,_,_ in files if k in cursors and k not in scheduled)
+        # Render paths read at most 30 small buckets per route, not every receipt.
+        db.execute('CREATE TABLE IF NOT EXISTS daily(route TEXT, day TEXT, tokens INTEGER)')
+        db.execute('DELETE FROM daily')
+        db.execute('INSERT INTO daily '+DAILY_SQL,(cutoff,now))
         put('scanned_at',now); put('pending',deferred+tails); put('discovery_limited',int(incomplete)); put('files',len(files))
         db.commit()
     finally: db.close()
@@ -217,7 +238,7 @@ def summary(state, *, now=None):
         try:
             meta=dict(db.execute('SELECT k,v FROM meta')); at=int(meta['scanned_at']); n=int(meta['files'])
             skipped=db.execute('SELECT coalesce(sum(skipped),0) FROM cursor').fetchone()[0]
-            rows={r[0]:r[1:] for r in db.execute('SELECT route,count(*),sum(a),sum(b),sum(c),sum(d),sum(e),count(a),count(b),count(c),count(d),count(e) FROM event WHERE t>? AND t<=? GROUP BY route',(now-DAYS*86400,now))}
+            rows={r[0]:r[1:] for r in db.execute('SELECT route,count(*),sum(a),sum(b),sum(c),sum(d),sum(e),count(a),count(b),count(c),count(d),count(e) FROM event WHERE t>? AND t<=? AND route IN (?,?,?) GROUP BY route',(now-DAYS*86400,now,'google','jev','discovery'))}
         finally: db.close()
     except (OSError,ValueError,sqlite3.Error,KeyError):
         return {'status':'not_read','period_days':DAYS}
@@ -230,6 +251,54 @@ def summary(state, *, now=None):
             'jev_discovery_calls':d[0] if d else unobserved,
             'google_assistant_records':count if g or (n and coverage=='scanned') else None,
             'google_reported_tokens':{k:g[1+i] if g and g[6+i]==count else None for i,k in enumerate(TOKEN_FIELDS)}}
+
+
+def daily_tokens(state, now):
+    """Observed counts by pool and local date. Reading this never opens a journal."""
+    try:
+        path = _cache(state)
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, timeout=.2)) as db:
+            last = db.execute("SELECT v FROM meta WHERE k='scanned_at'").fetchone()
+            rows = (db.execute("SELECT * FROM daily WHERE day >= date(?,'unixepoch','localtime','-29 days')",(now,))
+                    if last and int(last[0]) <= now else db.execute(DAILY_SQL,(now-HISTORY_DAYS*86400, now)))
+            out = {}
+            for route, day, tokens in rows:
+                if route in POOLS and tokens:
+                    bucket = out.setdefault(POOLS[route], {})
+                    bucket[day] = bucket.get(day, 0) + tokens
+            return out
+    except (OSError,ValueError,sqlite3.Error):
+        return {}
+
+
+def attach_tokens(rows, state, now, claude_roots):
+    """Project the private cache into presentation rows; never change a quota or spend figure."""
+    if not state:
+        return
+    by_pool = daily_tokens(state, now.timestamp())
+    if not by_pool:
+        return
+    today = now.astimezone().date()
+    dates = [(today-dt.timedelta(days=i)).isoformat() for i in reversed(range(HISTORY_DAYS))]
+    # A bridge with its own Claude config can still symlink projects to the native home.
+    bridge = (Path.home()/'.pi'/'claude-bridge-home'/'projects').resolve()
+    for row in rows:
+        pool = row['pool']
+        pi = by_pool.get(pool)
+        if not pi or row.get('reading_origin') == 'mac':
+            continue  # adopted numbers can already include these same journals
+        api = row.get('api') or {}
+        native = {r['day']:r['tokens'] for r in (row.get('usage_cost') or {}).get('daily', [])
+                  if isinstance(r,dict) and isinstance(r.get('day'),str) and type(r.get('tokens')) is int}
+        for r in api.get('days', []):
+            if isinstance(r,dict) and isinstance(r.get('date'),str) and type(r.get('tokens')) is int:
+                native[r['date']] = r['tokens']
+        shared = pool == 'claude' and bridge in claude_roots
+        # The local API run ledger records --no-session workers (not Pi journals).
+        # Provider-wide API readings, however, may already contain the journaled requests.
+        overlaps = shared or (bool(api) and api.get('days_source', api.get('source')) != 'local-meter')
+        days = [(max if overlaps else sum)((native.get(day,0), pi.get(day,0))) for day in dates]
+        row['tokens'] = {'today': days[-1], 'days': days, 'observed': True}
 
 
 def default_root():

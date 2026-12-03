@@ -7660,6 +7660,9 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
     # The API pools' spend blocks come from the cache the refresh path wrote; the operator's budgets are shown, never enforced.
     prefs = panel_prefs.load() if prefs is None else prefs
     api_usage.attach(payload["pools"], state_dir, prefs.get("budgets"))
+    token_now = dt.datetime.now(dt.timezone.utc)
+    pi_observations.attach_tokens(payload["pools"], state_dir, token_now, native_usage._local_cost_roots("claude"))
+    mac_readings.attach_shared_tokens(payload["pools"], state_dir, token_now)
     # BR-QUOTA-007: used-up windows with what can help, for the clients that announce them; the policy decides who is told.
     payload["notices"] += used_up_notices(payload["pools"], state_dir, prefs=prefs)
     # BR-QUOTA-008: a window that just reset, once per id.

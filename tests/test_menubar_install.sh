@@ -44,6 +44,10 @@ bash "$INSTALL" "$TMP/v1/Crossfeed.app" "$TMP/fleetctl.py" "$PY" >"$TMP/out1" 2>
 [ "$(installed)" = one ] || fail "first install did not put v1 in place"
 /usr/bin/plutil -extract ProgramArguments.3 raw "$AGENT" | grep -qx -- "-fleetctl" || fail "plist arguments"
 /usr/bin/plutil -extract ProgramArguments.4 raw "$AGENT" | grep -qx -- "$TMP/fleetctl.py" || fail "plist fleetctl path"
+# The tray's fleetctl refreshes share the poller's state and failure backoff.
+# Give it the same credential-tool search path, not launchd's system-only default.
+reader_path=$(/usr/bin/plutil -extract EnvironmentVariables.PATH raw "$AGENT") || fail "missing reader PATH"
+[ "$reader_path" = "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" ] || fail "unexpected reader PATH"
 [ ! -d "$HOME/.local/state/crossfeed-tray-backup" ] || fail "a first install made a backup"
 [ -e "$FAKE_STATE/alive" ] || fail "agent not started"
 

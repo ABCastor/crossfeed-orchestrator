@@ -41,6 +41,45 @@ class PiObservations(unittest.TestCase):
     def scan(self, **kw):
         return p.refresh(self.root,self.state,now=self.now,**kw)
 
+    def test_pool_receipts_copies_native_overlap_and_disjoint_api(self):
+        day = dt.datetime.fromtimestamp(self.now-2).date().isoformat()
+        for provider in [*p.POOLS, 'typesafe']:
+            row = self.rec('assistant', provider=provider, api='google-generative-ai',
+                           usage={'input':10, 'output':5, 'cacheRead':7, 'cacheWrite':2},
+                           responseId='same-id-on-unrelated-providers')
+            self.append(self.a,row)
+            self.append(self.project/'fork.jsonl',dict(row,id='new-fork-id'))
+        self.scan()
+        daily = p.daily_tokens(self.state,self.now)
+        self.assertEqual(set(daily),set(p.POOLS.values()))
+        self.assertEqual(daily['codex'][day],24)
+        self.assertEqual(daily['gemini-metered'][day],24)
+        now = dt.datetime.fromtimestamp(self.now, dt.timezone.utc)
+        cost = {'daily':[{'day':day,'tokens':19,'usd':2.5}]}
+        api = {'source':'local-meter','days':[{'date':day,'tokens':9,'usd':1.5,'requests':2}]}
+        rows = [dict(pool='claude',usage_cost=cost),dict(pool='codex',usage_cost=cost),
+                dict(pool='gemini-metered',api=api),dict(pool='openrouter-free',api=dict(api,source='provider')),
+                dict(pool='opencode-go',reading_origin='mac',tokens={'today':91,'days':[91]})]
+        with patch.object(p,'_inventory',side_effect=AssertionError('render scanned journals')):
+            p.attach_tokens(rows,self.state,now,[(Path.home()/'.pi/claude-bridge-home/projects').resolve()])
+        self.assertEqual([r['tokens']['today'] for r in rows],[24,43,33,24,91])
+        self.assertEqual(len(rows[0]['tokens']['days']),30)
+        self.assertEqual((cost['daily'][0]['usd'],api['days'][0]['requests']), (2.5,2))
+        p.attach_tokens(rows,self.state,now,[])
+        self.assertEqual(rows[0]['tokens']['today'],43)
+
+    def test_migration_replays_old_cursor_without_recounting_or_enabling(self):
+        import sqlite3
+        self.append(self.a,self.google(),self.rec('assistant',provider='openai',usage={'totalTokens':98}))
+        self.scan()
+        with sqlite3.connect(p._cache(self.state)) as db:
+            db.execute("DELETE FROM meta WHERE k='pool_tokens_v1'")
+            db.execute("DELETE FROM event WHERE route='openai'")
+        self.assertGreater(self.scan()['bytes_read'],0)
+        self.assertEqual(sum(p.daily_tokens(self.state,self.now)['codex'].values()),98)
+        self.assertEqual(p.summary(self.state)['google_assistant_records'],1)
+        self.assertEqual(self.scan()['bytes_read'],0)
+
     def test_usage_table_does_not_count_observations_as_jobs(self):
         from scripts import usage_page
         self.append(self.a,self.jev(),self.google())

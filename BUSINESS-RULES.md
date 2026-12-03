@@ -466,3 +466,9 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - Proposal: for an explicitly enabled Go decision lane, default to at most 10% of the monthly decision-only plan allowance, configurable by the operator. Count unresolved reservations; do not allow Extra Usage. No lane is enabled by this proposal.
 - implemented-by: `modules/decide/crossfeed_decisions/engine.py:reserve` (conservative trailing 31 days).
 - tested-by: `tests/test_business_decisions.py:DecisionTests.test_ambiguous_holds_cannot_overspend` and `test_extra_usage_freezes`.
+
+## BR-ROUTE-USAGE-002 — Attribute observed Pi tokens to the paying pool [OPERATOR-DIRECTED 2026-12-03]
+- RULE: The opted-in Pi journal reader counts an assistant receipt once (provider response ID, otherwise journal message ID and timestamp). The OAuth OpenAI route belongs to Codex; Claude Bridge to Claude; GitHub Copilot to Copilot; OpenCode Go to Go; Google Generative AI to Gemini Metered, never Antigravity; OpenRouter to the OpenRouter account. Unknown routes, including Typesafe without an attributed pool, are not guessed. Calendar-day observations include cache tokens where reported. They change neither money, requests, quota percentages nor routing.
+- Overlap: separate journal roots and Crossfeed's sessionless API workers add. When the bridge projects directory resolves to a native Claude projects root, the receipts lack a common response ID. Use the larger observation per day as a lower bound, not a sum that bills the same work twice. Likewise, don't add local observations to provider-wide API counts.
+- Authority: operator's 3 December report that graphs omit Pi chats and helpers; quota meters are already correct.
+- implemented-by: `scripts/pi_observations.py:daily_tokens,attach_tokens`; tested-by: `tests/test_pi_observations.py:PiObservations`.

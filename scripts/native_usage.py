@@ -1842,7 +1842,8 @@ def display_extras(pool, config, snapshot, failure, state_dir, now, *, refresh):
     if cost is not None:
         projection["usage_cost"] = cost
     # Token use comes from this machine's own cost cache, or from the reading another machine shared.
-    tokens = token_history(cost, now) or _token_block(snapshot.get("tokens"))
+    shared = _token_block(snapshot.get("tokens"))
+    tokens = shared if shared and shared.get("observed") and snapshot.get("origin") == "mac" else token_history(cost, now) or shared
     if tokens:
         projection["tokens"] = tokens
     incident = provider_incident(pool, oracle, state_dir, now, refresh=refresh)
@@ -2233,6 +2234,8 @@ def _token_block(value: Any) -> dict[str, Any] | None:
         return None
     if not all(type(count) is int and count >= 0 for count in days):
         return None
+    if block.get("observed") is True:
+        return {"today": today, "days": days[-30:], "observed": True}
     return {"today": today, "days": days[-TOKEN_SPARK_DAYS:]}
 
 

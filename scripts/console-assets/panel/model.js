@@ -104,16 +104,17 @@ window.buildModel = function (glance, preferences) {
   // An API pool's own days; else the provider's saved usage-cost cache (30 days, tokens and USD); else the
   // 14-day token series. A metric the pool does not report is null, so the menu offers only what exists.
   function seriesOf(p) {
+    const observed = p.tokens && p.tokens.observed && Array.isArray(p.tokens.days) ? p.tokens.days.map(Number) : null;
     const a = p.api && Array.isArray(p.api.days) && p.api.days.length ? p.api.days : null;
     if (a) {
       const has = (k) => a.some((r) => r[k] != null);
-      return { tokens: has("tokens") ? a.map((r) => Number(r.tokens) || 0) : null,
+      return { tokens: observed || (has("tokens") ? a.map((r) => Number(r.tokens) || 0) : null),
                cost: has("usd") ? a.map((r) => Number(r.usd) || 0) : null,
                requests: has("requests") ? a.map((r) => Number(r.requests) || 0) : null };
     }
     const daily = p.usage_cost && Array.isArray(p.usage_cost.daily) && p.usage_cost.daily.length ? p.usage_cost.daily : null;
     if (daily) {
-      return { tokens: daily.map((r) => Number(r.tokens) || 0), cost: daily.some((r) => r.usd != null) ? daily.map((r) => Number(r.usd) || 0) : null, requests: null };
+      return { tokens: observed || daily.map((r) => Number(r.tokens) || 0), cost: daily.some((r) => r.usd != null) ? daily.map((r) => Number(r.usd) || 0) : null, requests: null };
     }
     const t = p.tokens && Array.isArray(p.tokens.days) ? p.tokens.days.map(Number) : null;
     if (t) return { tokens: t, cost: null, requests: null };
@@ -149,7 +150,7 @@ window.buildModel = function (glance, preferences) {
     const values = series[metric].slice(-days);
     const today = values.length ? values[values.length - 1] : 0;
     const figure = metric === "cost" ? dollars(today) : metric === "requests" ? Math.round(today).toLocaleString("en-US") : big(Math.round(today));
-    const word = metric === "cost" ? "today" : metric === "requests" ? "requests today" : "tokens today";
+    const word = metric === "cost" ? "today" : metric === "requests" ? "requests today" : "observed tokens today";
     return { metric, days, values, today, figure, word, metrics: offered, label: { tokens: "Tokens", cost: "Cost", requests: "Requests" }[metric] };
   }
 

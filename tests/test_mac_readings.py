@@ -62,6 +62,20 @@ class PullTests(unittest.TestCase):
             self.assertIsNone(mac.pull(self.state, min_interval_s=0, fetch=fetch))
         fetch.assert_not_called()
 
+    def test_observed_tokens_travel_without_a_quota_or_a_new_allowance_timestamp(self):
+        self.configure()
+        block = {"today": 31, "days": [19,31], "observed": True}
+        with mock.patch.object(mac, "_pool_tokens", return_value={"gemini-metered":block}):
+            exported = mac.export(self.state, NOW)
+        self.assertEqual(exported["snapshots"],{})
+        mac.pull(self.state, now=NOW, min_interval_s=0, fetch=lambda u,t: json.dumps(exported).encode())
+        rows = [{"pool":"gemini-metered"}]
+        mac.attach_shared_tokens(rows, self.state, NOW)
+        self.assertEqual(rows[0]["tokens"], block)
+        mac.attach_shared_tokens(rows, self.state, NOW + dt.timedelta(days=1))
+        self.assertEqual(rows[0]["tokens"]["days"], [19,31,0])
+        self.assertEqual(rows[0]["tokens"]["today"], 0)
+
     def test_plain_http_is_refused(self):
         (self.state / mac.CONFIG).write_text(json.dumps({"url": "http://mac.example/readings.json"}))
         self.assertIsNone(mac.source_url(self.state))
