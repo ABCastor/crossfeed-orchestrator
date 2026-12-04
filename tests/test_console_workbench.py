@@ -99,7 +99,7 @@ class WorkbenchTests(unittest.TestCase):
         _, details = self.get('/?value=absolute-best&' + urllib.parse.urlencode({'compare': f'{self.pool}:{self.model}:high'}))
         self.assertIn(b'0.890', details)
         self.assertIn(b'123,000 tokens', details)
-        self.assertIn(b'73% left', details)
+        self.assertIn(b'27% used', details)
         self.assertEqual(self.runtime.read_bytes(), before)
         self.assertFalse((self.state / 'selections').exists())
         self.assertEqual(self.overlay.read_bytes(), self.original_overlay)
@@ -390,6 +390,10 @@ class WorkbenchTests(unittest.TestCase):
                  'reset_at': reset_at, 'resets': 'Friday'}
         base = {'pool': 'claude', 'state': 'ABUNDANT', 'limits': [limit], 'plan': {}}
         self.assertIn('class="wb-limit"><span>Fable weekly</span>', console._work_gauge(base))
+        for mode, value in [('left', 58), ('used', 42)]:
+            gauge = console._work_gauge(base, mode)
+            self.assertIn(f'aria-label="{value}% {mode}"', gauge)
+            self.assertIn(f'class="fill" width="{value}"', gauge)
         argon = {**base, 'pool': 'antigravity-argon', 'limits': [{**limit, 'scope': None}]}
         self.assertIn('class="wb-limit"><span>Argon weekly</span>', console._work_gauge(argon))
         refusal = console._work_gauge({**argon, 'limits': [], 'state': 'EXHAUSTED', 'until': reset_at})

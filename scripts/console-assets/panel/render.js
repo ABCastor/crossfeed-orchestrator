@@ -176,10 +176,16 @@
     return `<div class="subs">${rows}<div class="srow total"><span class="sn">You pay a month</span><span class="sh"></span><span class="sf"></span><span class="sy num">${esc(VM.total)}</span></div></div>`;
   }
   // Overview card for one provider: the same figure, bar and pace word, with the window under the bar.
+  function upcomingResets() {
+    if (!VM.upcoming.length) return "";
+    return `<section class="upcoming"><h2>Upcoming resets</h2><ol>${VM.upcoming.map(r =>
+      `<li><time datetime="${new Date(r.at).toISOString()}">${esc(r.clock)}</time><span>${logo(r.logo,16)}<strong>${esc(r.title)}</strong><span class="q">${esc(r.window)}</span></span></li>`
+    ).join("")}</ol></section>`;
+  }
   function overviewCard(id) {
     const o = VM.overview[id], r = o.row;
     const held = (r.held || o.resets) ? `<span class="held num" title="${r.held || o.resets} limit resets held"><span class="em">${TICKET}</span>${r.held || o.resets}${r.held ? " held" : ""}</span>` : "";
-    return `<a class="ocard" href="#" id="overview-${esc(id)}" data-search-label="${esc(o.title)}" data-goto="${esc(id)}"><div class="line l1"><span class="oname">${logo(o.logo, 16)}<span class="t">${esc(o.title)}</span>${held}</span><span class="fig num ${r.hot ? "hot" : ""}">${fig(r)}</span></div>
+    return `<a class="ocard" href="#" id="overview-${esc(id)}" data-goto="${esc(id)}"><div class="line l1"><span class="oname">${logo(o.logo, 16)}<span class="t">${esc(o.title)}</span>${held}</span><span class="fig num ${r.hot ? "hot" : ""}">${fig(r)}</span></div>
       ${bar(r, 5)}
       <div class="line l3"><span class="q owin"><span class="wn">${esc(r.window)}</span> · ${esc(r.resets)}</span>${r.full ? "" : paceWord(r)}</div></a>`;
   }
@@ -222,7 +228,7 @@
         const r = { used: row.used == null ? 0 : row.used, tick: row.pace == null ? null : row.pace, delta: row.pace == null ? null : (row.used || 0) - row.pace,
           full: row.used != null && row.used >= 100, window: row.window || "", resets: row.resets_at ? "resets " + row.resets_at.slice(0, 10) : "",
           paceWord: null, runsOut: null, hot: row.used != null && row.used >= 90 };
-        return `<div class="prow"><div class="line l1"><span class="fig num">${row.used == null ? "no reading" : Math.round(row.used) + "% used"}</span><span class="win"><span class="wn">${esc(r.window)}</span> <span class="q">${r.resets ? "· " + esc(r.resets) : ""}</span></span></div>${bar(r, 6)}</div>`;
+        return `<div class="prow"><div class="line l1"><span class="fig num">${row.used == null ? "no reading" : fig(r)}</span><span class="win"><span class="wn">${esc(r.window)}</span> <span class="q">${r.resets ? "· " + esc(r.resets) : ""}</span></span></div>${bar(r, 6)}</div>`;
       }
       if (row.kind === "value") return `<div class="prow pvrow"><span class="plabel">${esc(row.label)}</span><span class="pval num ${row.tone === "warn" ? "hot" : ""}">${esc(row.value)}</span></div>`;
       if (row.kind === "sparkline") return `<div class="prow"><div class="tokline"><span class="tok"><span class="q">${esc(row.label)}</span>${row.today ? ` <b class="num">${esc(row.today)}</b>` : ""}</span>${spark(row.values.map(Number), 52, 16)}</div></div>`;
@@ -299,7 +305,7 @@
       inner = pluginBlock(id);
     } else if (tabId === "overview") {
       if (id === "alert") inner = alertBlock();
-      else if (id === "providers") inner = providersBlock();
+      else if (id === "providers") inner = providersBlock() + (o.dashboard ? upcomingResets() : "");
       else if (id === "subscriptions") inner = subsBlock();
       else if (id === "tokens") inner = sparkTile(VM.allSeries, "overview", "tokens", "/usage");
       else if (id === "status") inner = overviewStatusBlock();
@@ -378,7 +384,7 @@
     const extraModels = VM.tabs[tabId] && available(tabId, "models") && !tileList(tabId).includes("models") &&
       !((VM.prefs.hidden_tiles || {})[tabId] || []).includes("models")
       ? `<details class="plan-models"><summary>Models</summary>${modelsBlock(VM.tabs[tabId])}</details>` : "";
-    return `<div class="panel dir${dir} ${theme}" data-dir="${dir}" data-tab="${esc(tabId)}" data-theme="${theme}" data-mode="${MODE}">${tabsHTML(tabId, tabOrder)}<div class="body">${alertHeader ? `<header class="hd ov reading-head"><div class="summary">${alertBlock()}</div>${iconBtns()}</header>` : header(tabId, o.tabKey)}<div class="blocks" data-scope="${tabId === "overview" ? "overview" : "provider"}">${blocks}</div>${extraModels}${tabId === "overview" ? addProvider("addtile") : ""}</div><div class="live" aria-live="polite"></div></div>`;
+    return `<div class="panel dir${dir} ${theme}" data-dir="${dir}" data-tab="${esc(tabId)}" data-theme="${theme}" data-mode="${MODE}">${tabsHTML(tabId, tabOrder)}<div class="body">${alertHeader ? `<header class="hd ov reading-head"><div class="summary">${alertBlock()}</div>${iconBtns()}</header>` : header(tabId, o.tabKey)}<div class="blocks" data-scope="${tabId === "overview" ? "overview" : "provider"}">${blocks}</div>${o.dashboard && tabId === "overview" && !order.includes("providers") ? upcomingResets() : ""}${extraModels}${tabId === "overview" ? addProvider("addtile") : ""}</div><div class="live" aria-live="polite"></div></div>`;
   };
   window.blockHTML = blockHTML;
   window.ICONS = ICON;

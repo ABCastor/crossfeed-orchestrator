@@ -45,6 +45,7 @@ window.buildModel = function (glance, preferences) {
   function row(l) {
     const scope = l.scope ? String(l.scope).replace(/ only$/, "") : null;
     const r = { key: l.name, minutes: l.minutes == null ? 0 : l.minutes, used: Math.min(100, Number(l.used_percent) || 0) };
+    r.resetAt = Date.parse(l.reset_at);
     r.window = scope ? `${scope} ${String(l.title || l.name).toLowerCase()}` : (l.title || l.name);
     const reset = when(l.reset_at) || l.resets;
     r.resets = reset ? "resets " + reset : (l.reset_unknown ? "reset unknown" : "no reset clock");
@@ -411,6 +412,16 @@ window.buildModel = function (glance, preferences) {
     overview[id] = { id, title: t.title, plan: t.plan, logo: t.logo, row: r,
                      resets: t.resets ? t.resets.length : 0, badge: t.badge };
   }
+  // Keep the main billing cadence, not every session refill. A scoped weekly limit is its own window.
+  const upcoming = Object.values(tabs).flatMap(t => {
+    const rows = t.sections.flatMap(section => section.rows);
+    const weekly = rows.filter(r => r.minutes === 10080 || /weekly/i.test(r.window));
+    const main = weekly.length ? weekly : rows.filter(r => /month/i.test(r.window));
+    return main.filter(r => r.resetAt > NOW).map(r => ({
+      title: t.title, logo: t.logo, window: r.window, at: r.resetAt,
+      clock: fmt(r.resetAt, { weekday: "short", day: "numeric", month: "short" }) + " " + fmt(r.resetAt, { hour: "2-digit", minute: "2-digit" })
+    }));
+  }).sort((a,b) => a.at - b.at);
   const soon = Object.values(overview).filter((o) => o.row.runsOutS).sort((a, b) => a.row.runsOutS - b.row.runsOutS)[0];
   // A window that is used up or nearly so, with a reset held for it: said as such, with the reset to use (BR-QUOTA-005).
   function heldAlert() {
@@ -538,7 +549,7 @@ window.buildModel = function (glance, preferences) {
 
   window.VM = {
     spendLevels,
-    now: NOW, tabs, overview, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && ["auto_reset", "pi_reader"].includes(n.kind) && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds,
+    now: NOW, tabs, overview, upcoming, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && ["auto_reset", "pi_reader"].includes(n.kind) && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds,
     pluginTiles, prefs: P, hiddenTabs, seriesLength, incidents, allSeries, sparkFor, tileOptions, dollars, isApi, barTitle,
     // Every tab id the panel can open: Overview, the strip, the More list and what is in it, and Other (inside More).
     tabIds: ["overview", ...stripOrder, "more", ...moreIds, ...(otherPools.length ? ["other"] : [])],

@@ -249,13 +249,8 @@ test('Antigravity allowances start closed, persist both choices across reload, a
   assert.equal(env.disclosure.open, true);
 });
 
-test('Antigravity search and direct links reveal a collapsed allowance', () => {
-  let env = start({prepare: addAntigravity});
-  env.lens.click(); env.input.value = 'Argon'; env.input.dispatch('input');
-  env.document.querySelector('#search-results a').click();
-  assert.equal(env.disclosure.open, true);
-  assert.equal(env.document.activeElement, env.subpools[2]);
-  env = start({prepare: addAntigravity, configureWindow(window) { window.location.hash = '#pool-antigravity-3p'; }});
+test('direct links reveal a collapsed Antigravity allowance', () => {
+  const env = start({prepare: addAntigravity, configureWindow(window) { window.location.hash = '#pool-antigravity-3p'; }});
   assert.equal(env.disclosure.open, true);
   assert.equal(env.document.activeElement, env.subpools[1]);
 });
@@ -322,21 +317,6 @@ test('nested Antigravity level and model saves still address only their own pool
 });
 
 // ---- pure parts ----------------------------------------------------------------------------------
-test('slash opens search only when not typing; Cmd-K and Ctrl-K always', () => {
-  const field = {matches: s => s.includes('input')}, page = {matches: () => false};
-  assert.equal(Crossfeed.searchShortcut({key: '/', target: page}), '/');
-  assert.equal(Crossfeed.searchShortcut({key: '/', target: field}), null);
-  assert.equal(Crossfeed.searchShortcut({key: 'k', metaKey: true, target: field}), 'k');
-  assert.equal(Crossfeed.searchShortcut({key: 'K', ctrlKey: true, target: page}), 'k');
-  assert.equal(Crossfeed.searchShortcut({key: 'k', target: page}), null);
-  assert.equal(Crossfeed.searchShortcut({key: 'k', metaKey: true, shiftKey: true, target: page}), null);
-});
-
-test('the key hint in the search box names the platform key', () => {
-  assert.equal(Crossfeed.keyHint({platform: 'MacIntel'}), '⌘K');
-  assert.equal(Crossfeed.keyHint({userAgentData: {platform: 'Windows'}}), 'Ctrl K');
-  assert.equal(Crossfeed.keyHint({platform: 'Linux x86_64'}), 'Ctrl K');
-});
 
 test('saves run one at a time, the newest click wins, and a stale failure changes nothing', async () => {
   const sent = [], confirmed = [], failed = [];
@@ -625,46 +605,13 @@ test('copy puts what agents read on the clipboard and says Copied, then goes bac
   assert.match(g.document.querySelector('.save-status').textContent, /Could not copy/);
 });
 
-test('slash, Cmd-K and Escape: search opens from anywhere and gives focus back', () => {
-  const f = start();
-  assert.equal(f.document.querySelector('.key-hint').textContent, '⌘K');
-  f.other.focus();
-  f.document.dispatch('keydown', {key: '/', target: f.other});
-  assert.equal(f.panel.hidden, false);
-  assert.equal(f.document.activeElement, f.input);
-  assert.equal(f.lens.getAttribute('aria-expanded'), 'true');
-  f.document.dispatch('keydown', {key: 'Escape', target: f.input});
-  assert.equal(f.panel.hidden, true);
-  assert.equal(f.document.activeElement, f.other);                  // focus goes back where it was
-  f.document.dispatch('keydown', {key: '/', target: f.input});      // typing a slash stays typing
-  assert.equal(f.panel.hidden, true);
-  f.document.dispatch('keydown', {key: 'k', metaKey: true, target: f.input});
-  assert.equal(f.panel.hidden, false);
-  const g = start({platform: 'Win32'});
-  assert.equal(g.document.querySelector('.key-hint').textContent, 'Ctrl K');
-  g.document.dispatch('keydown', {key: 'k', ctrlKey: true, target: g.other});
-  assert.equal(g.panel.hidden, false);
-});
-
-test('search finds older models by name or id and opens every fold on the way', () => {
-  const f = start();
-  f.document.dispatch('keydown', {key: '/', target: f.other});
-  f.input.value = '5.6 luna';
-  f.input.dispatch('input');
-  const results = f.document.querySelector('#search-results');
-  assert.equal(results.children.length, 1);
-  const link = results.children[0].children[0];
-  assert.equal(link.textContent, 'GPT-5.6 Luna · Codex (ChatGPT)');
-  link.dispatch('click');
-  assert.equal(f.older.open, true);
-  assert.equal(f.pick.open, true);
-  assert.equal(f.panel.hidden, true);
-  const target = f.document.getElementById('model-old');
-  assert.equal(target.scrolled, true);
-  assert.equal(f.document.activeElement, target);
-  f.input.value = 'gpt-6-astra';
-  f.input.dispatch('input');
-  assert.equal(results.children.length, 1);
+test('the retired header shortcuts do not move focus or open search', () => {
+  const f = start(); f.other.focus();
+  for (const chord of [{key:'/'}, {key:'k',metaKey:true}, {key:'k',ctrlKey:true}]) {
+    f.document.dispatch('keydown', {...chord,target:f.other});
+    assert.equal(f.panel.hidden, true);
+    assert.equal(f.document.activeElement, f.other);
+  }
 });
 
 const modelOrder = f => [...f.pick.querySelectorAll('.opts')[0].children].map(row => row.dataset.model);
@@ -965,15 +912,8 @@ test('the unaccepted half of a drag target shows no insertion marker and pointer
   await flush(); assert.equal(f.requests.length, 0);
 });
 
-test('search results support arrows and edge keys, and legacy copy returns focus', async () => {
+test('legacy copy returns focus', async () => {
   const f = start({legacyCopy: true});
-  f.api.openSearch(); f.input.value = 'gpt'; f.input.dispatch('input');
-  f.input.dispatch('keydown', {key: 'ArrowDown'});
-  const results = f.document.querySelector('#search-results'), links = results.querySelectorAll('a');
-  results.dispatch('keydown', {key: 'ArrowDown'}); assert.equal(f.document.activeElement, links[1]);
-  results.dispatch('keydown', {key: 'End'}); assert.equal(f.document.activeElement, links.at(-1));
-  results.dispatch('keydown', {key: 'Home'}); assert.equal(f.document.activeElement, links[0]);
-  results.dispatch('keydown', {key: 'ArrowUp'}); assert.equal(f.document.activeElement, f.input);
   f.other.focus(); f.document.querySelector('.copy').click(); await flush();
   assert.equal(f.document.activeElement, f.other);
   assert.equal(f.document.querySelector('.copy').classList.contains('done'), true);
@@ -1392,19 +1332,13 @@ test('settings opens anchored without navigating, preserves form, Escape restore
   assert.equal(f.settings.querySelector('input').value, '123');
 });
 
-test('settings and search close each other; clicks inside stay open, outside keeps its focus', () => {
-  const f = settingsFixture(); f.lens.click(); f.gear.click();
-  assert.equal(f.panel.hidden, true);
+test('settings clicks inside stay open, outside keeps its focus', () => {
+  const f = settingsFixture(); f.gear.click();
   f.document.dispatch('click', {target: f.themeSelect});
   assert.equal(f.settings.hidden, false);
   f.other.focus(); f.document.dispatch('click', {target: f.other});
   assert.equal(f.settings.hidden, true);
   assert.equal(f.document.activeElement, f.other);
-  f.gear.click(); f.lens.click();
-  assert.equal(f.settings.hidden, true);
-  assert.equal(f.panel.hidden, false);
-  f.document.dispatch('keydown', {key: 'Escape'});
-  assert.equal(f.document.activeElement, f.gear, 'search must not restore focus into a hidden settings panel');
 });
 
 test('saving panel return reopens settings and its theme selector follows the toolbar cycle', () => {

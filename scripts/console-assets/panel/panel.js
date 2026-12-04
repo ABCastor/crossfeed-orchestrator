@@ -712,6 +712,7 @@
       if (live) live.textContent = "Ready.";
       window.__panel = api2();
       window.__ready = true;
+      document.fonts?.ready.then(() => api.layout());
       refreshOnOpen();
     } catch (error) {
       if (live) { live.classList.remove("live"); live.textContent = "Could not read the panel. Reload to try again."; }

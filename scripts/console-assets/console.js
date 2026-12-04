@@ -3,20 +3,6 @@
    flips at once, then is confirmed or put back), nothing reloads, and saves go one at a time so the
    last click always wins. The pure parts are exported for tests; boot() wires the page. */
 const Crossfeed = (() => {
-  // "/" opens search when not typing; Cmd-K (Mac) or Ctrl-K (elsewhere) opens it always.
-  function searchShortcut(event) {
-    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && String(event.key).toLowerCase() === 'k') return 'k';
-    if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey && !isTyping(event.target)) return '/';
-    return null;
-  }
-  function isTyping(target) {
-    return Boolean(target && target.matches && target.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]'));
-  }
-  function isMac(nav) {
-    const platform = (nav && (nav.userAgentData?.platform || nav.platform || nav.userAgent)) || '';
-    return /mac|iphone|ipad|ipod/i.test(platform);
-  }
-  function keyHint(nav) { return isMac(nav) ? '⌘K' : 'Ctrl K'; }
 
   // Saves: one at a time, newest wins. Each change is shown at once (apply), sent in order, and
   // confirmed by the server's answer. A failed save puts back the last confirmed value, unless a
@@ -265,7 +251,7 @@ const Crossfeed = (() => {
     });
   }
 
-  return {searchShortcut, isTyping, isMac, keyHint, createSaver, switchView, splitChange, copyText, cardLayout, wrapWords, drawCard, wireOrderHandle, createOrderMotion};
+  return {createSaver, switchView, splitChange, copyText, cardLayout, wrapWords, drawCard, wireOrderHandle, createOrderMotion};
 })();
 
 function setupComparison(section) {
@@ -548,15 +534,6 @@ function boot(document, window) {
     });
   }
 
-  // ---- search: the lens, "/" and Cmd-K / Ctrl-K; Esc closes and gives focus back ----
-  const lens = document.querySelector('.find-lens');
-  const panel = document.querySelector('#find');
-  const input = document.querySelector('#global-search-input');
-  const results = document.querySelector('#search-results');
-  const searchStatus = document.querySelector('.search-status');
-  const hint = document.querySelector('.key-hint');
-  if (hint) hint.textContent = Crossfeed.keyHint(window.navigator);
-  let returnFocus = null;
   function reveal(target) {
     target.closest('[data-tile]')?.dispatchEvent(new Event('crossfeed:reveal', {bubbles: true}));
     for (let parent = target.parentElement; parent; parent = parent.parentElement) {
@@ -565,45 +542,6 @@ function boot(document, window) {
     target.scrollIntoView({block: 'center'});
     target.focus({preventScroll: true});
   }
-  function haystack(el) {
-    const provider = el.closest('.pool');
-    return [el.dataset.searchLabel, el.dataset.model || '', provider && provider !== el ? provider.dataset.searchLabel : '']
-      .join(' ').toLowerCase();
-  }
-  function search() {
-    results.replaceChildren();
-    const words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const matches = words.length ? [...document.querySelectorAll('[data-search-label]')]
-      .filter(el => words.every(word => haystack(el).includes(word))) : [];
-    for (const target of matches) {
-      const li = document.createElement('li');
-      const link = document.createElement('a');
-      const provider = target.closest('.pool');
-      link.href = `#${target.id}`;
-      link.textContent = target.dataset.searchLabel + (provider && provider !== target ? ` · ${provider.dataset.searchLabel}` : '');
-      link.addEventListener('click', event => {
-        event.preventDefault();
-        closeSearch(false);
-        reveal(target);
-      });
-      li.append(link); results.append(li);
-    }
-    searchStatus.textContent = !words.length ? 'Find a provider or model, older models included.' :
-      matches.length ? `${matches.length} result${matches.length === 1 ? '' : 's'}` : 'No results. Try another name or a shorter search.';
-  }
-  function openSearch() {
-    if (!panel) return;
-    closeSettings();
-    if (panel.hidden) returnFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : lens;
-    panel.hidden = false; lens.setAttribute('aria-expanded', 'true');
-    search(); input.focus(); input.select?.();
-  }
-  function closeSearch(restore = true) {
-    if (!panel || panel.hidden) return;
-    panel.hidden = true; lens.setAttribute('aria-expanded', 'false');
-    if (restore) (returnFocus || lens).focus();
-    returnFocus = null;
-  }
   // Settings is a non-modal panel; the link remains a working fallback without JS.
   const settingsToggle = document.querySelector('.settings-toggle');
   const settingsPanel = document.querySelector('#settings-panel');
@@ -611,7 +549,6 @@ function boot(document, window) {
   let capLoaded = false;
   function openSettings() {
     if (!settingsPanel) return;
-    closeSearch(false);
     settingsPanel.hidden = false;
     settingsToggle.setAttribute('aria-expanded', 'true');
     if (settingsCap && !capLoaded) {
@@ -640,28 +577,11 @@ function boot(document, window) {
     });
     if (window.location.hash === '#settings') openSettings();
   }
-  lens?.addEventListener('click', () => (panel.hidden ? openSearch() : closeSearch()));
-  input?.addEventListener('input', search);
-  input?.addEventListener('keydown', event => {
-    if (event.key === 'Enter' || event.key === 'ArrowDown') { event.preventDefault(); results.querySelector('a')?.focus(); }
-  });
-  results?.addEventListener('keydown', event => {
-    const links = [...results.querySelectorAll('a')], at = links.indexOf(document.activeElement);
-    if (at < 0 || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    if (event.key === 'ArrowUp' && at === 0) { input.focus(); return; }
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? links.length - 1 :
-      Math.max(0, Math.min(links.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1)));
-    links[next].focus();
-  });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && settingsPanel && !settingsPanel.hidden) { event.preventDefault(); closeSettings(); return; }
-    if (event.key === 'Escape' && panel && !panel.hidden) { event.preventDefault(); closeSearch(); return; }
-    if (lens && Crossfeed.searchShortcut(event)) { event.preventDefault(); openSearch(); }
   });
   document.addEventListener('click', event => {
     if (settingsPanel && !settingsPanel.hidden && !event.target.closest('.settings-panel, .settings-toggle')) closeSettings(false);
-    if (panel && !panel.hidden && !event.target.closest('.find-panel, .find-lens')) closeSearch(false);
   });
   const workbench = document.querySelector('.wb');
   const compare = workbench?.querySelector('.wb-query') ? setupComparison(workbench) : null;
@@ -1368,7 +1288,7 @@ function boot(document, window) {
     } catch (_) { /* Stored readings remain visible with their age. */ }
   }
   if (status) { window.setTimeout(refresh, 1000); window.setInterval(refresh, 30000); }
-  return {update, showModels, showLevel, saver, openSearch, closeSearch};
+  return {update, showModels, showLevel, saver};
 }
 
 if (typeof document !== 'undefined' && document.documentElement && typeof window !== 'undefined') boot(document, window);

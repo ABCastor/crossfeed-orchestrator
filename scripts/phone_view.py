@@ -22,7 +22,7 @@ except ImportError:  # imported from the console as scripts.phone_view
     from scripts import mac_readings, sharing
 
 # Self-contained: the private read-only listener does not serve any static assets.
-CSS = """html{color-scheme:light dark;font:13px/1.45 -apple-system,system-ui,sans-serif;
+CSS = """html{color-scheme:light dark;font:13px/1.45 Face,"Commissioner",system-ui,sans-serif;
  --ink:light-dark(#14130f,#ece9e2);--quiet:light-dark(#5e594e,#b4afa6);--tile:light-dark(white,#22211d);
  --rule:light-dark(#e2ddd2,#36332d);background:light-dark(#efede6,#131210);color:var(--ink)}
 .message{background:var(--tile);border:1px solid var(--rule);border-radius:8px;padding:12px}body{max-width:38rem;margin:auto;padding:16px}h1{font-size:18px;margin:0}h2{font-size:14px;margin:16px 0 6px}
@@ -82,7 +82,7 @@ def render_share(model: dict) -> str:
     return ''.join(out)
 
 
-def render(snapshot: dict) -> str:
+def render(snapshot: dict, show: str = 'left') -> str:
     out = ['<!doctype html><html lang="en"><head><meta charset="utf-8">',
            '<meta name="viewport" content="width=device-width, initial-scale=1">',
            f'<title>Crossfeed</title><style>{CSS}</style></head>',
@@ -93,7 +93,7 @@ def render(snapshot: dict) -> str:
         if used is None:
             value = 'Not read' if pool['measured'] or stale else 'No quota window'
         else:
-            value = f'{100 - used}% left'
+            value = f'{used}% used' if show == 'used' else f'{100 - used}% left'
         out.append(f'<li><div class="line"><strong>{html.escape(pool["name"] or "Pool")}</strong>'
                    f'<span class="reading">{value}</span></div>')
         if used is not None:

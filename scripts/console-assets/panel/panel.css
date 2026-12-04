@@ -1,8 +1,11 @@
 
+/* The standalone panel does not load the dashboard stylesheet. */
+@font-face{font-family:Face;font-weight:100 900;src:url(../fonts/commissioner.woff2) format('woff2');font-display:swap}
+body.panelpage{--face:Face,"Commissioner",system-ui,sans-serif}
 /* ---------- shell (both directions) ---------- */
 .panel {
   width: 310px; box-sizing: border-box; overflow: hidden; position: relative;
-  font-family: -apple-system, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, system-ui, sans-serif, "Apple Color Emoji", "Noto Color Emoji";
+  font-family:var(--face);
   font-feature-settings: "cv11" 1; -webkit-font-smoothing: antialiased;
   background: var(--paper); color: var(--ink); --bg: var(--paper);
   border-radius: 10px; font-size: 13px; line-height: 1.3;
@@ -260,7 +263,7 @@
 /* ---------- the page around the panel (310 px, and fine on a 390 px phone) ---------- */
 html, body.panelpage { margin: 0; padding: 0; }
 body.panelpage {
-  font-family: -apple-system, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, system-ui, sans-serif;
+  font-family:var(--face);
   background: #dcd9d1; color: #14130f; min-height: 100vh;
   display: flex; justify-content: center; align-items: flex-start; padding: 14px 8px 28px;
 }
@@ -408,7 +411,22 @@ body.overviewpage{display:block;box-sizing:border-box;padding:0 var(--gut) 36px;
 .reading-head .summary{min-width:0}
 .reading-head .notice{font-size:12px;margin-top:3px}
 .overviewpage .pagebar{display:none}
+body.overviewpage,body.overviewpage .panel,body.overviewpage .sheet{font-family:var(--face)}
 body.overviewpage .panel{box-shadow:none}
+.upcoming{margin:8px;padding:12px;background:var(--tile);border-radius:8px}
+.blk.prov .upcoming{margin:6px 0 0}
+.upcoming h2{margin:0 0 8px;font:600 14px/1.3 var(--face)}
+.upcoming ol{margin:0;padding:0;list-style:none}
+.upcoming li{display:flex;align-items:center;gap:12px;min-height:32px;position:relative;padding-left:14px}
+.upcoming li::before{content:"";position:absolute;left:2px;inset-block:0;width:1px;background:var(--rule)}
+.upcoming li::after{content:"";position:absolute;left:0;width:5px;height:5px;border-radius:50%;background:var(--teal)}
+.upcoming time{flex:none;width:123px;color:var(--quiet);font-variant-numeric:tabular-nums}
+.upcoming li>span{display:flex;align-items:center;gap:5px}
+@media(min-width:761px){
+  .upcoming ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));column-gap:12px}
+  .overviewpage .frame:has(.panel:not([data-tab=overview])){max-width:60rem}
+  .overviewpage .panel .tabs .tl{font-size:12px}
+}
 .overviewpage .frame{width:100%;margin:0 auto}
 @media(min-width:761px){
   .overviewpage .panel .olist{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:6px;margin:0}

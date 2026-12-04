@@ -677,11 +677,11 @@ class PickerRenderTests(unittest.TestCase):
         self.assertIn('name="switch" value="gpt-6-luna=off"', codex)
         self.assertIn('name="switch" value="gpt-6-astra=on"', codex)
 
-    def test_header_holds_search_shortcuts_and_line_is_the_column(self):
+    def test_header_has_no_search_shortcuts_and_line_is_the_column(self):
         _, page = self.render()
-        self.assertIn('aria-keyshortcuts="/ Meta+K Control+K"', page)
-        self.assertIn('title="Search everything  /"', page)
-        self.assertIn('<kbd class="key-hint" aria-hidden="true">⌘K</kbd>', page)
+        self.assertNotIn('aria-keyshortcuts="/ Meta+K Control+K"', page)
+        self.assertNotIn('title="Search everything  /"', page)
+        self.assertNotIn('<kbd class="key-hint" aria-hidden="true">⌘K</kbd>', page)
         self.assertIn('<header class="mast" data-line>', page)
         css = (console.ASSETS / "console.css").read_text()
         mast = re.search(r"\n\.mast\{position:relative;[^}]*\}", css).group(0)

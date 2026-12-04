@@ -30,8 +30,8 @@
 .tile-page .board-arrange[aria-pressed=true]{color:var(--tile);background:var(--ink)}
 .tile-page .board-toolbar{margin:10px 0 8px;justify-content:flex-end}
 .tile-page .board-heading:empty{display:none}
-.tile-page main :is(h1,.board-heading h1){font:600 18px/1.25 var(--face);letter-spacing:-.02em}
-.tile-page main .board-tile :is(h1,h2){font:600 16px/1.3 var(--face);letter-spacing:-.012em}
+.tile-page main :is(h1,.board-heading h1){font:600 18px/1.25 var(--read);letter-spacing:-.02em}
+.tile-page main .board-tile :is(h1,h2){font:600 16px/1.3 var(--read);letter-spacing:-.012em}
 .tile-page main .board-tile h3{font-size:14px}
 .tile-page .board-tile :is(p,.us-table){font-size:13px}
 .tile-page .us .stamp{margin:3px 0 8px}
@@ -41,6 +41,10 @@
 @media(min-width:761px){
   .tile-page :is(.tile-focus,.board-arrange,.board-link){min-height:32px}
   .tile-page .tile-bar{min-height:32px}
+  .tile-page .tile-grid.pack:not(.editing,.focused){grid-auto-rows:4px;row-gap:0}
+  .tile-grid.pack:not(.editing,.focused)>.board-tile{grid-row-end:span var(--rows,1)}
+  .tile-grid:not(.editing)>.board-tile:is([data-tile="compare"],[data-tile="jobs"]){grid-column:1/-1}
+
 }
 .board-tile .us-table thead th{overflow-wrap:normal;word-break:normal}
 .tile-hint,.tile-empty{color:var(--quiet);font-size:14px}

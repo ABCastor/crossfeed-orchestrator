@@ -195,7 +195,7 @@ class FamilyHeaderTests(unittest.TestCase):
     def test_every_part_rides_up_with_the_page_on_one_range_one_to_one_then_holds(self):
         riders = re.search(r"\n  ([^{\n]+)\{animation:mast-ride linear forwards;animation-timeline:scroll\(root\);"
                            r"animation-range:0 var\(--travel\)\}", HELD).group(1)
-        self.assertEqual(riders.split(","), [".mast .brand", ".mast .nav", ".mast .bar-tools", ".mast .here", ".mast::before", ".mast::after", ".find-panel", ".settings-panel"])
+        self.assertEqual(riders.split(","), [".mast .brand", ".mast .nav", ".mast .bar-tools", ".mast .here", ".mast::before", ".mast::after", ".settings-panel"])
         # One keyframe, one range, nothing else moves: no part may start later, last longer or run on its own timeline
         # (the old header eased the name over one range and faded a second name in over another: scattered).
         self.assertEqual(HELD.count("animation:"), 1)
@@ -287,12 +287,12 @@ class FamilyHeaderTests(unittest.TestCase):
 
     def test_reduced_motion_stops_every_animation_but_the_ride_which_is_the_pages_own_movement(self):
         kill = re.search(r"@media\(prefers-reduced-motion:reduce\)\{([^{]+)\{animation:none!important", CSS).group(1)
-        self.assertEqual(kill, ":not(.mast>.brand,.mast>.nav,.mast>.bar-tools,.mast>.here,.find-panel,.settings-panel),"
+        self.assertEqual(kill, ":not(.mast>.brand,.mast>.nav,.mast>.bar-tools,.mast>.here,.settings-panel),"
                                ":not(.mast)::before,:not(.mast)::after")
 
-    def test_the_search_panel_opens_under_the_line_at_the_columns_end_and_rides_with_it(self):
-        self.assertEqual(rule(CSS, ".find-panel,.settings-panel")["top"], "calc(100% + var(--line-w))")
-        panel = rule(HELD, ".find-panel,.settings-panel")
+    def test_the_settings_panel_opens_under_the_line_at_the_columns_end_and_rides_with_it(self):
+        self.assertEqual(rule(CSS, ".settings-panel")["top"], "calc(100% + var(--line-w))")
+        panel = rule(HELD, ".settings-panel")
         self.assertEqual((panel["right"], panel["width"]), ("var(--gut)", "min(25rem,100% - 2 * var(--gut))"))
 
     def test_one_block_at_the_end_of_the_file(self):
@@ -317,7 +317,7 @@ class FamilyHeaderTests(unittest.TestCase):
         self.assertIn('.mast{position:relative;height:auto;padding-left:0;padding-right:0;row-gap:calc(24px + var(--hE));--line-x0:0px}', narrow)
         self.assertIn('.mast .nav{margin-left:0;order:-1;flex-basis:100%}', narrow)
         self.assertIn('main{padding-top:0}', narrow)
-        self.assertIn('.find-panel,.settings-panel{right:0;width:min(25rem,100%)}', narrow)
+        self.assertIn('.settings-panel{right:0;width:min(25rem,100%)}', narrow)
 
     def test_desktop_keeps_the_shared_scroll_ride_and_panel_alignment(self):
         self.assertIn('position:fixed;top:0;left:0;right:0;', CSS)

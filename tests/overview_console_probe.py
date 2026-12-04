@@ -48,6 +48,13 @@ def check(browser, engine, width, height, theme):
         page.locator('.panel[data-tab=overview]').wait_for()
         metrics()
         shot('overview')
+        resets = page.locator('.upcoming li')
+        labels = resets.all_text_contents()
+        assert len(labels) == 6 and all('weekly' in label.lower() or 'monthly' in label.lower() for label in labels), labels
+        assert any('Fable weekly' in label for label in labels) and not any('5-hour' in label for label in labels)
+        times = resets.locator('time').evaluate_all("ns=>ns.map(n=>Date.parse(n.dateTime))")
+        assert times == sorted(times)
+        assert page.locator('.find-lens,#global-search-input').count() == 0
         if not mobile:
             def boxes(selector):
                 return page.locator(selector).evaluate_all('ns=>ns.map(n=>n.getBoundingClientRect().toJSON())')
@@ -60,6 +67,16 @@ def check(browser, engine, width, height, theme):
             assert boxes('.blk[data-block=links]')[0]['height'] < 44
             assert boxes('.overview-links')[0]['bottom'] < height
         if mobile:
+            # A normal drag or context press must not pick up a board tile or tab.
+            tabs = page.locator('.tabs .tab')
+            before = list(posts)
+            await_order = page.evaluate('window.__api.order()')
+            tabs.nth(1).drag_to(tabs.nth(3))
+            page.locator('[data-block=subscriptions]').drag_to(page.locator('[data-block=tokens]'))
+            tabs.nth(1).dispatch_event('contextmenu')
+            assert page.locator('.cmenu,.lifted,.dragging').count() == 0
+            assert page.evaluate('window.__api.order()') == await_order and posts == before
+            assert page.locator('.mast .nav a').first.evaluate('a=>getComputedStyle(a).fontSize') == '13px'
             def knot():
                 selected = page.locator('.mast :is(.nav a,.phone-settings)[aria-current]:visible')
                 box = selected.bounding_box()

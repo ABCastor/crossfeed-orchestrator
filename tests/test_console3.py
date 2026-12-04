@@ -97,11 +97,11 @@ class ProviderModelsTests(unittest.TestCase):
                     for pool in model['pools']:
                         self.assertEqual(page.count(f'id="{console._model_id(pool, model["model"])}"'), 1)
 
-    def test_render_has_named_header_search_per_provider_picker_and_older_models(self):
+    def test_render_has_no_global_search_but_keeps_per_provider_picker_and_older_models(self):
         overview = self.overview(base_overlay())
         page = console.render_page(overview, 'fixture')
         self.assertIn('<title>Providers · Crossfeed Orchestrator</title>', page)
-        self.assertIn('aria-label="Search everything  /"', page)
+        self.assertNotIn('aria-label="Search everything  /"', page)
         self.assertIn('</nav><span class="bar-tools">', page)
         self.assertIn('action="/refresh"', page)
         self.assertIn('class="older"', page)

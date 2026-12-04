@@ -22,7 +22,7 @@ class SettingsTests(ConsoleServerTests):
         self.assertIn('Providers', nav)
         self.assertIn('class="settings-toggle" href="/settings" aria-current="page" aria-label="Settings"', tools)
         self.assertIn(console.SETTINGS_ICON, tools)
-        self.assertLess(tools.index('find-lens'), tools.index('theme-toggle'))
+        self.assertNotIn('find-lens', tools)
         self.assertLess(tools.index('theme-toggle'), tools.index('settings-toggle'))
         gear = tools.split('class="settings-toggle"', 1)[1]
         self.assertNotIn('aria-keyshortcuts', gear)
@@ -140,7 +140,7 @@ class SettingsTests(ConsoleServerTests):
     def test_toolbar_shares_stroke_and_resolved_theme_colour_without_moon_ring(self):
         import xml.etree.ElementTree as ET
         css = (console.ASSETS / 'console.css').read_text()
-        controls = ':is(.find-lens,.theme-toggle,.settings-toggle)'
+        controls = ':is(.theme-toggle,.settings-toggle)'
         self.assertIn('--tool-color:light-dark(var(--human),var(--machine))', css)
         self.assertIn('.bar-tools' + controls + 'svg', css.replace(' ', ''))
         self.assertIn('fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round', css)
@@ -163,9 +163,6 @@ class SettingsTests(ConsoleServerTests):
         for mode, icon in [('light', 't-sun'), ('dark', 't-moon'), ('system', 't-system')]:
             self.assertIn(f'html[data-theme-choice="{mode}"] .theme-toggle .{icon}', css)
         self.assertEqual(svg.find(ns + 'g[@class="t-system"]/' + ns + 'circle').get('r'), '9')
-        lens = ET.fromstring(console.LENS)
-        self.assertEqual(lens.find(ns + 'g/' + ns + 'circle').get('stroke-width'), '1.6')
-        self.assertEqual(lens.find(ns + 'g/' + ns + 'path').get('stroke-width'), '1.6')
 
     def test_panel_render_does_not_fetch_a_live_cap_until_opened(self):
         overview = self.app.overview(refresh=False)

@@ -269,14 +269,17 @@ test("overview keeps the alert, the providers, the subscriptions, the tokens and
   assert.match(html, /href="\/usage"/);
 });
 
-test("nothing external is loaded: no web font, no import, no remote URL in the stylesheet", () => {
+test("nothing external is loaded: only the bundled Commissioner font, no import or remote stylesheet URL", () => {
   for (const file of ["panel.css", "panel.js", "model.js", "render.js", "drag.js", "d2.js", "theme.js", "logos.js", "panel.html"]) {
     const text = fs.readFileSync(path.join(PANEL, file), "utf8");
     assert.doesNotMatch(text, /https?:\/\/(?!status|github|example|www\.w3\.org|api)/, file);  // links are data, not loads
-    assert.doesNotMatch(text, /fonts\.googleapis|fonts\.gstatic|@font-face|@import\s+url/, file);
+    assert.doesNotMatch(text, /fonts\.googleapis|fonts\.gstatic|@import\s+url/, file);
   }
   const css = fs.readFileSync(path.join(PANEL, "panel.css"), "utf8");
-  assert.match(css, /font-family:[^;}]*system-ui/);          // the machine's own fonts, not a download
+  const faces = [...css.matchAll(/@font-face\s*\{([^}]+)\}/g)].map(m => m[1].match(/url\(([^)]+)\)/)?.[1]);
+  assert.deepEqual(faces, ["../fonts/commissioner.woff2"]);
+  assert.ok(fs.existsSync(path.join(PANEL, faces[0])));
+  assert.match(css, /--face:Face,"Commissioner",system-ui,sans-serif/);
   const html = fs.readFileSync(path.join(PANEL, "panel.html"), "utf8");
   assert.doesNotMatch(html, /<style/);
 });

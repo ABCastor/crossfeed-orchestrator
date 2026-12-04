@@ -538,7 +538,6 @@ TAB_ICON = "data:image/svg+xml," + urllib.parse.quote((ASSETS / "tab-icon.svg").
 THEME_TOGGLE = (ASSETS / "theme-toggle.html").read_text(encoding="utf-8")
 
 
-LENS = (ASSETS / "castor-tool-search.svg").read_text(encoding="utf-8")
 SETTINGS_ICON = (ASSETS / "castor-tool-settings.svg").read_text(encoding="utf-8")
 CHEVRON = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 9.5 5 5 5-5"/></svg>'
 # Drawn in the lens's stroke, so every icon on the page is one family.
@@ -574,16 +573,8 @@ def _masthead(settings: bool = False, settings_content: str = "", benchmarks: bo
         f'<a href="/?section=providers"{provider_current}><span class="tl" data-t="Providers">Providers</span></a>'
         f'<a href="/usage"{usage_current}><span class="tl" data-t="Usage">Usage</span></a>'
         f'<a href="/benchmarks"{benchmark_current}><span class="tl" data-t="Benchmarks">Benchmarks</span></a></nav>'
-        '<span class="bar-tools"><span class="find">'
-        '<button class="find-lens" type="button" aria-label="Search everything  /" title="Search everything  /" '
-        'aria-keyshortcuts="/ Meta+K Control+K" aria-expanded="false" aria-controls="find">'
-        f'{LENS}</button></span>{THEME_TOGGLE}'
+        f'<span class="bar-tools">{THEME_TOGGLE}'
         f'<a class="settings-toggle" href="/settings"{settings_current} aria-label="Settings" title="Settings"{settings_controls}>{SETTINGS_ICON}</a><a class="phone-settings" href="/settings"{settings_current}><span>Settings</span></a></span>'
-        '<div class="find-panel" id="find" hidden><label for="global-search-input">Search everything</label>'
-        '<span class="find-field"><input id="global-search-input" type="search" autocomplete="off" '
-        'placeholder="Find a provider or model" aria-controls="search-results" aria-keyshortcuts="Meta+K Control+K">'
-        '<kbd class="key-hint" aria-hidden="true">⌘K</kbd></span>'
-        '<p class="search-status" role="status"></p><ul id="search-results"></ul></div>'
         + (f'<section class="settings-panel" id="settings-panel" aria-labelledby="settings-title" hidden>'
            f'<h2 id="settings-title">Settings</h2><a href="/settings">Open settings board</a>{settings_content}</section>' if settings_content else '')
         + '</header>'
@@ -1482,6 +1473,7 @@ def _subscription_group(overview, pools, target='antigravity'):
 
 
 def snapshot_payload(overview: dict[str, Any]) -> dict[str, Any]:
+    show = panel_prefs.load()['show']
     by_key = {m["model"]: m for m in overview["models"]}
     pools = []
     for p in overview["pools"]:
@@ -1499,7 +1491,7 @@ def snapshot_payload(overview: dict[str, Any]) -> dict[str, Any]:
                       "wallet_control_actor": attribution, "control_actor_kind": actor,
                       "model_actors": {o["model"]: _control_text(o.get("control")) for o in p.get("options", [])},
                       "gauge": _provider_gauge(p, overview) + _pro_usage(p),
-                      "wallet_gauge": _work_gauge(p) + _pro_usage(p),
+                      "wallet_gauge": _work_gauge(p, show) + _pro_usage(p),
                       "on": (p.get("models") or {}).get("on", []),
                       "state": state, "label": label, "note": note})
     subscriptions = []
@@ -1871,7 +1863,8 @@ def workbench_data(overview: dict[str, Any], state_dir: Path, role: str = 'imple
             'as_of': fleetctl.utc_now().astimezone().strftime('%H:%M'), 'count': count}
 
 
-def _work_gauge(pool):
+def _work_gauge(pool, show=None):
+    show = show or panel_prefs.load()['show']
     esc = html.escape
     limits = pool.get('limits') or []
     age = (pool.get('quota') or {}).get('age_s')
@@ -1906,16 +1899,17 @@ def _work_gauge(pool):
         reset = ('Resets ' + limit['resets'] if limit['reset_at'] else
                  limit['note'] if limit.get('active') is False else
                  'Reset unknown' if limit.get('reset_unknown') or used else 'No active reset')
-        count = f'{100 - used:g}%' if limit['reset_at'] or used or limit.get('reset_unknown') else ''
+        amount = 100 - used if show == 'left' else used
+        count = f'{amount:g}%' if limit['reset_at'] or used or limit.get('reset_unknown') else ''
         if count and note:
             count = 'Last ' + count
         if limit not in prominent:
-            value = (count + ' left · ') if count else ''
+            value = (f'{count} {show} · ') if count else ''
             extra.append(f'<li class="wb-extra-limit"><span>{esc(title)}</span><small>{esc(value + reset.lower())}</small></li>')
             continue
-        visual = _meter(100 - used, used >= 75) if count and not note else ''
+        visual = _meter(amount, used >= 75) if count and not note else ''
         rows.append(f'<li class="wb-limit"><span>{esc(title)}</span>'
-                    + (f'<b aria-label="{count} left">{count}<span class="left"> left</span></b>' if count
+                    + (f'<b aria-label="{count} {show}">{count}<span class="left"> {show}</span></b>' if count
                        else '<b class="wb-idle">—</b>' if limit.get('reset_unknown') else '<b class="wb-idle">Idle</b>') + visual
                     + f'<small>{esc(reset)}</small></li>')
     rows.extend(extra)
@@ -1930,7 +1924,7 @@ def _work_gauge(pool):
         f'<ul class="wb-limits" aria-label="Limits">{"".join(rows)}</ul>' if rows else '')
 
 
-def _compare_cells(option, scored, pool, roster):
+def _compare_cells(option, scored, pool, roster, show="left"):
     q = (scored or {}).get('q') or {}
     grade = _number(q.get('mean')) if not q.get('unknown') else None
     cost = (scored or {}).get('cost', {})
@@ -1956,7 +1950,8 @@ def _compare_cells(option, scored, pool, roster):
     elif used is not None:
         title, scope = fleetctl.limit_name(price['binding_window'], price['window'], pool.get('label', ''))
         scope = _scope_words(scope, option['pool'])
-        headroom = f'{100 - used:g}% left · {title}' + (f' · {scope}' if scope else '')
+        amount = 100 - used if show == 'left' else used
+        headroom = f'{amount:g}% {show} · {title}' + (f' · {scope}' if scope else '')
     else:
         headroom = 'Not reported'
     return [f'{grade:.3f}' if grade is not None else 'Unrated',
@@ -2038,6 +2033,7 @@ def _comparison_grade(data, item, scored, role, policy):
 
 
 def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
+    show = panel_prefs.load()['show']
     esc = html.escape
     roster = overview['_brief_context']['roster']
     policy = roster.get('policy', {}).get('selector', {})
@@ -2078,7 +2074,7 @@ def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
         grade_roles.append(data['role'])
     fields = [(WORKBENCH_ROLES[role], role == data['role']) for role in grade_roles]
     fields += [('Quota / job', False), ('API cost / job', False), ('Cash / job', False),
-               ('Context', False), ('Allowance left', False)]
+               ('Context', False), (f'Allowance {show}', False)]
     for index, key in enumerate(data['keys'], 1):
         item = data['menu'][key]
         scored = data['scores'][key]
@@ -2100,7 +2096,7 @@ def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
                                     or models.get(item['model_key'], {}).get('efficient_effort'))
                        + ('<small>Not ranked for this role</small>' if not scored else '') + '</th>')
         quote = {**item, **(scored or {})}
-        cells = _compare_cells(quote, quote, pools.get(item['pool'], {}), roster)
+        cells = _compare_cells(quote, quote, pools.get(item['pool'], {}), roster, show)
         cash, context, headroom = (esc(cells[i]) for i in (2, 3, 5))
         quota = _quota_cell(quote, data, scored)
         raw = _money_cell(quote.get('api_cost_usd', (quote.get('cash') or {}).get('api_equivalent_usd')))
@@ -2111,9 +2107,9 @@ def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
             cash = '<small>' + tariff[item['funding']] + '</small>'
         if context != '—':
             context = f'<span class="wb-number">{context}</span>'
-        if '% left' in headroom:
+        if f'% {show}' in headroom:
             percent, _, detail = headroom.partition(' · ')
-            headroom = (f'<span class="wb-number" aria-label="{percent}">{percent.removesuffix(" left")}</span>'
+            headroom = (f'<span class="wb-number" aria-label="{percent}">{percent.split()[0]}</span>'
                         + (f'<small>{detail}</small>' if detail else ''))
         columns.append([*[_comparison_grade(data, item, scored, role, policy) for role in grade_roles],
                         quota, raw, cash, context, headroom])
@@ -2430,6 +2426,7 @@ def _group_extras(group):
 
 
 def _wallet(overview, token, workbench, order):
+    show = panel_prefs.load()['show']
     esc = html.escape
     by_key = {m['model']: m for m in overview['models']}
     roster = overview['_brief_context']['roster']
@@ -2489,7 +2486,7 @@ def _wallet(overview, token, workbench, order):
                 f'id="pool-{pool_id}" data-pool="{pool_id}" data-search-label="{esc(pool["label"])}" tabindex="-1">'
                 + f'<div class="wb-head"><{tag}>{esc(title)}</{tag}>{pool_switch}</div>{plan}' +
                 '<p class="wb-error" role="status"></p>'
-                f'<div class="gauge" aria-label="{esc(title)} allowance">{_work_gauge(pool) + _pro_usage(pool)}</div>'
+                f'<div class="gauge" aria-label="{esc(title)} allowance">{_work_gauge(pool, show) + _pro_usage(pool)}</div>'
                 f'<div class="wallet-extras">{_plan_extras(pool, show_status=card, lead=split)}</div>'
                 f'{includes if card else ""}{policy}{inventory}</{container}>')
 
@@ -2535,7 +2532,7 @@ def _wallet(overview, token, workbench, order):
         '<h2 id="wallet-heading">Allowance by subscription</h2>'
         f'<div class="quota-reading"><p class="stamp">{esc(stamp)}</p>{_refresh_form(token, return_fields)}</div></div>'
         + f'<section class="pools wb-tickets" aria-label="Subscriptions and routes">{"".join(cards)}</section>'
-        + '<p class="wb-footnote">Window bars show allowance left. Stale readings are not current capacity.</p>'
+        + f'<p class="wb-footnote">Window bars show allowance {show}. Stale readings are not current capacity.</p>'
         + _archived_list(overview, by_key, token, return_fields) + '</section>'
     )
 
@@ -2903,7 +2900,7 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
             if url.path == '/phone':
                 try:
                     view = phone_view.cached_snapshot(fleetctl, console.overlay_path, console.state_dir)
-                    body = phone_view.render(view).encode('utf-8')
+                    body = phone_view.render(view, panel_prefs.load()['show']).encode('utf-8')
                 except (fleetctl.FleetError, OSError, ValueError):
                     self._refuse(503, 'Readings unavailable', 'Crossfeed could not read the saved quotas and spend.')
                     return

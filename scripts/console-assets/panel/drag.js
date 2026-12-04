@@ -26,6 +26,8 @@
 
   window.attachPanel = function (panel, opts = {}) {
     const dir = panel.dataset.dir;
+    const phone = () => matchMedia("(max-width:680px)").matches &&
+      (document.body.classList.contains("overviewpage") || matchMedia("(pointer:coarse)").matches);
     const reduce = () => panel.classList.contains("reduce") || matchMedia("(prefers-reduced-motion: reduce)").matches;
     const live = panel.querySelector(".live");
     const log = opts.log || (() => {});
@@ -58,6 +60,23 @@
     // view: an order -> where every section sits. B+ pairs two adjacent halves; a half alone spans the row.
     function view(ord) {
       const out = {}; let y = 0;
+      // A quiet metric must not become as tall as the whole limits list next to it.
+      // Use the same positions for painting, dragging and hit-testing.
+      if (expanded && !overviewBoard && ord.length > 1) {
+        const bottom = [0, 0];
+        for (const id of ord) {
+          if (!half(id)) {
+            const y = Math.max(...bottom);
+            out[id] = { x: 0, y, w: W, h: H[id] }; bottom.fill(y + H[id] + GAP);
+          } else {
+            const col = bottom[0] <= bottom[1] ? 0 : 1;
+            out[id] = { x: col * (HALF + GAP), y: bottom[col], w: HALF, h: HH[id] };
+            bottom[col] += HH[id] + GAP;
+          }
+        }
+        out.__h = { x: 0, y: 0, w: 0, h: Math.max(...bottom) - GAP };
+        return out;
+      }
       for (let i = 0; i < ord.length; i++) {
         const a = ord[i], b = ord[i + 1], c = ord[i + 2];
         if (third(a) && third(b) && third(c)) {
@@ -111,7 +130,7 @@
     let press = null, drag = null, lastNear = -1;
     function local(e) { const r = box.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
     box.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || drag) return;
+      if (phone() || e.button !== 0 || drag) return;
       const blk = e.target.closest(".blk"); if (!blk || blk.dataset.block === "other" || blk.dataset.block === "morelist") return;
       if (e.target.closest("button:not(.grip), a, .segc, .popup")) return;
       press = { id: blk.dataset.block, p0: local(e), pid: e.pointerId };
@@ -147,6 +166,7 @@
     box.addEventListener("pointercancel", () => finish(true));
     box.addEventListener("lostpointercapture", () => { if (drag) finish(true); });
     panel.addEventListener("keydown", (e) => {
+      if (phone()) return;
       if (e.key === "Escape" && drag) { e.preventDefault(); finish(true); return; }
       const g = e.target.closest && e.target.closest(".grip");
       if (g && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
@@ -176,6 +196,7 @@
       setTimeout(() => document.addEventListener("pointerdown", function off(ev) { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener("pointerdown", off); } }), 0);
     }
     box.addEventListener("contextmenu", (e) => {
+      if (phone()) return;
       const blk = e.target.closest(".blk"); if (!blk || blk.dataset.block === "other" || blk.dataset.block === "morelist") return; e.preventDefault();
       const id = blk.dataset.block, i = order.indexOf(id);
       menu(e.clientX, e.clientY, [
@@ -197,7 +218,7 @@
       for (const id of ids) { tels[id].style.width = "auto"; TW[id] = tels[id].offsetWidth; }
       const spare = (total - gap * (ids.length - 1) - ids.reduce((s, id) => s + TW[id], 0)) / ids.length;
       const touchWidth = document.body.classList.contains("overviewpage") && matchMedia("(max-width:680px)").matches;
-      for (const id of ids) TW[id] = Math.max(touchWidth ? 44 : 0, TW[id] + spare);
+      for (const id of ids) TW[id] = Math.max(touchWidth ? 44 : 0, TW[id] + (expanded ? Math.min(28, spare) : spare));
     })();
     function tview(ord) {
       const out = {}; let x = 6;
@@ -216,7 +237,17 @@
     const overMore = (x) => { const m = tview(torder).more; return !!m && x >= m.x && x <= m.x + m.w; };
     const markMore = (on) => { if (tels.more) tels.more.classList.toggle("drop", !!on); };
     const tlocal = (e) => { const r = nav.getBoundingClientRect(); return { x: e.clientX - r.left, y: 8 }; };
-    nav.addEventListener("pointerdown", (e) => { const t = e.target.closest(".tab"); if (!t || e.button !== 0) return; tpress = { id: t.dataset.tabId, p0: tlocal(e), pid: e.pointerId, fixed: t.classList.contains("fixed") }; });
+    // On the phone leave swipes and long presses to the browser. A real click still selects.
+    nav.addEventListener("click", e => {
+      const t = e.target.closest(".tab");
+      if (phone() && t) opts.onSelect?.(t.dataset.tabId);
+    });
+    if (phone()) {
+      panel.querySelectorAll(".mrow[title]").forEach(row => row.removeAttribute("title"));
+      const hint = panel.querySelector(".mhint");
+      if (hint) hint.textContent = "Choose tabs for More in panel settings.";
+    }
+    nav.addEventListener("pointerdown", (e) => { if (phone()) return; const t = e.target.closest(".tab"); if (!t || e.button !== 0) return; tpress = { id: t.dataset.tabId, p0: tlocal(e), pid: e.pointerId, fixed: t.classList.contains("fixed") }; });
     nav.addEventListener("pointermove", (e) => {
       if (!tpress) return;
       if (!tdrag) {
@@ -248,12 +279,13 @@
     nav.addEventListener("keydown", (e) => {
       const t = e.target.closest(".tab"); if (!t) return; const id = t.dataset.tabId;
       if (e.key === "Escape" && tdrag) { tfinish(true); return; }
-      if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !t.classList.contains("fixed")) {
+      if (!phone() && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !t.classList.contains("fixed")) {
         e.preventDefault(); const i = torder.indexOf(id), next = moveTo(torder, id, Math.max(0, Math.min(torder.length - 1, i + (e.key === "ArrowLeft" ? -1 : 1))));
         const A = tcur; tcur = tview(next); tcommit(next, id, "key"); tsettle(A, tcur);
       }
     });
     nav.addEventListener("contextmenu", (e) => {
+      if (phone()) return;
       const t = e.target.closest(".tab"); if (!t || t.classList.contains("fixed")) return; e.preventDefault();
       const id = t.dataset.tabId, i = torder.indexOf(id);
       const mv = (k) => { const next = moveTo(torder, id, k), A = tcur; tcur = tview(next); tcommit(next, id, "menu"); tsettle(A, tcur); };
@@ -269,7 +301,7 @@
     const navBox = () => nav.getBoundingClientRect();
     box.addEventListener("pointerdown", (e) => {
       const row = e.button === 0 && e.target.closest && e.target.closest(".mrow[data-more-id]");
-      if (!row) return;
+      if (phone() || !row) return;
       mpress = { id: row.dataset.moreId, row, x0: e.clientX, y0: e.clientY, pid: e.pointerId };
     });
     box.addEventListener("pointermove", (e) => {

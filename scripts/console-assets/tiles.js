@@ -107,7 +107,7 @@
     for (const [b,d] of [[c.prev,-1],[c.next,1]]) b.onclick = () => { move(id, order.indexOf(id)+d); (b.disabled ? c.grip : b).focus(); };
     // In arrange mode cards are compact slots of equal height. D2 resolves the nearest legal slot.
     c.grip.onpointerdown = e => {
-      if (!e.isPrimary || e.button !== 0) return;
+      if (!editing || !e.isPrimary || e.button !== 0) return;
       e.preventDefault(); const pid = e.pointerId, point = ev => ({x:ev.pageX,y:ev.pageY});
       const slots = order.map(k => { const r = cards.get(k).tile.getBoundingClientRect(); return {x:r.x+scrollX,y:r.y+scrollY}; });
       let marked;
@@ -140,5 +140,14 @@
   window.addEventListener('hashchange',anchor);
   toolbar.querySelector('.board-link')?.addEventListener('click',()=>reveal($('#compare')));
   window.addEventListener('keydown',e=>{ if(e.key==='Escape' && focused) cards.get(focused).focus.click(); });
+  // Let the next tile start below the shorter neighbour instead of paying for a whole empty row.
+  // Grid owns reading order; observers remeasure when a disclosure, font or viewport changes.
+  if ('ResizeObserver' in window) {
+    grid.classList.add('pack');
+    const observer = new ResizeObserver(entries => {
+      for (const {target} of entries) target.style.setProperty('--rows', Math.ceil((target.offsetHeight + 8) / 4));
+    });
+    for (const {tile} of cards.values()) observer.observe(tile);
+  }
   render(); anchor();
 })();
