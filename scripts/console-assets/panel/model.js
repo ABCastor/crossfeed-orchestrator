@@ -414,11 +414,14 @@ window.buildModel = function (glance, preferences) {
   }
   // Keep the main billing cadence, not every session refill. A scoped weekly limit is its own window.
   const upcoming = Object.values(tabs).flatMap(t => {
-    const rows = t.sections.flatMap(section => section.rows);
-    const weekly = rows.filter(r => r.minutes === 10080 || /weekly/i.test(r.window));
-    const main = weekly.length ? weekly : rows.filter(r => /month/i.test(r.window));
-    return main.filter(r => r.resetAt > NOW).map(r => ({
-      title: t.title, logo: t.logo, window: r.window, at: r.resetAt,
+    const rows = t.sections.flatMap(section => section.rows.map(r => ({ r, section: section.title })));
+    const weekly = rows.filter(({ r }) => r.minutes === 10080 || /weekly/i.test(r.window));
+    const main = (weekly.length ? weekly : rows.filter(({ r }) => /month/i.test(r.window))).filter(({ r }) => r.resetAt > NOW);
+    // Two windows of one provider with the same name (AGY's Gemini and Claude/GPT weeks) say which is which.
+    const twice = (w) => main.filter(x => x.r.window === w).length > 1;
+    return main.map(({ r, section }) => ({
+      title: t.title, logo: t.logo, at: r.resetAt,
+      window: twice(r.window) && section && section !== t.title && !r.window.includes(section) ? `${section} ${r.window.toLowerCase()}` : r.window,
       clock: fmt(r.resetAt, { weekday: "short", day: "numeric", month: "short" }) + " " + fmt(r.resetAt, { hour: "2-digit", minute: "2-digit" })
     }));
   }).sort((a,b) => a.at - b.at);
