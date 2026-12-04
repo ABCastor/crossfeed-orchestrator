@@ -29,18 +29,22 @@
   };
   let root = main, title;
   const toolbar = el('div', 'board-toolbar');
-  if ($('#compare')) {
+  if (location.pathname === '/benchmarks/compare') {
+    document.documentElement.classList.add('tile-page', 'compare-page');
+    return;
+  }
+  if ($('.wb-wallet')) {
     title = 'Providers';
     const wallet = $('.wb-wallet');
-    // Put the subscription instruments first, with comparison always reachable from the toolbar.
+    // A bare legacy URL still serves a no-script comparison. The board has a separate Benchmarks route.
+    $('#compare')?.remove();
     const tickets = all('.wb-tickets > article');
-    const other = [$('#compare'), $('#archived'), $('#provider-setup-tools'), ...all('main > .connect')];
+    const other = [$('#archived'), $('#provider-setup-tools'), ...all('main > .connect')];
     main.prepend(toolbar, grid); grid.classList.add('wb-wallet');
     for (const n of tickets) add(n, n.id, nameOf(n), 'Subscription');
-    for (const [i,n] of other.entries()) add(n, n?.id || 'assistant', ['Compare models','Archived models','Provider setup and history','Use your AI assistant','About'][i], 'Workbench');
+    for (const [i,n] of other.entries()) add(n, n?.id || 'assistant', ['Archived models','Provider setup and history','Use your AI assistant','About'][i], 'Workbench');
     toolbar.append(wallet.querySelector('.quota-reading'));
     const note = wallet.querySelector('.wb-footnote'); grid.after(note); wallet.remove();
-    const jump = el('a', 'board-link', 'Compare models'); jump.href = '#compare'; toolbar.append(jump);
   } else if (location.pathname === '/usage') {
     title = 'Usage'; root = $('.us'); root.append(toolbar, grid);
     // A long route identity gets the whole first line on a phone; keep the real table headers.
@@ -77,7 +81,11 @@
   const defaults = [...cards.keys()]; let order = defaults.slice(), hidden = new Set(), focused = null, editing = false;
   try {
     const saved = JSON.parse(localStorage.getItem(key));
-    if (Array.isArray(saved?.order)) order = [...new Set([...saved.order.filter(id => cards.has(id)), ...defaults])];
+    if (Array.isArray(saved?.order)) {
+      // The first visit after the graphs split keeps the saved relative order of all other tiles.
+      const newGraphs = title === 'Usage' ? defaults.filter(id => ['Allowance history','Cost per day'].includes(id) && !saved.order.includes(id)) : [];
+      order = [...new Set([...newGraphs, ...saved.order.filter(id => cards.has(id)), ...defaults])];
+    }
     if (Array.isArray(saved?.hidden)) hidden = new Set(saved.hidden.filter(id => cards.has(id)));
   } catch (_) { /* Browser storage is optional. */ }
   function save() { try { localStorage.setItem(key, JSON.stringify({order, hidden:[...hidden]})); } catch (_) {} }
@@ -90,6 +98,7 @@
       if (grid.children[i] !== tile) grid.insertBefore(tile, grid.children[i] || null);
       tile.hidden = !editing && (hidden.has(id) || (!!focused && focused !== id));
       tile.classList.toggle('removed', hidden.has(id));
+      tile.classList.toggle('expanded', focused === id);
       focus.setAttribute('aria-expanded', String(focused === id));
       focus.textContent = focused === id ? 'Back to board' : 'Expand';
       focus.setAttribute('aria-label', focused === id ? 'Back to board' : `Expand ${name}`); focus.title = focus.getAttribute('aria-label');
@@ -133,12 +142,14 @@
   function anchor() {
     let target; try { target = document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch (_) { return; }
     if (!target) return; reveal(target);
+    if (target.closest('.board-tile') && !target.getClientRects().length) {
+      focused = target.closest('.board-tile').dataset.tile; render();
+    }
     for (let p = target; p; p = p.parentElement) if (p.matches('details')) p.open = true;
     target.scrollIntoView({block:'start'});
   }
   grid.addEventListener('crossfeed:reveal',e=>reveal(e.target));
   window.addEventListener('hashchange',anchor);
-  toolbar.querySelector('.board-link')?.addEventListener('click',()=>reveal($('#compare')));
   window.addEventListener('keydown',e=>{ if(e.key==='Escape' && focused) cards.get(focused).focus.click(); });
   // Let the next tile start below the shorter neighbour instead of paying for a whole empty row.
   // Grid owns reading order; observers remeasure when a disclosure, font or viewport changes.

@@ -260,21 +260,6 @@ function setupComparison(section) {
   const form = section.querySelector('.wb-query');
   let request = 0;
   let desired = params();
-  const routeOf = key => key.slice(0, key.lastIndexOf(':'));
-  function updateAddButtons() {
-    const menu = new Set([...form.querySelectorAll('.wb-model-picker option')].map(option => routeOf(option.value)));
-    const selected = new Set(params().getAll('compare').map(routeOf));
-    for (const button of document.querySelectorAll('.wb-add[data-route]')) {
-      const route = button.dataset.route;
-      const on = selected.has(route);
-      const capped = on ? selected.size <= 1 : selected.size >= 4;
-      button.hidden = !menu.has(route);
-      button.setAttribute('aria-pressed', String(on));
-      button.setAttribute('aria-disabled', String(capped));
-      button.title = capped ? 'Compare one to four models.' : '';
-      button.textContent = on ? 'Comparing' : 'Compare';
-    }
-  }
   function params(preview) {
     const query = new URLSearchParams();
     query.set('role', form.elements.role.value);
@@ -310,7 +295,7 @@ function setupComparison(section) {
     error.textContent = '';
     section.setAttribute('aria-busy', 'true');
     try {
-      const response = await window.fetch('/?' + query);
+      const response = await window.fetch('/benchmarks/compare?' + query);
       if (!response.ok) throw new Error('Comparison refused');
       const doc = new window.DOMParser().parseFromString(await response.text(), 'text/html');
       if (mine !== request) return;
@@ -339,10 +324,9 @@ function setupComparison(section) {
         explanation.replaceChildren(...newExplanation.childNodes);
         if (open && explanation.querySelector('details')) explanation.querySelector('details').open = true;
       }
-      updateAddButtons();
       const updated = params(desired.get('preview-value'));
       if (change || desired.get('preview-value')) {
-        window.history.replaceState(null, '', '/?' + updated + window.location.hash);
+        window.history.replaceState(null, '', '/benchmarks/compare?' + updated + window.location.hash);
       }
       desired = updated;
     } catch (_) {
@@ -364,33 +348,6 @@ function setupComparison(section) {
     if (preview) previewMode(preview);
     refresh(params(preview));
   });
-  document.addEventListener('submit', event => {
-    if (!(event.submitter?.matches('[name="archive"], [name="restore"]'))) return;
-    // These are navigation POSTs; carry the comparison that is on the screen, not the initial one.
-    for (const old of event.target.querySelectorAll('input[name^="return-"]')) old.remove();
-    for (const [name, value] of params()) {
-      const input = document.createElement('input');
-      input.type = 'hidden'; input.name = `return-${name}`; input.value = value;
-      event.target.append(input);
-    }
-  });
-  document.addEventListener('click', event => {
-    const add = event.target.closest('.wb-add[data-route]');
-    if (!add || add.getAttribute('aria-disabled') === 'true') return;
-    const select = form.querySelector('.wb-model-picker');
-    const choice = [...(select?.options || [])].find(option => routeOf(option.value) === add.dataset.route);
-    if (!choice) return;
-    const query = params();
-    let keys = query.getAll('compare');
-    const at = keys.findIndex(key => routeOf(key) === add.dataset.route);
-    if (at === -1) keys = [...keys, choice.value];
-    else keys.splice(at, 1);
-    query.delete('compare');
-    for (const key of keys) query.append('compare', key);
-    query.set('count', String(keys.length));
-    refresh(query);
-  });
-  updateAddButtons();
   return refresh;
 }
 
@@ -583,7 +540,7 @@ function boot(document, window) {
   document.addEventListener('click', event => {
     if (settingsPanel && !settingsPanel.hidden && !event.target.closest('.settings-panel, .settings-toggle')) closeSettings(false);
   });
-  const workbench = document.querySelector('.wb');
+  const workbench = document.querySelector('.wb, .wb-wallet');
   const compare = workbench?.querySelector('.wb-query') ? setupComparison(workbench) : null;
   if (window.location.hash) {
     const target = document.getElementById(window.location.hash.slice(1));

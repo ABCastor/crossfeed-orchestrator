@@ -58,14 +58,40 @@ def check(browser, engine, width, height, theme):
         if not mobile:
             def boxes(selector):
                 return page.locator(selector).evaluate_all('ns=>ns.map(n=>n.getBoundingClientRect().toJSON())')
-            cards = boxes('.olist .ocard')
+            cards = boxes('.blk[data-block^="provider:"] .ocard')
             assert len(cards) == 4 and max(b['top'] for b in cards)-min(b['top'] for b in cards) < 1
             assert cards[-1]['right']-cards[0]['left'] >= width*.85
-            trio = boxes('.blk:is([data-block=subscriptions],[data-block=tokens],[data-block=status])')
-            assert len(trio) == 3 and max(b['top'] for b in trio)-min(b['top'] for b in trio) < 1
-            assert boxes('[data-block=tokens] .spark')[0]['width'] >= trio[0]['width']*.85
+            modules = boxes('.blk:is([data-block=upcoming],[data-block=subscriptions],[data-block=tokens],[data-block=status])')
+            assert len(modules) == 4 and all(abs(b['width'] - cards[0]['width']) < 1 for b in modules)
+            # Variable-height cards pack independently: the next tile in each column
+            # starts at its predecessor's bottom plus the gutter, not the tallest peer.
+            blocks = boxes('.blk')
+            for left in {round(b['left']) for b in blocks}:
+                stack = sorted((b for b in blocks if round(b['left']) == left), key=lambda b: b['top'])
+                assert all(abs(b['top'] - a['bottom'] - 6) < 1 for a, b in zip(stack, stack[1:])), stack
+            assert boxes('[data-block=tokens] .spark')[0]['width'] >= modules[0]['width']*.8
             assert boxes('.blk[data-block=links]')[0]['height'] < 44
             assert boxes('.overview-links')[0]['bottom'] < height
+        assert resets.evaluate_all("ns=>ns.every((n,i)=>!i || n.offsetTop >= ns[i-1].offsetTop+ns[i-1].offsetHeight)")
+        chart = page.locator('[data-block=tokens] .spark')
+        point = chart.locator('[data-point="3"] .point-zone')
+        if mobile: point.tap()
+        else: point.hover()
+        label = chart.locator('[data-point="3"]').get_attribute('data-label')
+        assert page.locator('[data-block=tokens] output').inner_text() == label and 'tokens' in label
+        chart.focus(); chart.press('End')
+        assert chart.get_attribute('aria-valuenow') == '14'
+        assert 'tokens' in chart.get_attribute('aria-valuetext')
+        page.locator('[data-act=arrange]').click()
+        row = page.locator('#sheet [data-tile="upcoming"]')
+        assert row.is_visible()
+        row.locator('[data-toggle]').click()
+        page.wait_for_function("!document.querySelector('.blk[data-block=upcoming]')")
+        assert page.locator('.blk .ocard').count() == 4
+        row.locator('[data-toggle]').click()
+        page.locator('.blk[data-block=upcoming]').wait_for()
+        page.locator('[data-sheet=close]').click()
+        page.evaluate('window.scrollTo(0,0)')
         if mobile:
             # A normal drag or context press must not pick up a board tile or tab.
             tabs = page.locator('.tabs .tab')
@@ -148,6 +174,15 @@ def check(browser, engine, width, height, theme):
         blocks = page.locator('.blk').evaluate_all("ns=>ns.map(n=>n.dataset.block)")
         assert blocks[0] == 'tokens' and 'subscriptions' not in blocks, blocks
         assert page.locator('.ocard').first.get_attribute('data-goto') == 'codex'
+        before = blocks.index('upcoming')
+        page.locator('[data-act=arrange]').click()
+        with page.expect_response(lambda res: res.url.endswith('/panel/prefs') and res.request.method == 'POST') as saved:
+            page.locator('[data-tile="upcoming"] [data-move=up]').click()
+        assert saved.value.ok
+        page.goto(ORIGIN + '/overview', wait_until='networkidle')
+        blocks = page.locator('.blk').evaluate_all("ns=>ns.map(n=>n.dataset.block)")
+        assert blocks.index('upcoming') == before - 1 and 'subscriptions' not in blocks
+        assert panel_prefs.load()['tiles']['overview'] == prefs['tiles']['overview'], 'Web move changed the native order'
         assert not errors, errors
         print(f'{engine} {width}x{height} {theme}: navigation, provider, More, clipboard paste, persistent Left and layout OK', flush=True)
     finally:

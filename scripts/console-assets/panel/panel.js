@@ -18,7 +18,7 @@
   const prefs = () => S.prefs;
   const defaultTiles = (tab) => (window.defaultTiles ? window.defaultTiles(tab) : ["limits", "links"]);
   const tilesFor = (tab) => window.tileList(tab);
-  const offFor = (tab) => new Set(((prefs().hidden_tiles || {})[tab]) || []);
+  const offFor = tab => window.hiddenFor(tab);
   // Every tab is Shown, In More or Off. `tabIds` is Overview and every tab that is not Off; `selectable` is everything the
   // panel can open: those, the More list (`more`) and Other (the pools no tab names), which lives in More.
   const tabIds = () => ["overview", ...(window.VM.placeable || [])];
@@ -132,17 +132,42 @@
   // `explicit` is the operator adding a tile. Overview's Status shows itself during an incident without being listed,
   // and stays unlisted through a move: only adding it pins it.
   function setTiles(tab, list, explicit) {
-    const saved = (prefs().tiles || {})[tab] || defaultTiles(tab);
+    const key = window.layoutKey(tab);
+    const saved = prefs().tiles?.[key] || prefs().tiles?.[tab] || defaultTiles(tab);
     if (tab === "overview" && !explicit && !saved.includes("status")) list = list.filter((id) => id !== "status");
-    const off = offFor(tab);
-    prefs().tiles = { ...(prefs().tiles || {}), [tab]: list };
-    prefs().hidden_tiles = { ...(prefs().hidden_tiles || {}), [tab]: [...off].filter((id) => list.includes(id)) };
+    const off = prefs().hidden_tiles?.[key] || [];
+    prefs().tiles = { ...(prefs().tiles || {}), [key]: list };
+    prefs().hidden_tiles = { ...(prefs().hidden_tiles || {}), [key]: off.filter((id) => list.includes(id)) };
   }
 
   function bind(panel) {
+    for (const chart of panel.querySelectorAll(".chart-plot .spark")) {
+      const points = [...chart.querySelectorAll("[data-point]")];
+      const output = chart.closest(".chart-tile").querySelector("output");
+      let index = points.length - 1;
+      function select(i, show = true) {
+        points[index]?.classList.remove("selected"); index = i;
+        points[i].classList.toggle("selected", show);
+        output.textContent = show ? points[i].dataset.label : "";
+        chart.setAttribute("aria-valuenow", i + 1);
+        chart.setAttribute("aria-valuetext", points[i].dataset.label);
+      }
+      const pointAt = e => { const p = e.target.closest("[data-point]"); if (p) select(Number(p.dataset.point)); };
+      chart.addEventListener("pointermove", pointAt);
+      chart.addEventListener("click", pointAt);
+      chart.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") select(index, false); });
+      chart.addEventListener("focus", () => select(index));
+      chart.addEventListener("blur", () => select(index, false));
+      chart.addEventListener("keydown", e => {
+        const choices = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: points.length - 1 };
+        if (Object.hasOwn(choices, e.key)) { e.preventDefault(); select(Math.max(0, Math.min(points.length - 1, choices[e.key]))); }
+      });
+      select(index, false);
+    }
     panel.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", async (event) => {
       const act = el.dataset.act, key = el.dataset.key;
       if (act === "refresh") { event.preventDefault(); await refreshAndReload(); return; }
+      if (act === "arrange") { openSettings("tiles"); return; }
       if (act === "settings") { event.preventDefault(); openSettings(); return; }
       if (act === "theme") {
         // System, Light, Dark, in turn: the same value Settings > Appearance writes, saved and applied at once.
@@ -267,7 +292,7 @@
   let pressTimer = null;
   host.addEventListener("pointerdown", (event) => {
     const spark = event.target.closest("[data-spark]");
-    if (!spark || event.pointerType === "mouse") return;
+    if (!spark || event.pointerType === "mouse" || event.target.closest(".chart-plot")) return;
     pressTimer = setTimeout(() => { longPressed = true; openSparkMenu(spark.dataset.spark, spark); }, 550);
   });
   ["pointerup", "pointercancel", "pointermove"].forEach((name) => host.addEventListener(name, () => { clearTimeout(pressTimer); }));
@@ -454,9 +479,11 @@
       persist("Saved.", `[data-hours="${el.dataset.hours}"]`);
     });
     on("[data-toggle]", (el) => {
-      const id = el.dataset.toggle, set = offFor(S.settings.tab);
+      const id = el.dataset.toggle, tab = S.settings.tab;
+      const key = id === "upcoming" || id.startsWith("provider:") ? window.layoutKey(tab) : tab;
+      const set = new Set(prefs().hidden_tiles?.[key] || []);
       if (set.has(id)) set.delete(id); else set.add(id);
-      prefs().hidden_tiles = { ...(prefs().hidden_tiles || {}), [S.settings.tab]: [...set] };
+      prefs().hidden_tiles = { ...(prefs().hidden_tiles || {}), [key]: [...set] };
       persist("Saved.", `[data-toggle="${id}"]`);
     });
     on("[data-move]", (el) => {
@@ -541,7 +568,7 @@
   function i18nName(id) { return window.tileLabel ? window.tileLabel(id) : id; }
 
   function candidateTiles(tab) {
-    const builtin = defaultTiles(tab).concat(tab === "overview" ? ["status"] : []);
+    const builtin = (window.layoutKey(tab) !== tab ? tilesFor(tab) : defaultTiles(tab)).concat(tab === "overview" ? ["status"] : []);
     const plugins = Object.keys(window.VM.pluginTiles || {}).filter((id) => {
       const entry = window.VM.pluginTiles[id];
       return !entry.tab || entry.tab === tab || tab === "overview";

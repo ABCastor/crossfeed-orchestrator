@@ -471,7 +471,7 @@ def render_body(cards):
     except (ValueError, AttributeError):
         date = 'not built yet'
     extras = [f'<li><a href="#{quote(anchor(model), safe="")}">{e(name(bests[model]))}</a>: {e(", ".join(level(r) for r in rs if not has_evidence(r)))}</li>' for model, rs in groups.items() if any(has_evidence(r) for r in rs) and any(not has_evidence(r) for r in rs)]
-    return ('<div class="bench-page"><h1>What each model is best at</h1><p class="lede">Public rankings guide each job where they fit. Our measured results stay visible and labelled as ours; newly admitted models get one small admission check.</p>'
+    return ('<div class="bench-page"><div class="bench-title"><h1>What each model is best at</h1><a href="/benchmarks/compare">Compare models</a></div><p class="lede">Public rankings guide each job where they fit. Our measured results stay visible and labelled as ours; newly admitted models get one small admission check.</p>'
         f'<div class="bench-intro">{e(date)} · {outside_count} with outside rankings · {local_count} models with our checks · {new_count} provisional admissions '
         '<a href="/model-cards.json" download="model-cards.json">Private model cards ↓</a></div>'
         '<p class="quiet">Working choices use current switches and quota readings. Unknown quota is not a guarantee of availability. Estimates are not calibrated success probabilities.</p>'

@@ -343,16 +343,19 @@ def render_usage(overview: dict[str, Any], series: dict[str, dict[str, dict[str,
             '<a class="us-action" href="/settings#subscriptions">Set prices to share costs</a>')
     cost = (f'<section class="us-cost" aria-labelledby="us-cost-h"><h2 id="us-cost-h">Cost</h2>'
             f'<p class="us-basis">{html.escape(BASIS)}</p>{cost_table(rows)}'
-            f'<h3>Cost per day</h3>{daily_chart(rows)}'
             + (f'<h3>By model</h3>{model_table(rows, pretty)}' if any(r["cost"].get("by_model") for r in rows) else '')
             + '</section>') if rows else (
         '<section class="us-cost"><h2>Cost</h2><p class="us-empty">No usage logs are read yet. Turn on '
         '<code>local_usage_cost</code> for a pool in the roster to see its estimated cost here.</p></section>')
+    history = history_charts(pools, group_title, line_label, series, now)
+    graphs = (f'<section class="us-allow"><h2>Allowance history</h2>{history}</section>' if history else '')
+    if rows:
+        graphs += f'<section class="us-cost"><h2>Cost per day</h2>{daily_chart(rows)}</section>'
     allowances = (f'<section class="us-allow" aria-labelledby="us-allow-h"><h2 id="us-allow-h">Allowances</h2>'
-                  f'{pace_rows(pools, window_title)}<h3>Over time</h3>{history_charts(pools, group_title, line_label, series, now) or "<p class=us-empty>No allowance windows yet.</p>"}'
+                  f'{pace_rows(pools, window_title)}'
                   '</section>')
     return (f'<div class="us"><div class="wb-head us-head"><h1>Usage</h1>{link}</div>'
-            f'<p class="stamp">{html.escape(stamp)}</p>{route_table(overview.get("route_usage", {}))}{cost}{allowances}</div>')
+            f'<p class="stamp">{html.escape(stamp)}</p>{graphs}{route_table(overview.get("route_usage", {}))}{cost}{allowances}</div>')
 
 
 def card_html(model: dict[str, Any], person: dict[str, Any], lines: list[tuple[str, str]], text: str) -> str:

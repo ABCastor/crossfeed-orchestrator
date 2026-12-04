@@ -41,7 +41,7 @@
   const hit = (href) => `data-href="${esc(href)}" role="link" tabindex="0"`;
   const sectionHref = (t) => t.pool === "antigravity-gemini" || (t.pools || []).some((p) => p.startsWith("antigravity")) ? "/#provider-antigravity" : "/#pool-" + encodeURIComponent(t.pool);
   const usageHref = (t) => "/usage#" + encodeURIComponent(t.pool);
-  const tileName = (id) => NAMES[id] || (VM.pluginTiles[id] ? VM.pluginTiles[id].title : id);
+  const tileName = (id) => id.startsWith("provider:") ? VM.tabTitle(id.slice(9)) : id === "upcoming" ? "Upcoming resets" : NAMES[id] || (VM.pluginTiles[id] ? VM.pluginTiles[id].title : id);
 
   // ---------- atoms ----------
   // Pace bar. Used mode: the fill grows from the left with what is used; past the pace tick it turns hatched
@@ -155,9 +155,29 @@
   function sparkTile(series, tabId, tileId, href, empty) {
     const sp = VM.sparkFor(series, tabId, tileId);
     if (!sp) return `<div class="q">${esc(empty || "No usage log on this machine yet.")}</div>`;
-    return `<div class="tokline hit" ${hit(href)} data-spark="${esc(tabId + "/" + tileId)}" title="${esc(sp.label)}, last ${sp.days} days. Right-click for options.">
-      <span class="tok"><b class="num">${esc(sp.figure)}</b> <span class="q">${esc(sp.word)}</span></span>${spark(sp.values, 52, 16, sp.label)}
-      <button type="button" class="tmore" data-act="sparkmenu" data-key="${esc(tabId + "/" + tileId)}" aria-label="Graph options">${ICON.dots}</button></div>`;
+    const values = sp.values, n = values.length;
+    if (!n) return '<div class="q">No daily readings yet.</div>';
+    const max = Math.max(...values, sp.metric === "cost" ? 0.01 : 1);
+    const unit = 10 ** (Math.floor(Math.log10(max)) - 1);
+    const top = Math.ceil(max / unit) * unit;
+    const topLabel = sp.metric === "cost" ? VM.dollars(top) : new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 2 }).format(top);
+    const bars = values.map((value, i) => {
+      const day = VM.usageDay ? new Date(VM.usageDay + "T12:00:00Z") : new Date(VM.now);
+      day.setUTCDate(day.getUTCDate() - (n - 1 - i));
+      const date = day.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+      const valueText = sp.metric === "cost" ? VM.dollars(value) : value.toLocaleString("en-US") + " " + sp.metric;
+      const label = date + " · " + valueText;
+      const h = Math.min(100, 100 * value / top);
+      const mark = i === n - 1 && !h ? '<line class="today-zero" x1="' + (i*10+1.4) + '" x2="' + (i*10+8.6) + '" y1="99" y2="99"/>' : "";
+      return `<g data-point="${i}" data-label="${esc(label)}"><rect class="point-zone" x="${i*10}" y="0" width="10" height="100"/><rect class="${i === n-1 ? "today" : "day"}" x="${i*10+1.4}" y="${100-h}" width="7.2" height="${h}"/>${mark}</g>`;
+    }).join("");
+    return `<div class="tokline chart-tile" data-spark="${esc(tabId + "/" + tileId)}">
+      <div class="chart-head"><a class="tok" href="${esc(href)}" data-href="${esc(href)}"><b class="num">${esc(sp.figure)}</b> <span class="q">${esc(sp.word)}</span></a>
+      <button type="button" class="tmore" data-act="sparkmenu" data-key="${esc(tabId + "/" + tileId)}" aria-label="Graph options">${ICON.dots}</button></div>
+      <div class="chart-range">Last ${n} ${n === 1 ? "day" : "days"}<output class="point-label"></output></div>
+      <div class="chart-plot"><span class="chart-scale"><span>${esc(topLabel)}</span><span>0</span></span>
+      <svg class="spark" viewBox="0 0 ${10*n} 100" preserveAspectRatio="none" tabindex="0" role="slider" aria-label="${esc(sp.label)} per day" aria-valuemin="1" aria-valuemax="${n}" aria-valuenow="${n}">
+      ${bars}</svg></div><div class="chart-end">Today</div></div>`;
   }
   window.sparkInfo = (tabId, tileId) => {
     const series = tabId === "overview" ? VM.allSeries : (VM.tabs[tabId] || {}).series;
@@ -187,7 +207,7 @@
     const held = (r.held || o.resets) ? `<span class="held num" title="${r.held || o.resets} limit resets held"><span class="em">${TICKET}</span>${r.held || o.resets}${r.held ? " held" : ""}</span>` : "";
     return `<a class="ocard" href="#" id="overview-${esc(id)}" data-goto="${esc(id)}"><div class="line l1"><span class="oname">${logo(o.logo, 16)}<span class="t">${esc(o.title)}</span>${held}</span><span class="fig num ${r.hot ? "hot" : ""}">${fig(r)}</span></div>
       ${bar(r, 5)}
-      <div class="line l3"><span class="q owin"><span class="wn">${esc(r.window)}</span> · ${esc(r.resets)}</span>${r.full ? "" : paceWord(r)}</div></a>`;
+      <div class="line l3"><span class="q owin"><span class="wn">${esc(r.window)}</span> · ${esc(r.resets)}</span>${r.full ? "" : paceWord(r)}</div>${o.warning ? `<div class="owarning">${esc(o.warning)}</div>` : ""}</a>`;
   }
   function alertBlock() {
     const v = VM.verdict;
@@ -247,7 +267,9 @@
     if (id.startsWith("plugin:")) return !!VM.pluginTiles[id];
     if (tabId === "overview") {
       // Status shows itself while a provider has an incident, and always when the operator has added it to the tab.
-      if (id === "status") return VM.incidents.length > 0 || ((VM.prefs.tiles || {}).overview || []).includes("status");
+      if (id === "upcoming") return !!VM.upcoming.length;
+      if (id.startsWith("provider:")) return VM.stripOrder.includes(id.slice(9)) && !!VM.overview[id.slice(9)];
+      if (id === "status") return VM.incidents.length > 0 || (VM.prefs.tiles?.[window.layoutKey(tabId)] || VM.prefs.tiles?.overview || []).includes("status");
       return ["alert", "providers", "subscriptions", "tokens", "links"].includes(id);
     }
     if (tabId === "other") return id === "other";
@@ -277,8 +299,25 @@
       ? ["limits", "spend", "balance", "models", "activity", "status", "links"]
       : ["limits", "resets", "credits", "tokens", "policy", "status", "links"];
   // The tiles a tab lists: the operator's list, or the default; Overview adds Status before Links while an incident exists.
-  window.tileList = (tabId) => {
-    const listed = (((VM.prefs || {}).tiles || {})[tabId] || window.defaultTiles(tabId)).slice();
+  // Until a web-only arrangement is saved, derive the dashboard from the shared panel order.
+  window.layoutKey = tab => tab === "overview" && window.location?.pathname === "/overview" ? "web-overview" : tab;
+  window.hiddenFor = tab => {
+    const hidden = VM.prefs.hidden_tiles || {}, key = window.layoutKey(tab);
+    return new Set([...(hidden[tab] || []), ...(key === tab ? [] : hidden[key] || [])]);
+  };
+  window.tileList = (tabId, defaults = false) => {
+    const tiles = defaults ? {} : VM.prefs.tiles || {}, key = window.layoutKey(tabId);
+    let listed = (tiles[tabId] || window.defaultTiles(tabId)).slice();
+    if (key !== tabId) {
+      const providers = VM.stripOrder.filter(id => VM.overview[id]).map(id => "provider:" + id);
+      const showProviders = !(VM.prefs.hidden_tiles?.overview || []).includes("providers");
+      listed = listed.flatMap(id => id === "providers" ? [...(showProviders ? providers : []), "upcoming"] : [id]);
+      if (!listed.includes("upcoming")) listed.push("upcoming");
+      if (tiles[key]) {
+        listed = [...tiles[key], ...listed.filter(id => !tiles[key].includes(id))];
+        listed = listed.filter(id => !id.startsWith("provider:") || (showProviders && providers.includes(id)));
+      }
+    }
     if (tabId === "overview" && VM.incidents.length && !listed.includes("status")) {
       const at = listed.indexOf("links");
       listed.splice(at < 0 ? listed.length : at, 0, "status");
@@ -288,9 +327,8 @@
   window.blocksFor = function (tabId, dir) {
     if (tabId === "other") return ["other"];
     if (tabId === "more") return ["morelist"];
-    const prefs = VM.prefs || {};
     const listed = window.tileList(tabId);
-    const off = new Set(((prefs.hidden_tiles || {})[tabId]) || []);
+    const off = window.hiddenFor(tabId);
     return listed.filter((id) => !off.has(id) && available(tabId, id));
   };
   // B+ pairs two small tiles side by side (design r11); drag.js lays a pair out together.
@@ -305,7 +343,9 @@
       inner = pluginBlock(id);
     } else if (tabId === "overview") {
       if (id === "alert") inner = alertBlock();
-      else if (id === "providers") inner = providersBlock() + (o.dashboard ? upcomingResets() : "");
+      else if (id === "providers") inner = providersBlock();
+      else if (id === "upcoming") inner = upcomingResets();
+      else if (id.startsWith("provider:")) inner = overviewCard(id.slice(9));
       else if (id === "subscriptions") inner = subsBlock();
       else if (id === "tokens") inner = sparkTile(VM.allSeries, "overview", "tokens", "/usage");
       else if (id === "status") inner = overviewStatusBlock();
@@ -384,7 +424,7 @@
     const extraModels = VM.tabs[tabId] && available(tabId, "models") && !tileList(tabId).includes("models") &&
       !((VM.prefs.hidden_tiles || {})[tabId] || []).includes("models")
       ? `<details class="plan-models"><summary>Models</summary>${modelsBlock(VM.tabs[tabId])}</details>` : "";
-    return `<div class="panel dir${dir} ${theme}" data-dir="${dir}" data-tab="${esc(tabId)}" data-theme="${theme}" data-mode="${MODE}">${tabsHTML(tabId, tabOrder)}<div class="body">${alertHeader ? `<header class="hd ov reading-head"><div class="summary">${alertBlock()}</div>${iconBtns()}</header>` : header(tabId, o.tabKey)}<div class="blocks" data-scope="${tabId === "overview" ? "overview" : "provider"}">${blocks}</div>${o.dashboard && tabId === "overview" && !order.includes("providers") ? upcomingResets() : ""}${extraModels}${tabId === "overview" ? addProvider("addtile") : ""}</div><div class="live" aria-live="polite"></div></div>`;
+    return `<div class="panel dir${dir} ${theme}" data-dir="${dir}" data-tab="${esc(tabId)}" data-theme="${theme}" data-mode="${MODE}">${tabsHTML(tabId, tabOrder)}<div class="body">${alertHeader ? `<header class="hd ov reading-head"><div class="summary">${alertBlock()}</div>${iconBtns()}</header>` : header(tabId, o.tabKey)}<div class="blocks" data-scope="${tabId === "overview" ? "overview" : "provider"}">${blocks}</div>${extraModels}${o.dashboard && tabId === "overview" ? '<button class="arrange" type="button" data-act="arrange">Arrange tiles</button>' : ""}${tabId === "overview" ? addProvider("addtile") : ""}</div><div class="live" aria-live="polite"></div></div>`;
   };
   window.blockHTML = blockHTML;
   window.ICONS = ICON;

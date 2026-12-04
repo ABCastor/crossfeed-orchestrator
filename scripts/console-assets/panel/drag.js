@@ -38,22 +38,20 @@
     let order = [...box.querySelectorAll(".blk")].map((b) => b.dataset.block);
     const els = {}; for (const b of box.querySelectorAll(".blk")) els[b.dataset.block] = b;
     const W = dir === "B" ? box.clientWidth : panel.clientWidth, GAP = dir === "B" ? 6 : 0, HALF = (W - GAP) / 2;
-    // On the expanded dashboard pair regular tiles too. Keep grouped provider cards
-    // and the More list on a full row; the drag preview uses this same geometry.
+    // Each dashboard tile occupies one column. The drag preview uses the same packing.
     const expanded = W >= 680 && document.body.classList.contains("overviewpage");
     const overviewBoard = expanded && box.dataset.scope === "overview";
-    const third = (id) => overviewBoard && W >= 1000 && ["subscriptions", "tokens", "status"].includes(id);
-    const THIRD = (W - 2 * GAP) / 3;
-    const half = (id) => els[id].classList.contains("half") ||
-      (expanded && !(overviewBoard && id === "links") && !["providers", "alert", "morelist", "other"].includes(id));
-    let H = {}, HH = {}, HT = {};
+    const columns = overviewBoard ? (W >= 1180 ? 4 : W >= 900 ? 3 : 2) : 2;
+    const columnWidth = (W - GAP * (columns - 1)) / columns;
+    const half = id => expanded ? !["alert", "morelist", "other"].includes(id)
+      : els[id].classList.contains("half") && !(document.body.classList.contains("overviewpage") && ["tokens","activity"].includes(id));
+    let H = {}, HH = {};
     function measure() {
       box.classList.remove("laid");
       for (const id in els) {
         const e = els[id]; e.style.transform = ""; e.style.height = "";
         e.style.width = W + "px"; e.classList.add("spans"); H[id] = e.offsetHeight; e.classList.remove("spans");
-        if (half(id)) { e.style.width = HALF + "px"; HH[id] = e.offsetHeight; }
-        if (third(id)) { e.style.width = THIRD + "px"; HT[id] = e.offsetHeight; }
+        if (half(id)) { e.style.width = columnWidth + "px"; HH[id] = e.offsetHeight; }
       }
       box.classList.add("laid");
     }
@@ -62,15 +60,15 @@
       const out = {}; let y = 0;
       // A quiet metric must not become as tall as the whole limits list next to it.
       // Use the same positions for painting, dragging and hit-testing.
-      if (expanded && !overviewBoard && ord.length > 1) {
-        const bottom = [0, 0];
+      if (expanded) {
+        const bottom = new Array(columns).fill(0);
         for (const id of ord) {
           if (!half(id)) {
             const y = Math.max(...bottom);
             out[id] = { x: 0, y, w: W, h: H[id] }; bottom.fill(y + H[id] + GAP);
           } else {
-            const col = bottom[0] <= bottom[1] ? 0 : 1;
-            out[id] = { x: col * (HALF + GAP), y: bottom[col], w: HALF, h: HH[id] };
+            const col = bottom.indexOf(Math.min(...bottom));
+            out[id] = { x: col * (columnWidth + GAP), y: bottom[col], w: columnWidth, h: HH[id] };
             bottom[col] += HH[id] + GAP;
           }
         }
@@ -78,12 +76,8 @@
         return out;
       }
       for (let i = 0; i < ord.length; i++) {
-        const a = ord[i], b = ord[i + 1], c = ord[i + 2];
-        if (third(a) && third(b) && third(c)) {
-          const h = Math.max(HT[a], HT[b], HT[c]);
-          [a, b, c].forEach((id, col) => { out[id] = { x: col * (THIRD + GAP), y, w: THIRD, h }; });
-          y += h + GAP; i += 2;
-        } else if (dir === "B" && half(a) && b && half(b)) {
+        const a = ord[i], b = ord[i + 1];
+        if (dir === "B" && half(a) && b && half(b)) {
           const h = Math.max(HH[a], HH[b]);
           out[a] = { x: 0, y, w: HALF, h }; out[b] = { x: HALF + GAP, y, w: HALF, h }; y += h + GAP; i++;
         } else { out[a] = { x: 0, y, w: W, h: H[a] }; y += H[a] + GAP; }
@@ -132,7 +126,7 @@
     box.addEventListener("pointerdown", (e) => {
       if (phone() || e.button !== 0 || drag) return;
       const blk = e.target.closest(".blk"); if (!blk || blk.dataset.block === "other" || blk.dataset.block === "morelist") return;
-      if (e.target.closest("button:not(.grip), a, .segc, .popup")) return;
+      if (e.target.closest("button:not(.grip), a, .segc, .popup, .chart-plot")) return;
       press = { id: blk.dataset.block, p0: local(e), pid: e.pointerId };
     });
     function begin(e) {
@@ -178,10 +172,8 @@
 
     // The order a tab starts with: its default tiles, those with something to say, minus the ones turned off.
     function defaultOrder() {
-      const off = new Set(((VM.prefs.hidden_tiles || {})[panel.dataset.tab]) || []);
-      const listed = ((VM.prefs.tiles || {})[panel.dataset.tab]) || [];
-      const base = window.defaultTiles(panel.dataset.tab).concat(listed.filter((id) => id.startsWith("plugin:")));
-      return base.filter((id) => !off.has(id) && window.tileAvailable(panel.dataset.tab, id));
+      const base = window.tileList(panel.dataset.tab, true);
+      return [...new Set([...base.filter(id => els[id]), ...order])];
     }
     // context menu: the same legal ends without dragging
     function menu(x, y, items) {

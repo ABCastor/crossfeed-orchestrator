@@ -120,6 +120,48 @@ test("the plan label is the overlay plan's name without the vendor word the head
   assert.equal(build(agy, prefs).window.VM.tabs.antigravity.fullTitle, "Antigravity");
 });
 
+test("AGY's main window excludes third-party pools even when they arrive first and share a window key", () => {
+  const pools = ["antigravity-3p", "antigravity-gemini"].map((id,i) => ({
+    pool:id, label:"Antigravity · " + (i ? "Gemini" : "Claude and GPT"),
+    limits:[{name:"weekly", title:"Weekly", minutes:10080, used_percent:i ? 43 : 100, reset_at:"2026-11-28T10:31:00Z"}]
+  }));
+  const prefs = {tabs:["overview","antigravity"], tiles:{}, hidden_tiles:{}};
+  const context = build(glance({pools}), prefs), model = context.window.VM;
+  assert.equal(model.overview.antigravity.row.used, 43);
+  assert.equal(model.tabs.antigravity.badge, null);
+  assert.match(model.overview.antigravity.warning, /^Claude and GPT used up · resets Sat/);
+  assert.equal(model.verdict.words, model.overview.antigravity.warning);
+  assert.deepEqual(Array.from(model.upcoming, r => r.window), ["Gemini weekly","Claude and GPT weekly"]);
+  assert.match(render(context,"overview",["providers"]), /class="owarning">Claude and GPT used up/);
+  assert.match(render(context,"antigravity",[]), /data-tab-id="antigravity"[\s\S]*?width:43%/);
+  // A resold pool is the main one only if the tab contains no own pool at all.
+  assert.equal(build(glance({pools:[pools[0]]}), prefs).window.VM.overview.antigravity.row.used,100);
+  pools[0].limits[0] = {...pools[0].limits[0],name:"session",title:"5-hour",minutes:300};
+  assert.ok(build(glance({pools}),prefs).window.VM.upcoming.some(r => r.window === "Claude and GPT 5-hour"));
+  pools[1].limits[0].used_percent = 100;
+  const full = build(glance({pools}), prefs).window.VM;
+  assert.equal(full.tabs.antigravity.badge.word,"Used up");
+  assert.equal(full.overview.antigravity.warning,null);
+});
+
+test("Claude's Fable-only week warns at 90% without becoming the provider's headline or badge", () => {
+  const doc = glance(), claude = doc.pools[0];
+  const [main, fable] = claude.limits;
+  main.used_percent = 51; delete main.pace;
+  for (const [percent, warning] of [[89,null],[90,"90% used"],[100,"used up"]]) {
+    fable.used_percent = percent;
+    const model = build(doc).window.VM;
+    assert.equal(model.overview.claude.row.used,51);
+    assert.equal(model.tabs.claude.badge,null);
+    if (warning) {
+      assert.ok(model.overview.claude.warning.startsWith("Fable weekly " + warning + " · resets "));
+      assert.equal(model.verdict.words, model.overview.claude.warning);
+    } else assert.equal(model.overview.claude.warning,null);
+  }
+  fable.active = false;
+  assert.equal(build(doc).window.VM.overview.claude.warning,null);
+});
+
 test("Overview reads the native fixture's plan, share, window-held count and supplied pace", () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, "menubar/mac/Fixtures/glance-round13.json")));
   doc.generated_at = "2026-11-27T10:02:00Z";

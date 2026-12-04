@@ -47,7 +47,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE / "console-assets"
 # `/#provider-setup` is the Add provider form: the menu's "Add provider" row signs in and lands on it, open (console.js).
-LOGIN_NEXT = {"/", "/usage", "/share", "/settings", "/benchmarks", "/panel", "/overview", "/#provider-setup"}
+LOGIN_NEXT = {"/", "/usage", "/share", "/settings", "/benchmarks", "/benchmarks/compare", "/panel", "/overview", "/#provider-setup"}
 COOKIE = "console_session"
 
 _spec = importlib.util.spec_from_file_location("fleetctl", HERE / "fleetctl.py")
@@ -339,6 +339,8 @@ class Console:
         lead = fleetctl.resolve_lead_pool(roster, None)
         payload = fleetctl.glance_payload(self.overlay_path, roster, overview, lead, self.state_dir)
         payload["panel"] = panel_prefs.load()
+        # Token buckets use this machine's calendar; a travelling phone must not relabel them.
+        payload["usage_day"] = fleetctl.parse_iso(overview["generated_at"]).astimezone().date().isoformat()
         # When every source was last read, so a page can tell "older than a minute" without guessing.
         payload["refreshed_at"] = (dt.datetime.fromtimestamp(self._refreshed_at, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                                    if self._refreshed_at else None)
@@ -587,9 +589,9 @@ def shell(title: str, body: str, front: bool = False, settings: bool = False, se
     front_class = ' class="dashboard"' if dashboard else ' class="front"' if front else ''
     # Resolve a bare phone visit before painting the (much larger) Providers board.
     entry = (f'<script src="/static/entry.js?v={_asset_version("entry.js")}"></script>'
-             if front or title == "Compare models" else "")
+             if front or title in {"Providers", "Compare models"} else "")
     board_assets = ''
-    if settings or benchmarks or usage or (dashboard and title == 'Compare models'):
+    if settings or benchmarks or usage or (dashboard and title in {'Providers', 'Compare models'}):
         board_assets = (f'<link rel="stylesheet" href="/static/tiles.css?v={_asset_version("tiles.css")}">'
                         + ''.join(f'<script defer src="/static/{name}?v={_asset_version(name)}"></script>'
                                   for name in ('d2.js', 'tiles.js')))
@@ -1319,15 +1321,17 @@ def _option(model: dict[str, Any], pool: dict[str, Any], option: dict[str, Any],
         control = _work_switch('switch', option['on'] is True, f'Use {name}',
                                f'{key}={"off" if option["on"] else "on"}', disabled=blocked, hint_id=target)
         esc = html.escape
-        identity = esc(f'{pool["pool"]}:{key}')
+        compare = ''
+        if option.get('compare_key'):
+            url = urllib.parse.urlencode({'compare': option['compare_key']})
+            compare = f'<a class="wb-add" href="/benchmarks/compare?{esc(url)}" aria-label="Compare {esc(name)}">Compare</a>'
         canonical = option.get('model_identity') or model.get('model_identity') or key
         return (f'<li class="opt wb-model" id="{target}" data-model="{esc(key)}" '
                 f'data-search-label="{esc(name)}" tabindex="-1"><div class="wb-model-name">'
                 f'{_benchmark_link(canonical, name)}' + _efficient(option.get('efficient_effort') or model.get('efficient_effort'))
                 + ('<small>Older model</small>' if older and option['run_as'] else '') +
                 '</div><div class="wb-model-control">'
-                f'<button type="button" class="wb-add" data-route="{identity}" aria-label="Compare {esc(name)}" '
-                'aria-pressed="false" hidden>Compare</button>' + control +
+                + compare + control +
                 f'<button class="wb-add wb-archive" type="submit" formaction="/model-archive" name="archive" '
                 f'value="{esc(key)}" aria-label="Archive {esc(name)}">Archive</button>'
                 '<span class="wb-error" role="status"></span></div></li>')
@@ -2133,7 +2137,7 @@ def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
     return (
         '<section class="wb" id="compare" aria-labelledby="compare-heading"><div class="wb-head">'
         '<h1 id="compare-heading">Compare models</h1><small>Grades 0–1 · costs by role</small></div>'
-        '<form class="wb-query" method="get" action="/#compare"><div class="wb-toolbar">'
+        '<form class="wb-query" method="get" action="/benchmarks/compare#compare"><div class="wb-toolbar">'
         f'<label>Role <select name="role">{select(WORKBENCH_ROLES, data["role"])}</select></label>'
         f'<label>Models <select name="count" aria-label="Number of models to compare">{select({n: str(n) for n in range(1, 5)}, data["count"])}</select></label>'
         f'<input type="hidden" name="value" value="{data["value"]}">'
@@ -2440,6 +2444,9 @@ def _wallet(overview, token, workbench, order):
                                                  ('count', str(workbench['count'])),
                                                  *[('compare', key) for key in workbench['keys']]])
 
+    comparison_keys = {}
+    for key, item in workbench['menu'].items():
+        comparison_keys.setdefault((item['pool'], item['model_key']), key)
     prices = _plan_prices(overview)
     splits = _split_notes(overview)
 
@@ -2462,7 +2469,7 @@ def _wallet(overview, token, workbench, order):
     def allowance_row(pool, title, *, card=False, separate_dial=True):
         key = pool['pool']
         pool_id = esc(key)
-        options = [dict(o, model_identity=benchmark_ids.get((key, o['model'])) or selector.canonical_model(o['model'], roster),
+        options = [dict(o, compare_key=comparison_keys.get((key, o['model'])), model_identity=benchmark_ids.get((key, o['model'])) or selector.canonical_model(o['model'], roster),
                         efficient_effort=o.get('efficient_effort') or efficiencies.get((key, o['model'])))
                    for o in pool.get('options') or [] if not o.get('retired_on') and not o.get('archived')
                    and _visible_model(roster, archived, key, o['model'], lanes)]
@@ -2562,16 +2569,17 @@ def _wallet_stamp(readings):
     return (f'Latest reading {_ago(readings["newest_age_s"])}' if readings['measured_pools'] else 'No quota readings')
 
 
-def render_page(overview: dict[str, Any], form_token: str, workbench: dict[str, Any] | None = None) -> str:
+def render_page(overview: dict[str, Any], form_token: str, workbench: dict[str, Any] | None = None,
+                *, providers_only: bool = False) -> str:
     order = overview.get('console_order') or display_order(overview)
     settings = _settings_content(overview, form_token, panel=True)
     if workbench is not None:
-        body = (_workbench(overview, workbench) + _wallet(overview, form_token, workbench, order)
+        body = (('' if providers_only else _workbench(overview, workbench)) + _wallet(overview, form_token, workbench, order)
                 + '<details class="wb-more" id="provider-setup-tools"><summary>Provider setup and history</summary>'
                 + provider_setup(overview.get('provider_sources', []), form_token) + _recent_runs(overview)
                 + '<details><summary>What agents read</summary>' + _agent_brief(overview) + '</details></details>'
                 + '<p class="save-status" role="status" aria-live="polite"></p>' + _onboarding())
-        return shell('Compare models', body, settings_content=settings, dashboard=True)
+        return shell('Providers', body, settings_content=settings, dashboard=True)
 
     by_key = {m["model"]: m for m in overview["models"]}
     ranking = order['ranks']['pools'][order['sort']['pools']]
@@ -2875,7 +2883,7 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
             if url.path.startswith("/static/"):
                 self._static(url.path[len("/static/"):])
                 return
-            if url.path not in {"/", "/snapshot", "/settings", "/benchmarks", "/model-cards.json", "/phone",
+            if url.path not in {"/", "/snapshot", "/settings", "/benchmarks", "/benchmarks/compare", "/model-cards.json", "/phone",
                                 "/usage", "/share", "/share/print", "/overview", "/panel", "/panel.json"}:
                 self._refuse(404, "Nothing here", "This console has one page.")
                 return
@@ -2925,14 +2933,14 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                                                         runtime.get('console_benchmark_links'), sources,
                                                         _settings_content(overview, console.form_token, panel=True)))
                     return
-                if url.path == '/':
+                if url.path in {'/', '/benchmarks/compare'}:
                     try:
                         query = urllib.parse.parse_qs(url.query, max_num_fields=24)
                         role, value, requested, count = _workbench_query(query)
                     except ValueError as exc:
                         self._refuse(400, 'Invalid comparison', str(exc))
                         return
-                fragment = url.path == '/' and query.get('fragment') == ['compare']
+                fragment = url.path in {'/', '/benchmarks/compare'} and query.get('fragment') == ['compare']
                 overview = console.overview(refresh=not fragment)
                 if url.path == "/snapshot":
                     self._send(200, json.dumps(snapshot_payload(overview)).encode(), "application/json; charset=utf-8")
@@ -2955,7 +2963,13 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                         page = render_share_page(overview, now, panel, who, url.path == '/share/print')
                 else:
                     data = workbench_data(overview, console.state_dir, role, value, requested, count)
-                    page = keep_html(_workbench(overview, data)) if fragment else render_page(overview, console.form_token, data)
+                    if fragment:
+                        page = keep_html(_workbench(overview, data))
+                    elif url.path == '/benchmarks/compare':
+                        page = shell('Compare models', _workbench(overview, data), benchmarks=True, dashboard=True,
+                                     settings_content=_settings_content(overview, console.form_token, panel=True))
+                    else:
+                        page = render_page(overview, console.form_token, data, providers_only=query.get('section') == ['providers'])
             except (fleetctl.FleetError, OSError, ValueError) as exc:
                 self._refuse(500, "The fleet could not be read", str(exc))
                 return

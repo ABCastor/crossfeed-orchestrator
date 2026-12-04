@@ -104,6 +104,18 @@ class WorkbenchTests(unittest.TestCase):
         self.assertFalse((self.state / 'selections').exists())
         self.assertEqual(self.overlay.read_bytes(), self.original_overlay)
 
+    def test_comparison_has_a_benchmarks_home_and_providers_keep_the_wallet(self):
+        compare = '/benchmarks/compare?role=review'
+        self.assertEqual(self.request('GET', compare)[0].status, 401)
+        page = self.page(compare)
+        self.assertTrue(page.ident('compare'))
+        current = [n['attrs'].get('href') for n in page.nodes if n['attrs'].get('aria-current') == 'page']
+        self.assertIn('/benchmarks', current)
+        self.assertIn(b'href="/benchmarks/compare"', self.get('/benchmarks')[1])
+        providers = self.get('/?section=providers')[1]
+        self.assertIn(b'id="pool-codex"', providers)
+        self.assertNotIn(b'id="compare"', providers)
+
     def test_default_does_not_repeat_implementation_grade_row(self):
         response, payload = self.get('/?role=default')
         self.assertEqual(response.status, 200)

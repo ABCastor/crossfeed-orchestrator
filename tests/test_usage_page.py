@@ -84,6 +84,12 @@ class Pure(unittest.TestCase):
         self.assertIn('class="us-none"', page)       # and its own 7-day cell is a dash, not $0
         self.assertNotIn("Go</th>", page.split("Allowances")[0])  # no cost logs, no cost row
 
+    def test_graphs_precede_the_detail_tables(self):
+        page = render()
+        self.assertLess(page.index('Allowance history'), page.index('Cost per day'))
+        self.assertLess(page.index('Cost per day'), page.index('<table'))
+        self.assertEqual(page.count('class="chart mini"'), 1)
+
     def test_daily_chart_has_one_bar_per_day_and_provider_keys(self):
         chart = usage_page.daily_chart(usage_page.cost_rows(overview()["pools"], lambda p: p["label"]))
         self.assertEqual(len(re.findall(r"<rect ", chart)), 60)       # 30 days x 2 providers

@@ -124,6 +124,8 @@ def _tab(value: Any) -> str | None:
 def _tile(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
+    if value == "upcoming" or (value.startswith("provider:") and ID.fullmatch(value[9:])):
+        return value
     return value if value in BUILTIN_TILES or PLUGIN_TILE.fullmatch(value) else None
 
 

@@ -43,8 +43,9 @@ window.buildModel = function (glance, preferences) {
   // window: the limit's plain name; tick: the pace mark (elapsed share); delta: used minus
   // elapsed, positive = deficit (ahead of pace), negative = surplus (slack).
   function row(l) {
-    const scope = l.scope ? String(l.scope).replace(/ only$/, "") : null;
+    const scope = String(l.scope || "").trim().replace(/ only$/, "") || null;
     const r = { key: l.name, minutes: l.minutes == null ? 0 : l.minutes, used: Math.min(100, Number(l.used_percent) || 0) };
+    r.scope = scope;
     r.resetAt = Date.parse(l.reset_at);
     r.window = scope ? `${scope} ${String(l.title || l.name).toLowerCase()}` : (l.title || l.name);
     const reset = when(l.reset_at) || l.resets;
@@ -84,7 +85,7 @@ window.buildModel = function (glance, preferences) {
     return total || null;
   }
   // A placeholder ("Starts with your next message") is never a limit: only windows the provider reports.
-  const limitsOf = (p) => (p.limits || []).filter((l) => l.active !== false && l.kind !== "refusal").map(row)
+  const limitsOf = (p) => (p.limits || []).filter((l) => l.active !== false && (!l.kind || l.kind === "window") && num(l.used_percent) != null).map(row)
     .sort((a, b) => a.minutes - b.minutes);
 
   function incident(p) {
@@ -257,21 +258,22 @@ window.buildModel = function (glance, preferences) {
     const lead = pools[0];
     const SHORT = { claude: "Claude", codex: "Codex", copilot: "Copilot", antigravity: "AGY", opencode: "OpenCode", ...API_NAME, ...PLAN_NAME };
     const title = API_TAB[id] || SHORT[id] || lead.short_label || String(lead.label || lead.pool).replace(/\s*\(.*?\)\s*/g, "");
-    const sections = (pools.length === 1 ? [{ rows: limitsOf(pools[0]) }]
-      : pools.map((p) => ({ title: String(p.label || p.pool).split("·").pop().trim(), rows: limitsOf(p) })))
-      .filter((section) => section.rows.length || !section.title);
-    // Argon reports the same window as Gemini's 5-hour: say so, do not draw it twice.
-    if (pools.length > 1) {
-      const first = limitsOf(pools[0]);
-      for (const section of sections.slice(1)) {
-        const dupes = section.rows.filter((r) => first.some((o) => o.key === r.key)).map((r) => r.key);
-        section.rows = section.rows.filter((r) => !dupes.includes(r.key));
-        if (dupes.length && !section.rows.length) section.note = "Shares the " + (first[0] ? first[0].window : "") + " limit";
-      }
+    const sections = pools.map(p => ({
+      pool: p.pool, title: pools.length > 1 ? String(p.label || p.pool).split("·").pop().trim() : "",
+      rows: limitsOf(p)
+    }));
+    // Only Argon aliases Gemini's counter. Two independent pools can both call a window "weekly".
+    const argon = sections.find(s => s.pool === "antigravity-argon");
+    const gemini = sections.find(s => s.pool === "antigravity-gemini");
+    if (argon && gemini && argon.rows.length) {
+      const alias = argon.rows.find(r => gemini.rows.some(g => g.key === r.key));
+      argon.rows = argon.rows.filter(r => !gemini.rows.some(g => g.key === r.key));
+      if (!argon.rows.length && alias) argon.note = "Shares the " + alias.window + " limit";
     }
-    const full = pools.find((p) => p.state === "EXHAUSTED" || (Number(p.used_percent) >= 100 && (p.limits || []).some((l) => l.active !== false)));
-    const hot = pools.map((p) => Math.max(0, ...(p.limits || []).filter((l) => l.active !== false).map((l) => Number(l.used_percent) || 0)));
-    const worst = Math.max(0, ...hot);
+    const windows = sections.flatMap(s => s.rows.map(r => ({ ...r, pool: s.pool, section: s.title })));
+    const ownPools = pools.filter(p => !p.pool.endsWith("-3p"));
+    const main = tightest(windows.filter(r => !r.scope && (!ownPools.length || !r.pool.endsWith("-3p"))));
+    const secondary = main && !main.full ? tightest(windows.filter(r => r !== main && r.used >= 90)) : null;
     const creditsSource = pools.find((p) => p.credits && (p.credits.balance != null || p.credits.amount != null));
     const credits = creditsSource ? {
       amount: Number(creditsSource.credits.balance != null ? creditsSource.credits.balance : creditsSource.credits.amount).toLocaleString("en-US"),
@@ -287,8 +289,9 @@ window.buildModel = function (glance, preferences) {
       logo: logoFor(id, pools),
       plan: planLabel(lead.plan?.name || (G.subscription_spend?.plans || []).find((p) => p.id === lead.subscription || p.id === id)?.name || lead.billing?.plan, id),
       updated: updated(lead),
-      badge: full ? { word: "Used up", tone: "hot" } : worst >= 90 ? { word: "Low", tone: "hot" } : null,
-      sections, resets, credits, tokens, series, api, isApi: isApi(id),
+      main, secondary, windows,
+      badge: main?.full ? { word: "Used up", tone: "hot" } : main?.used >= 90 ? { word: "Low", tone: "hot" } : null,
+      sections: sections.filter(s => s.rows.length || s.note), resets, credits, tokens, series, api, isApi: isApi(id),
       // The models a plan runs now, by the names the operator knows (GPT-6 Pro first on Crossfeed Chat).
       modelRows: pools.flatMap((p) => p.models || []).filter((m) => m && m.name && !m.archived && !m.retired_on),
       planModels: (lead.models || []).filter((m) => m && m.name && !m.archived).map((m) => String(m.name)),
@@ -343,10 +346,7 @@ window.buildModel = function (glance, preferences) {
   }
 
   // ---- Overview rows ---------------------------------------------------------------------------
-  function tightest(t) {
-    const rows = t.sections.flatMap((s) => (s.rows || []).map((r) => ({ ...r,
-      section: s.title,
-      window: s.title && s.title !== "Claude and GPT" ? `${s.title} ${String(r.window).toLowerCase()}` : String(r.window).replace(/^Premium m/, "M") })));
+  function tightest(rows) {
     if (!rows.length) return null;
     const score = (r) => r.full ? 1e12 : r.runsOutS ? 1e9 - r.runsOutS : r.used;
     return rows.reduce((a, b) => (score(b) > score(a) ? b : a), rows[0]);
@@ -407,25 +407,35 @@ window.buildModel = function (glance, preferences) {
   for (const id of order) {
     const t = tabs[id];
     // An API tab speaks for itself with its spend or credit bar; it has no provider limit to name.
-    const r = t.api && t.api.bar ? { ...t.api.bar, section: t.title + " budget" } : tightest(t);
+    const r = t.api?.bar ? { ...t.api.bar, section: t.title + " budget" } : t.main && { ...t.main,
+      window: t.main.section ? t.main.section + " " + t.main.window.toLowerCase() : t.main.window.replace(/^Premium m/, "M") };
     if (!r) continue;
-    overview[id] = { id, title: t.title, plan: t.plan, logo: t.logo, row: r,
+    const s = t.secondary;
+    const warning = s ? (s.scope || s.pool === t.main.pool ? s.window : s.section || s.window)
+      + " " + (s.full ? "used up" : Math.round(s.used) + "% used") + " · " + s.resets : null;
+    overview[id] = { id, warning, title: t.title, plan: t.plan, logo: t.logo, row: r,
                      resets: t.resets ? t.resets.length : 0, badge: t.badge };
   }
   // Keep the main billing cadence, not every session refill. A scoped weekly limit is its own window.
   const upcoming = Object.values(tabs).flatMap(t => {
-    const rows = t.sections.flatMap(section => section.rows.map(r => ({ r, section: section.title })));
-    const weekly = rows.filter(({ r }) => r.minutes === 10080 || /weekly/i.test(r.window));
-    const main = (weekly.length ? weekly : rows.filter(({ r }) => /month/i.test(r.window))).filter(({ r }) => r.resetAt > NOW);
-    // Two windows of one provider with the same name (AGY's Gemini and Claude/GPT weeks) say which is which.
-    const twice = (w) => main.filter(x => x.r.window === w).length > 1;
-    return main.map(({ r, section }) => ({
+    const weekly = t.windows.filter(r => r.minutes === 10080 || /weekly/i.test(r.window));
+    const calendar = new Set(weekly.length ? weekly : t.windows.filter(r => /month/i.test(r.window)));
+    // A named warning promises a reset: include that window even if it's a shorter session.
+    if (t.secondary) calendar.add(t.secondary);
+    return [...calendar].filter(r => r.resetAt > NOW).map(r => ({
       title: t.title, logo: t.logo, at: r.resetAt,
-      window: twice(r.window) && section && section !== t.title && !r.window.includes(section) ? `${section} ${r.window.toLowerCase()}` : r.window,
+      window: r.section && !r.window.includes(r.section) ? r.section + " " + r.window.toLowerCase() : r.window,
       clock: fmt(r.resetAt, { weekday: "short", day: "numeric", month: "short" }) + " " + fmt(r.resetAt, { hour: "2-digit", minute: "2-digit" })
     }));
   }).sort((a,b) => a.at - b.at);
-  const soon = Object.values(overview).filter((o) => o.row.runsOutS).sort((a, b) => a.row.runsOutS - b.row.runsOutS)[0];
+  const windowName = (t, r) => r.scope ? r.window : r.section || (t.main?.key === r.key ? t.title : t.title + " " + r.window.toLowerCase());
+  const soon = order.flatMap(id => {
+    const t = tabs[id];
+    return (t.api?.bar ? [t.api.bar] : t.windows).filter(r => r.runsOutS && !r.full)
+      .map(row => ({ row, name: windowName(t, row) }));
+  }).sort((a,b) => a.row.runsOutS - b.row.runsOutS)[0];
+  const secondaryAlert = Object.values(overview).filter(o => o.warning)
+    .sort((a,b) => tabs[b.id].secondary.used - tabs[a.id].secondary.used)[0]?.warning;
   // A window that is used up or nearly so, with a reset held for it: said as such, with the reset to use (BR-QUOTA-005).
   function heldAlert() {
     let best = null;
@@ -437,14 +447,15 @@ window.buildModel = function (glance, preferences) {
         if (best && best.score >= score) continue;
         const grants = t.resets || [];
         const grant = grants.find((g) => g.next && (g.windows || []).includes(r.key)) || grants.find((g) => (g.windows || []).includes(r.key));
-        best = { score, tab: id, grant, words: `${t.title}${s.title && s.title !== "Claude and GPT" ? " " + s.title : ""} ${r.full ? "used up" : Math.round(r.used) + "%"} · ${TICKET} ${r.held} held` };
+        best = { score, tab: id, grant, words: `${windowName(t, { ...r, section: s.title })} ${r.full ? "used up" : Math.round(r.used) + "%"} · ${TICKET} ${r.held} held` };
       }
     }
     return best;
   }
   const held = soon ? null : heldAlert();
-  const verdict = soon ? { tone: "hot", words: `${soon.row.section || soon.title} runs out in ${span(soon.row.runsOutS)}` }
+  const verdict = soon ? { tone: "hot", words: `${soon.name} runs out in ${span(soon.row.runsOutS)}` }
     : held ? { tone: "hot", words: held.words, use: held.grant ? { key: held.grant.key, tab: held.tab } : null }
+    : secondaryAlert ? { tone: "hot", words: secondaryAlert }
     : Object.keys(overview).length ? { tone: "good", words: "Nothing runs out before it refills" }
     : { tone: "good", words: "No provider has a limit to show yet" };
 
@@ -552,7 +563,7 @@ window.buildModel = function (glance, preferences) {
 
   window.VM = {
     spendLevels,
-    now: NOW, tabs, overview, upcoming, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && ["auto_reset", "pi_reader"].includes(n.kind) && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds,
+    now: NOW, usageDay: G.usage_day, tabs, overview, upcoming, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && ["auto_reset", "pi_reader"].includes(n.kind) && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds,
     pluginTiles, prefs: P, hiddenTabs, seriesLength, incidents, allSeries, sparkFor, tileOptions, dollars, isApi, barTitle,
     // Every tab id the panel can open: Overview, the strip, the More list and what is in it, and Other (inside More).
     tabIds: ["overview", ...stripOrder, "more", ...moreIds, ...(otherPools.length ? ["other"] : [])],

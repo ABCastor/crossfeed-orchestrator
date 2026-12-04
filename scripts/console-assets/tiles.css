@@ -1,7 +1,7 @@
 /* The board uses Crossfeed's paper, surface, ink and masthead in either theme. */
 .tile-page .wrap{max-width:76rem}
 @media (min-width:1001px){html.tile-page{--gut:max(1.25rem,calc((100% - 73.5rem)/2))}}
-.tile-page.dashboard main:has(#compare),.tile-page main :is(.settings,.us,.bench-page){max-width:none}
+.tile-page.dashboard main:has(.tile-grid),.tile-page main :is(.settings,.us,.bench-page){max-width:none}
 .board-toolbar,.tile-bar,.tile-edit{display:flex;align-items:center;gap:.75rem}
 .board-toolbar{margin:1.75rem 0 1rem;flex-wrap:wrap}
 .board-heading{margin-right:auto}.board-heading h1{font:600 clamp(1.85rem,3.8vw,3rem)/1.08 var(--read);letter-spacing:-.03em;margin:.35rem 0 0}
@@ -15,6 +15,12 @@
 .tile-bar{justify-content:space-between;border-bottom:1px solid var(--rule);margin:0 0 .9rem}.tile-focus{color:var(--quiet);font-size:13px}.tile-focus:hover{color:var(--ink)}.us .board-tile{margin-top:0}
 .board-tile>.wb-ticket.pool{display:block;border:0;margin:0;padding:0;background:none}.board-tile>.wb-ticket .wb-head{margin:0}.board-tile .wb-ticket .wb-head h2{color:var(--ink)}
 .tile-page.dashboard .board-tile>#compare,.board-tile>.connect,.board-tile>.agents,.board-tile>.setting-row,.board-tile>.us-cost,.board-tile>.us-allow,.board-tile>.wb-archived,.board-tile>.wb-more{border:0;margin:0;padding:0;max-width:none}
+.board-tile:not(.expanded) .wb-ticket :is(.allow,.wb-includes,.wallet-extras> :not(.incident),.wb-extra-limit,.pro-note,.wb-advanced .level-actor,.wb-advanced .means){display:none}
+.board-tile:not(.expanded) .wb-ticket .wallet-extras:not(:has(.incident)){display:none}
+.tile-page.compare-page main:has(#compare){max-width:60rem;margin-inline:auto}
+.us-grid:has(>figure:only-child){grid-template-columns:1fr}
+.bench-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.bench-title a{font:500 14px var(--face);white-space:nowrap}
 .board-tile>.wb .wb-head h1{font-size:1.45rem}.board-tile .wb-head{flex-wrap:wrap}.board-tile :is(pre,input,select){max-width:100%}.board-tile pre{overflow:auto}
 .tile-edit,.board-tile[hidden],.tile-hint[hidden],.tile-empty[hidden],.editing .board-tile>:not(.tile-edit){display:none}
 .tile-grid.focused{grid-template-columns:minmax(0,1fr)}.focused>.board-tile{min-height:65vh}
