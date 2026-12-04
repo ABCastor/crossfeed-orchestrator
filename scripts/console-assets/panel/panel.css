@@ -412,7 +412,7 @@ body.overviewpage .panel{box-shadow:none}
 .overviewpage .frame{width:100%;margin:0 auto}
 @media(min-width:761px){
   .overviewpage .panel .olist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0}
-  .overviewpage .panel .olist .ocard{margin:0}
+  .overviewpage .panel .olist .ocard + .ocard{margin:0}
   .overviewpage .sheet{max-width:42rem;margin-inline:auto}
   .overviewpage .panel .tabs{margin-bottom:6px;border-bottom:1px solid var(--rule)}
 }

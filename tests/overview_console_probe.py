@@ -48,6 +48,10 @@ def check(browser, engine, width, height, theme):
         page.locator('.panel[data-tab=overview]').wait_for()
         metrics()
         shot('overview')
+        if not mobile:
+            first, second = page.locator('.olist .ocard').evaluate_all(
+                'ns=>ns.slice(0,2).map(n=>n.getBoundingClientRect().toJSON())')
+            assert abs(first['top']-second['top']) < 1 and second['left'] >= first['right']
         if mobile:
             def knot():
                 selected = page.locator('.mast :is(.nav a,.phone-settings)[aria-current]:visible')
