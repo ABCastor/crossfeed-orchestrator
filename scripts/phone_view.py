@@ -21,18 +21,18 @@ try:
 except ImportError:  # imported from the console as scripts.phone_view
     from scripts import mac_readings, sharing
 
-CSS = ("html{color-scheme:light dark;font:16px system-ui}body{margin:0 auto;padding:1rem;max-width:32rem}"
-       "h1{margin:.35rem 0;font-size:1.65rem}h2{font-size:1rem;margin:1.4rem 0 .5rem}"
-       "p{margin:.3rem 0}ul{padding:0;list-style:none;margin:0}li{padding:.65rem 0;"
-       "border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}"
-       "strong{overflow-wrap:anywhere}.line{display:flex;justify-content:space-between;gap:.75rem;"
-       "align-items:baseline}.reading{white-space:nowrap;font-variant-numeric:tabular-nums}"
-       "small{display:block;margin-top:.2rem;font-size:.86rem}"
-       "pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.5;margin:.6rem 0;padding:.9rem;"
-       "border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:.6rem}"
-       "button{font:inherit;min-height:2.75rem;padding:0 1.1rem;border-radius:.6rem;"
-       "border:1px solid color-mix(in srgb,currentColor 30%,transparent);background:none;color:inherit}"
-       "a.go{display:inline-block;margin-top:1rem}")
+# Self-contained: the private read-only listener does not serve any static assets.
+CSS = """html{color-scheme:light dark;font:13px/1.45 -apple-system,system-ui,sans-serif;
+ --ink:light-dark(#14130f,#ece9e2);--quiet:light-dark(#5e594e,#b4afa6);--tile:light-dark(white,#22211d);
+ --rule:light-dark(#e2ddd2,#36332d);background:light-dark(#efede6,#131210);color:var(--ink)}
+.message{background:var(--tile);border:1px solid var(--rule);border-radius:8px;padding:12px}body{max-width:38rem;margin:auto;padding:16px}h1{font-size:18px;margin:0}h2{font-size:14px;margin:16px 0 6px}
+p{margin:4px 0;color:var(--quiet)}ul,pre{background:var(--tile);border:1px solid var(--rule);border-radius:8px;
+ padding:0 12px;margin:0;list-style:none}li{padding:9px 0}li+li{border-top:1px solid var(--rule)}
+.line{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+strong{font-weight:600;overflow-wrap:anywhere}.reading{font-variant-numeric:tabular-nums;white-space:nowrap}
+small{display:block;color:var(--quiet);font-size:12px}pre{padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+button,a.go{display:inline-flex;align-items:center;min-height:44px;font:inherit;color:light-dark(#006770,#5db3ba)}
+button{border:1px solid var(--rule);background:var(--tile);padding:0 12px;border-radius:6px;margin-top:6px}"""
 CSS_HASH = base64.b64encode(hashlib.sha256(CSS.encode()).digest()).decode()
 CSP = f"default-src 'none'; style-src 'sha256-{CSS_HASH}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 # The share page's one script: the phone's own share sheet, else the clipboard. It reads only the text on the page.

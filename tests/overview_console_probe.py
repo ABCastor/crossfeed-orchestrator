@@ -56,6 +56,22 @@ def check(browser, engine, width, height, theme):
                 assert dot['width'] == 8 and abs(dot['x']+4-box['x']-box['width']/2) < 1
                 assert abs(dot['y']+4-nav.bounding_box()['y']-1) < 1
                 return dot['x']
+            # The browser simulators report a zero safe area. Exercise Safari's
+            # toolbar case and the home-screen case against the same CSS geometry.
+            for inset, clearance in ((0, 12), (34, 20)):
+                page.evaluate('''([inset, corner]) => {
+                    const css=document.documentElement.style;
+                    css.setProperty('--safe-bottom', inset+'px');
+                    css.setProperty('--corner', corner+'px')
+                }''', [inset, clearance])
+                knot()
+                labels = page.locator('.mast .nav a,.mast .phone-settings')
+                boxes = labels.evaluate_all('ns=>ns.map(n=>n.getBoundingClientRect().toJSON())')
+                assert boxes[0]['left'] >= clearance and boxes[-1]['right'] <= width-clearance
+                assert all(b['height'] >= 44 and b['width'] >= 44 for b in boxes)
+                assert abs(height-boxes[0]['bottom']-inset*.45) < 1
+                shot(f'overview-inset-{inset}')
+            page.evaluate("for(const k of ['--safe-bottom','--corner']) document.documentElement.style.removeProperty(k)")
             start = knot()
             assert nav.bounding_box()['y'] >= height-80
             nav.get_by_text('Usage').click()

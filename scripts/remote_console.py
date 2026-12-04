@@ -88,7 +88,18 @@ def handler(app):
     class Remote(base):
         def _refuse(self, status, title, text):
             if status == 401:
-                text = "Reopen the dashboard and sign in through the access gateway."
+                # Static assets also require authentication. Do not fetch a stylesheet
+                # (or render the dashboard controls) just to explain how to sign back in.
+                if self.command == "POST":
+                    self.close_connection = True
+                skin = console.phone_view
+                page = ('<!doctype html><html lang="en"><head translate="no"><meta charset="utf-8">'
+                        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                        f'<title>Signed out · Crossfeed</title><style>{skin.CSS}</style></head>'
+                        '<body><main class="message"><h1>Signed out</h1>'
+                        '<p>Reopen the dashboard and sign in through the access gateway.</p></main></body></html>')
+                return self._send(status, page.encode(), "text/html; charset=utf-8",
+                                  {"Connection": "close"} if self.close_connection else None, csp=skin.CSP)
             super()._refuse(status, title, text)
 
         def do_GET(self):

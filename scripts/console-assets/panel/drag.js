@@ -36,7 +36,11 @@
     let order = [...box.querySelectorAll(".blk")].map((b) => b.dataset.block);
     const els = {}; for (const b of box.querySelectorAll(".blk")) els[b.dataset.block] = b;
     const W = dir === "B" ? box.clientWidth : panel.clientWidth, GAP = dir === "B" ? 6 : 0, HALF = (W - GAP) / 2;
-    const half = (id) => els[id].classList.contains("half");
+    // On the expanded dashboard pair regular tiles too. Keep grouped provider cards
+    // and the More list on a full row; the drag preview uses this same geometry.
+    const expanded = W >= 680 && document.body.classList.contains("overviewpage");
+    const half = (id) => els[id].classList.contains("half") ||
+      (expanded && !["providers", "alert", "morelist", "other"].includes(id));
     let H = {}, HH = {};
     function measure() {
       box.classList.remove("laid");
