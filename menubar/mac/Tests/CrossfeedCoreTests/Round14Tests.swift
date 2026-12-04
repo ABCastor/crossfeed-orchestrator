@@ -66,7 +66,7 @@ final class PaceWordTests: XCTestCase {
         XCTAssertNil(card.line?.heldText)
         XCTAssertEqual(card.tickets, 1)
         // The Fable window is the tightest now, but it is scoped: the card keeps speaking for the main weekly window
-        // (owner's call, 4 Dec 2026: a secondary window must not take over the card; MainWindowTests covers the extra line).
+        // (a secondary window never takes over the card; MainWindowTests covers the extra line).
         let fable = try claudeCard(try presenter(edit: editLimit("claude", "claude-weekly-scoped-fable") {
             $0["used_percent"] = 60
             var pace = $0["pace"] as! [String: Any]

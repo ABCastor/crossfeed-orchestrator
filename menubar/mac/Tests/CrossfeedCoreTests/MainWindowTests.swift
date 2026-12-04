@@ -4,7 +4,7 @@ import XCTest
 
 // A provider whose limits are split speaks for its main window: AGY's used-up Claude and GPT pool (third-party models
 // resold in the plan) or Claude's used-up Fable-only week never make the whole provider read "Used up". They get one
-// line under the Overview card instead. Owner's words, 4 Dec 2026: "it looks like it's used up, but it isn't really".
+// line under the Overview card instead.
 
 private func fixtureData(_ name: String) throws -> Data {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
