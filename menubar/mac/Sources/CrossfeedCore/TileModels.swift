@@ -206,6 +206,9 @@ public struct ProviderCard: Equatable, Identifiable {
     public var tickets: Int
     public var line: LimitLine?
     public var window: String
+    /// Another window of this provider that is used up or nearly so, while the main one is not:
+    /// "Claude and GPT used up · resets Sat 10:31". The card's own figure stays the main window's.
+    public var also: String? = nil
 }
 
 public struct SubscriptionRow: Equatable, Identifiable {
@@ -347,8 +350,11 @@ extension Presenter {
         return pools.first?.billing?.plan.map { $0.prefix(1).uppercased() + $0.dropFirst() }
     }
 
+    /// Speaks for the provider's main window (see `tightestLine(main:)`): AGY's used-up Claude and GPT pool alone
+    /// does not make Antigravity "Used up"; its own row in the tab says so.
     func headerBadge(_ pools: [Pool], lines: [LimitLine]) -> HeaderBadge? {
-        let states = pools.compactMap { $0.state?.uppercased() }
+        let own = pools.filter { !$0.pool.hasSuffix("-3p") }
+        let states = (own.isEmpty ? pools : own).compactMap { $0.state?.uppercased() }
         if states.contains("EXHAUSTED") || lines.contains(where: \.full) { return HeaderBadge(word: "Used up", hot: true) }
         if states.contains(where: { ["CRITICAL", "LOW", "CONSERVE", "SCARCE"].contains($0) }) { return HeaderBadge(word: "Low", hot: true) }
         return nil
@@ -477,7 +483,7 @@ extension Presenter {
         return ProviderPage(id: tab, title: title, plan: tab == "other" || api ? nil : planLabel(pools, tab: tab),
                             logo: tab == "other" ? nil : head.flatMap { ProviderLogo.forPool($0.pool) },
                             updated: tab == "other" ? "Not metered" : (api ? Self.apiUpdated(head?.api, now: now, loadedAt: loadedAt) : Self.updated(age: age, hasReading: read)),
-                            badge: api ? nil : headerBadge(pools, lines: allLines), incident: incidentNote(pools),
+                            badge: api ? nil : headerBadge(pools, lines: tightestLine(pools, tab: tab, show: show, main: true).map { [$0.line] } ?? allLines), incident: incidentNote(pools),
                             groups: groups, notMetered: tab == "other" ? pools.map { $0.name } : [],
                             resets: resetRows(pools, tab: tab, lines: allLines),
                             tokens: api ? nil : chart(tab: tab, tile: TileID.tokens, pools: pools),
@@ -507,11 +513,15 @@ extension Presenter {
 
     // MARK: Overview
 
-    func tightestLine(_ pools: [Pool], tab: String, show: PanelPrefs.Show) -> (line: LimitLine, section: String?, runsOut: Double?)? {
+    /// The tightest window of these pools. `main` keeps only the provider's main window: its own pools (not "-3p"), unscoped
+    /// windows (AGY's Gemini, not its Claude and GPT pool; Claude's weekly, not its Fable-only week).
+    func tightestLine(_ pools: [Pool], tab: String, show: PanelPrefs.Show, main: Bool = false) -> (line: LimitLine, section: String?, runsOut: Double?)? {
         let live = pools.filter { !$0.isRetired }
         var best: (line: LimitLine, section: String?, runsOut: Double?, score: Double)?
-        for pool in live.isEmpty ? pools : live {
-            let windows = pool.limits.filter { $0.kind == "window" && $0.isActive && $0.usedPercent != nil }
+        let all = live.isEmpty ? pools : live
+        let own = all.filter { !$0.pool.hasSuffix("-3p") }   // AGY's Claude and GPT pool is third-party models resold in the plan
+        for pool in main ? (own.isEmpty ? all : own) : all {
+            let windows = pool.limits.filter { $0.kind == "window" && $0.isActive && $0.usedPercent != nil && (!main || ($0.scope ?? "").isEmpty) }
             let single = windows.isEmpty && pool.limits.isEmpty && pool.measured && pool.usedPercent != nil
             let list: [Limit] = single ? [Limit(kind: "window", title: "Usage", usedPercent: pool.usedPercent, resets: pool.resets, resetAt: pool.resetAt, pace: pool.pace)] : windows
             for (index, limit) in list.enumerated() {
@@ -539,9 +549,16 @@ extension Presenter {
                 cards.append(ProviderCard(id: id, title: tab.title, logo: tab.logo, tickets: 0, line: line, window: line?.window ?? ""))
                 continue
             }
-            var line = tight?.line
+            // The card speaks for the main window; a secondary one that is used up or nearly so is one line under it.
+            let mainTight = tightestLine(pools, tab: id, show: show, main: true) ?? tight
+            var also: String?
+            if let t = tight, let m = mainTight, t.line.id != m.line.id, t.line.full || t.line.used >= 90, !(m.line.full) {
+                let name = t.section ?? t.line.window
+                also = "\(name) " + (t.line.full ? "used up" : "\(Int(t.line.used.rounded()))% used") + " · " + t.line.resets
+            }
+            var line = mainTight?.line
             var window = line?.window ?? ""
-            if let section = tight?.section, section != "Claude and GPT", var l = line {
+            if let section = mainTight?.section, section != "Claude and GPT", pools.count > 1, var l = line {
                 window = "\(section) \(l.window.lowercased())"
                 l.window = window
                 line = l
@@ -558,7 +575,7 @@ extension Presenter {
                 heldWindow = ("\(name) " + (l.full ? "used up" : "\(Int(l.used.rounded()))%") + " · " + (l.heldText ?? ""), l.used, l.full, id)
             }
             let tickets = pools.flatMap(\.limitResets).filter { $0.left > 0 }.count
-            cards.append(ProviderCard(id: id, title: tab.title, logo: tab.logo, tickets: tickets, line: line, window: window))
+            cards.append(ProviderCard(id: id, title: tab.title, logo: tab.logo, tickets: tickets, line: line, window: window, also: also))
         }
         var alert: OverviewPage.Alert?
         if let soonest { alert = .init(text: soonest.words, hot: true, tab: soonest.tab) }

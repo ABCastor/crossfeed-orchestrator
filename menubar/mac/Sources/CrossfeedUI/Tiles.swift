@@ -239,6 +239,13 @@ struct TokensTile: View {
                         label
                         if !tokens.days.isEmpty { Sparkline(days: tokens.days, width: nil, label: series) }
                     }
+                    // A half tile: the figure, then its caption on its own line, never wider than the tile.
+                    VStack(alignment: .leading, spacing: 2) {
+                        figure(tokens.today).foregroundStyle(CF.ink).lineLimit(1).fixedSize()
+                        Text(tokens.caption.trimmingCharacters(in: .whitespaces)).font(CF.face(12)).foregroundStyle(CF.quiet)
+                            .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.tail)
+                        if !tokens.days.isEmpty { Sparkline(days: tokens.days, width: nil, label: series).padding(.top, 4) }
+                    }
                 }
             }
         }
@@ -471,12 +478,16 @@ struct ProviderCardTile: View {
                     } else {
                         Capsule().fill(CF.track).frame(height: 5).padding(.top, 5)
                     }
+                    if let also = card.also {
+                        Text(also).font(CF.face(12)).monospacedDigit().foregroundStyle(CF.humanText)
+                            .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.tail).padding(.top, 3)
+                    }
                 }
             }
         }
         .buttonStyle(.plain).routed(.openTab(card.id))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(card.title), " + (card.line?.accessibility ?? "not read"))
+        .accessibilityLabel("\(card.title), " + (card.line?.accessibility ?? "not read") + (card.also.map { ". " + $0 } ?? ""))
         .accessibilityAddTraits(.isButton)
     }
 }

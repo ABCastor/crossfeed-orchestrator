@@ -264,7 +264,9 @@ public struct Presenter {
 
     public var tabs: [TabModel] {
         groups.map { group in
-            var bars = group.pools.flatMap(poolBars)
+            // The strip's mini bar follows the main window, as the Overview card does: own pools, unscoped windows.
+            let own = group.pools.filter { !$0.pool.hasSuffix("-3p") }
+            var bars = (own.isEmpty ? group.pools : own).flatMap { poolBars($0, unscopedOnly: true) }
             if bars.isEmpty, let pool = group.pools.first, Self.isAPI(pool), let spend = apiSpend(pool) {
                 bars = spend.tabBar.map { [$0] } ?? []
             }
@@ -592,8 +594,8 @@ public struct Presenter {
 
     // MARK: Menu bar
 
-    func poolBars(_ pool: Pool) -> [BarModel] {
-        let windows = pool.limits.filter { $0.kind == "window" && $0.usedPercent != nil && $0.isActive }
+    func poolBars(_ pool: Pool, unscopedOnly: Bool = false) -> [BarModel] {
+        let windows = pool.limits.filter { $0.kind == "window" && $0.usedPercent != nil && $0.isActive && (!unscopedOnly || ($0.scope ?? "").isEmpty) }
         if windows.isEmpty, pool.limits.isEmpty, let used = pool.usedPercent, pool.measured { return [Self.bar(used: used, pace: pool.pace)] }
         return windows.map { Self.bar(used: min(100, max(0, $0.usedPercent ?? 0)), pace: $0.pace) }
     }
