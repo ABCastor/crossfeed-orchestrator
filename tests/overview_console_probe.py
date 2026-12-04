@@ -49,9 +49,16 @@ def check(browser, engine, width, height, theme):
         metrics()
         shot('overview')
         if not mobile:
-            first, second = page.locator('.olist .ocard').evaluate_all(
-                'ns=>ns.slice(0,2).map(n=>n.getBoundingClientRect().toJSON())')
-            assert abs(first['top']-second['top']) < 1 and second['left'] >= first['right']
+            def boxes(selector):
+                return page.locator(selector).evaluate_all('ns=>ns.map(n=>n.getBoundingClientRect().toJSON())')
+            cards = boxes('.olist .ocard')
+            assert len(cards) == 4 and max(b['top'] for b in cards)-min(b['top'] for b in cards) < 1
+            assert cards[-1]['right']-cards[0]['left'] >= width*.85
+            trio = boxes('.blk:is([data-block=subscriptions],[data-block=tokens],[data-block=status])')
+            assert len(trio) == 3 and max(b['top'] for b in trio)-min(b['top'] for b in trio) < 1
+            assert boxes('[data-block=tokens] .spark')[0]['width'] >= trio[0]['width']*.85
+            assert boxes('.blk[data-block=links]')[0]['height'] < 44
+            assert boxes('.overview-links')[0]['bottom'] < height
         if mobile:
             def knot():
                 selected = page.locator('.mast :is(.nav a,.phone-settings)[aria-current]:visible')

@@ -84,7 +84,7 @@
       const bh = v > 0 ? Math.max(2, Math.round((v / max) * h * 10) / 10) : 1;
       return `<rect x="${(i * (bw + gap)).toFixed(2)}" y="${(h - bh).toFixed(2)}" width="${bw.toFixed(2)}" height="${bh}" rx="${Math.min(1, bw / 2)}" class="${i === n - 1 ? "today" : v > 0 ? "day" : "zero"}"/>`;
     }).join("");
-    return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(what || "Tokens")} per day, last ${n} days">${bars}</svg>`;
+    return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(what || "Tokens")} per day, last ${n} days">${bars}</svg>`;
   }
   const grip = (id) => `<button class="grip" type="button" tabindex="0" aria-label="Move ${esc(tileName(id))}. Arrow keys move it." data-grip="${esc(id)}">${ICON.grip}</button>`;
   const btn = (txt, cls, act, key) => `<button type="button" class="btn ${cls || ""}" data-act="${act}" data-key="${esc(key || "")}">${esc(txt)}</button>`;
