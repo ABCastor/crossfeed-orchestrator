@@ -210,7 +210,10 @@
     box.appendChild(menu);
     const a = anchor.getBoundingClientRect(), b = box.getBoundingClientRect();
     menu.style.left = Math.max(6, Math.min(a.left - b.left - 40, b.width - menu.offsetWidth - 6)) + "px";
-    menu.style.top = Math.max(6, a.bottom - b.top + 2) + "px";
+    const below = a.bottom - b.top + 2;
+    const top = name === "policymenu" && below + menu.offsetHeight > b.height
+      ? a.top - b.top - menu.offsetHeight - 2 : below;
+    menu.style.top = Math.max(6, top) + "px";
     S.menu = name || "menu";
     const buttons = [...menu.querySelectorAll("button")];
     rows.filter((row) => row !== "-").forEach((row, i) => buttons[i].addEventListener("click", (event) => {
@@ -238,10 +241,9 @@
     ], "sparkmenu");
   }
   // The spend policy is a real setting: choosing one posts it to the console, which writes it where the routing reads it.
-  const LEVELS = [["off", "Off"], ["low", "Low"], ["normal", "Normal"], ["high", "High"], ["forced", "Max"]];
   function openPolicyMenu(anchor) {
     const subscription = anchor.dataset.subscription, current = anchor.dataset.level;
-    openMenu(anchor, LEVELS.map(([id, text]) => ({ text, on: id === current, run: () => setLevel(subscription, id) })), "policymenu");
+    openMenu(anchor, window.VM.spendLevels.map(({ id, label }) => ({ text: label, on: id === current, run: () => setLevel(subscription, id) })), "policymenu");
   }
   async function setLevel(subscription, level) {
     try {

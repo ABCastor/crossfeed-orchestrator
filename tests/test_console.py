@@ -134,7 +134,7 @@ class ConsoleServerTests(unittest.TestCase):
         allowances = sum(pool['pool'] in console.AGY_ALLOWANCES for pool in pools)
         legacy_collision = allowances and any(pool['pool'] == 'antigravity' for pool in pools)
         self.assertEqual(page.count('class="lv at-'), len(pools) - max(0, allowances - 1) - int(legacy_collision))
-        for word in ('Off', 'Low', 'Normal', 'High', 'Max'):
+        for word in ('Off', 'Low', 'Normal', 'High', 'Priority', 'Max'):
             self.assertIn(f'<span>{word}</span>', page)
         self.assertNotIn('<span>Ignore estimates</span>', page)
         self.assertIn("What agents read", page)
@@ -250,6 +250,21 @@ class ConsoleServerTests(unittest.TestCase):
         self.assertEqual(response.status, 303)
         self.assertEqual(self.level_of("codex"), "normal")
 
+    def test_priority_round_trips_from_console_to_glance_and_brief(self):
+        headers = {"Cookie": self.cookie(), "Origin": self.origin(), "Accept": "application/json"}
+        response, _ = self.post_level("codex", "priority", headers=headers)
+        self.assertEqual(response.status, 200)
+        runtime = fleetctl.load_json(self.state / "runtime.json", {})
+        self.assertEqual(runtime["switches"]["codex"], "priority")
+        roster = fleetctl.read_overlay(self.overlay)
+        overview = fleetctl.fleet_overview(roster, runtime, self.state)
+        self.assertIn("codex | priority |", fleetctl.render_brief(overview))
+        self.assertIn("PRIORITY (this plan first; model fits the job)",
+                      fleetctl.render_brief(overview, verbose=True))
+        glance = fleetctl.glance_payload(self.overlay, roster, overview, None, prefs={})
+        self.assertIn({"id": "priority", "label": "Priority"}, glance["spend_levels"])
+        self.assertEqual(next(row for row in glance["subscriptions"] if row["id"] == "codex")["level"], "priority")
+
     def test_unknown_pool_or_level_changes_nothing(self):
         headers = {"Cookie": self.cookie(), "Origin": self.origin()}
         for pool, level in (("nope", "low"), ("claude", "turbo"), ("", "")):
@@ -274,7 +289,7 @@ class ConsoleRenderTests(unittest.TestCase):
             page = console.render_page(fleetctl.fleet_overview(roster, runtime, Path(d)), "tok")
         self.assertIn("41%", page)
         self.assertIn("weekly", page)
-        self.assertIn('class="lv at-4 is-forced"', page)
+        self.assertIn('class="lv at-5 is-forced"', page)
 
     def test_every_dynamic_string_is_escaped(self):
         roster = base_overlay()

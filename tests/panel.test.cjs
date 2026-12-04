@@ -92,6 +92,15 @@ function build(documentData, preferences) {
 const render = (context, tab, order, mode) =>
   vm.runInContext(`window.renderPanel("B", ${JSON.stringify(tab)}, "light", { order: ${order ? JSON.stringify(order) : "null"}, mode: ${JSON.stringify(mode || "used")} })`, context);
 
+test("the panel displays the active spend policy and reads its choices from glance", () => {
+  const context = build(glance({
+    subscriptions: [{ id: "codex", level: "priority", pools: ["codex"] }],
+    spend_levels: [{ id: "high", label: "High" }, { id: "priority", label: "Priority" }, { id: "forced", label: "Max" }],
+  }));
+  assert.equal(Array.from(context.window.VM.spendLevels, (level) => level.id).join(","), "high,priority,forced");
+  assert.match(render(context, "codex"), /data-subscription="codex" data-level="priority"><span>Priority<\/span>/);
+});
+
 test("the plan label is the overlay plan's name without the vendor word the header already says", () => {
   const context = build();
   const vmModel = context.window.VM;

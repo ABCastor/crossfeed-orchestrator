@@ -80,7 +80,7 @@ def at_level(runtime, pool, level):
 
 
 class SpendLevelTests(unittest.TestCase):
-    """Off · Low · Normal · High · Forced, one per pool, and what the router does with each."""
+    """Off · Low · Normal · High · Priority · Max, one per pool, and what the router does with each."""
 
     def test_normal_is_todays_behaviour(self):
         for used in (14, 60, 80, 95):
@@ -174,6 +174,10 @@ class LevelCompatibilityTests(unittest.TestCase):
     def test_stored_values_read_as_levels(self):
         self.assertEqual(fleetctl.pool_level({"switches": {"codex": "on"}}, "codex"), "forced")
         self.assertEqual(fleetctl.pool_level({"switches": {"codex": "off"}}, "codex"), "off")
+        for stored, level in (("normal", "normal"), ("low", "low"), ("high", "high"),
+                              ("priority", "priority"), ("forced", "forced")):
+            with self.subTest(stored=stored):
+                self.assertEqual(fleetctl.pool_level({"switches": {"codex": stored}}, "codex"), level)
         self.assertEqual(fleetctl.pool_level({"switches": {}}, "codex"), "normal")
         self.assertEqual(fleetctl.pool_level({}, "codex"), "normal")
         self.assertEqual(fleetctl.pool_level({"switches": []}, "codex"), "normal")  # malformed file
@@ -181,7 +185,7 @@ class LevelCompatibilityTests(unittest.TestCase):
 
     def test_levels_are_stored_in_the_legacy_vocabulary(self):
         runtime = {}
-        for level, stored in (("forced", "on"), ("off", "off"), ("low", "low"), ("high", "high")):
+        for level, stored in (("forced", "on"), ("off", "off"), ("low", "low"), ("high", "high"), ("priority", "priority")):
             fleetctl.set_pool_level(runtime, "codex", level)
             self.assertEqual(runtime["switches"]["codex"], stored)
         fleetctl.set_pool_level(runtime, "codex", "normal")

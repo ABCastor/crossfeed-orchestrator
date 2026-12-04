@@ -72,7 +72,8 @@ Each plan has a spend level, and every model has a switch. Agents read both befo
 | `low` | cheapest capable model first, one call at a time |
 | `normal` | spends by the quota bands (the default) |
 | `high` | strong models freely until the plan is critical |
-| `forced` | uses it even when the reading looks low; the vendor's own quota error still stops it |
+| `priority` | tries this plan first when it fits the job, chooses the model normally, and follows quota like High |
+| `forced` (Max) | tries this plan first when it fits, always uses its smartest model and ignores quota estimates, but not provider refusals |
 
 ```bash
 crossfeed level codex low

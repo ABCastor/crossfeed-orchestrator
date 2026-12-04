@@ -34,7 +34,8 @@ When the lead's observed quota is CONSERVE, CRITICAL or EXHAUSTED, or its spend 
 | low | Cheapest capable routes, one slot across the pool; one-shot quality is still one slot |
 | normal | Ordinary quota-aware routing |
 | high | No step-down at CONSERVE and no frontier clamp until CRITICAL; never above a lane's declared max_parallel |
-| forced | Gauge override only, never an open quota-error circuit or a paid cap |
+| priority | Put this plan first when its route fits (within 10 success points of the best); choose the model normally and follow quota like High |
+| forced (Max) | Put this plan first with the same fit margin; always use its smartest model, ignoring quota estimates but not provider refusals or paid caps |
 
 Claude, Codex and Copilot wrappers enforce off and low themselves: at low each run takes the pool's one slot (`pool-slot`), and a second run waits `FLEET_POOL_WAIT_S` (default 900 s) and then exits 5; for them high is advice only.
 

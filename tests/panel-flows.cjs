@@ -637,12 +637,17 @@ function startServer(work) {
     const posted = [];
     await page.route("**/level", (route) => { posted.push(route.request().postData()); route.fulfill({ status: 200, contentType: "application/json", body: "{}" }); });
     await page.click('.blk[data-block="policy"] [data-act="policy"]');
-    assert.equal(await page.locator(".policymenu button").count(), 5);
-    await page.click('.policymenu button:has-text("High")');
+    const labels = await page.locator(".policymenu button").allTextContents();
+    assert.deepEqual(labels.map((label) => label.replace(/^✓ /, "")), ["Off", "Low", "Normal", "High", "Priority", "Max"]);
+    const policyMenu = await page.locator(".policymenu").boundingBox();
+    const panel = await page.locator(".panel").boundingBox();
+    assert.ok(policyMenu.y + policyMenu.height <= panel.y + panel.height, "all six choices fit inside the panel");
+    await shot(page, "priority-policy", "light");
+    await page.click('.policymenu button:has-text("Priority")');
     await page.waitForTimeout(400);
     assert.equal(posted.length, 1);
     const body = new URLSearchParams(posted[0]);
-    assert.deepEqual([body.get("pool"), body.get("level")], ["claude", "high"]);
+    assert.deepEqual([body.get("pool"), body.get("level")], ["claude", "priority"]);
     // tile order: move one in Settings, then the tile menu's Reset order brings the default back
     await page.click('[data-act="settings"]'); await page.click('[data-page="tiles"]'); await page.click('[data-settings-tab="claude"]');
     await page.click('[data-move="down"][data-id="limits"]');

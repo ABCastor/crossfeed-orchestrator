@@ -113,7 +113,8 @@ Each quota pool has one setting for how much of that plan to spend:
 | `low` | cheapest capable lane first, one call at a time across the pool; a big model only through `route --one-shot` |
 | `normal` | the quota bands decide (the default) |
 | `high` | strong models freely: no step-down until the pool is critical |
-| `forced` | used even when the quota looks low; the provider's own quota error and a paid pool's daily cap still bind |
+| `priority` | puts this plan first when its route is within 10 success points of the best; chooses the model normally and follows quota like High |
+| `forced` (Max) | puts this plan first with the same margin, always uses its smartest model, and ignores quota estimates; provider refusals and paid caps still bind |
 
 ```bash
 python3 scripts/fleetctl.py level opencode-go low

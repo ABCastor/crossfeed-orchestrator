@@ -1,10 +1,18 @@
 import Foundation
 
-public enum SpendLevel: String, CaseIterable, Hashable {
-    case off, low, normal, high, forced
+public enum SpendLevel: String, CaseIterable, Hashable, Codable {
+    case off, low, normal, high, priority, forced
 
     public var label: String {
         self == .forced ? "Max" : rawValue.capitalized
+    }
+
+    public var planPreference: String? {
+        switch self {
+        case .priority: return "Plan first · model fits the job"
+        case .forced: return "Plan first · smartest model every time"
+        default: return nil
+        }
     }
 }
 

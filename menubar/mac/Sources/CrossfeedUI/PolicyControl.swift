@@ -1,7 +1,7 @@
 import CrossfeedCore
 import SwiftUI
 
-/// Five click stops on the console's rail: completed dots, paper-ringed knob, hollow future stops.
+/// The click stops on the console's rail: completed dots, paper-ringed knob, hollow future stops.
 struct PolicyControl: View {
     let policy: PolicyModel
     @ObservedObject var state: MenuState
@@ -35,9 +35,9 @@ struct PolicyControl: View {
                 if selected == nil {
                     Spacer()
                     Text("Mixed").font(CF.face(11.5, .medium)).foregroundStyle(CF.quiet)
-                } else if selected == .forced {
+                } else if let meaning = selected?.planPreference {
                     Spacer()
-                    Text("Ignores quota estimates").font(CF.face(10.5)).foregroundStyle(CF.quiet)
+                    Text(meaning).font(CF.face(10.5)).foregroundStyle(CF.quiet)
                 }
             }
             HStack(spacing: 0) {
@@ -95,7 +95,7 @@ struct PolicyControl: View {
             if inside { hovered = level } else if hovered == level { hovered = nil }
         }
         .disabled(!state.canEditPolicy || state.edits.pending != nil)
-        .help(level == .forced ? "Max ignores quota estimates" : level.label)
+        .help(level == .forced ? "Max ignores quota estimates" : level.planPreference ?? level.label)
         .accessibilityLabel(level.label)
         .accessibilityAddTraits(active ? .isSelected : [])
     }

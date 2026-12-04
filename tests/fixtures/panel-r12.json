@@ -784,6 +784,14 @@
    ]
   }
  ],
+ "spend_levels": [
+  {"id": "off", "label": "Off"},
+  {"id": "low", "label": "Low"},
+  {"id": "normal", "label": "Normal"},
+  {"id": "high", "label": "High"},
+  {"id": "priority", "label": "Priority"},
+  {"id": "forced", "label": "Max"}
+ ],
  "subscriptions": [
   {
    "id": "claude",

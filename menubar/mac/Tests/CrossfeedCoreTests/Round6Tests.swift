@@ -41,9 +41,9 @@ final class Round6Tests: XCTestCase {
         XCTAssertNil(ConsolePage.signedURL(from: "unrelated: " + line))
     }
 
-    func testFiveStopsAndMixedSubscriptionOnlyMovesOnConfirmedWrite() throws {
-        XCTAssertEqual(SpendLevel.allCases.map(\.rawValue), ["off", "low", "normal", "high", "forced"])
-        XCTAssertEqual(SpendLevel.allCases.map(\.label), ["Off", "Low", "Normal", "High", "Max"])
+    func testSixStopsAndMixedSubscriptionOnlyMovesOnConfirmedWrite() throws {
+        XCTAssertEqual(SpendLevel.allCases.map(\.rawValue), ["off", "low", "normal", "high", "priority", "forced"])
+        XCTAssertEqual(SpendLevel.allCases.map(\.label), ["Off", "Low", "Normal", "High", "Priority", "Max"])
         let reading = #"{"schema":1,"subscriptions":[{"id":"antigravity","level":"mixed","set_by":"agent","set_at":"2026-11-25T10:55:57Z"}],"pools":[{"pool":"antigravity-gemini","subscription":"antigravity","level":"high","set_by":"agent","set_at":"2026-11-25T10:55:57Z"},{"pool":"antigravity-argon","subscription":"antigravity","level":"normal"},{"pool":"antigravity-3p","subscription":"antigravity","level":"low"},{"pool":"claude","level":"low"}]}"#
         var glance = try Glance.decode(Data(reading.utf8))
         var menu = PolicyEdits()
@@ -63,6 +63,19 @@ final class Round6Tests: XCTestCase {
         XCTAssertNil(glance.subscriptions.first?.levelControl)
         XCTAssertNil(glance.pools.first?.levelControl)
         XCTAssertEqual(menu.notices["antigravity"], "Saved · reload for attribution")
+    }
+
+    func testPriorityDecodesFromGlanceAndEncodesToItsStoredValue() throws {
+        let reading = #"{"schema":1,"subscriptions":[{"id":"codex","level":"priority"}],"pools":[{"pool":"codex","subscription":"codex","level":"priority"}]}"#
+        var glance = try Glance.decode(Data(reading.utf8))
+        let raw = try XCTUnwrap(glance.policyLevel(for: "codex"))
+        XCTAssertEqual(PolicyModel(id: "codex", rawLevel: raw, attribution: nil)?.level, .priority)
+        let encoded = try JSONEncoder().encode(SpendLevel.priority)
+        XCTAssertEqual(String(decoding: encoded, as: UTF8.self), #""priority""#)
+        XCTAssertEqual(try JSONDecoder().decode(SpendLevel.self, from: encoded), .priority)
+        glance.applyConfirmed(PolicyChange(pool: "codex", level: .priority))
+        XCTAssertEqual(glance.pools.first?.level, "priority")
+        XCTAssertEqual(glance.subscriptions.first?.level, "priority")
     }
 
     func testProviderExtrasUseOnlyPresentValuesAndKeepActualZero() throws {

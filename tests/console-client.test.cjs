@@ -102,7 +102,7 @@ class El {
 const h = (tag, attrs, ...children) => new El(tag, attrs || {}, children);
 
 function page() {
-  const stops = ['off', 'low', 'normal', 'high', 'forced'].map(level => h('button', {
+  const stops = ['off', 'low', 'normal', 'high', 'priority', 'forced'].map(level => h('button', {
     type: 'submit', name: 'level', value: level, class: `stop ${level}${level === 'normal' ? ' on' : ''}`,
     role: 'radio', 'aria-checked': String(level === 'normal'), title: `means ${level}`}));
   const words = (tag, cls, text) => { const el = h(tag, {class: cls}); el.textContent = text; return el; };
@@ -541,7 +541,7 @@ test('a level click moves the slider at once', async () => {
   assert.equal(f.document.getElementById('pool-codex').className, 'pool lvl-high');
   assert.equal(f.document.querySelector('.lv').className, 'lv at-3 is-high');
   assert.equal(f.document.querySelector('.means').textContent, 'means high');
-  assert.deepEqual(f.stops.map(stop => stop.tabIndex), [-1, -1, -1, 0, -1]);   // one stop in the tab order
+  assert.deepEqual(f.stops.map(stop => stop.tabIndex), [-1, -1, -1, 0, -1, -1]);   // one stop in the tab order
   await flush();
   assert.equal(f.requests[0].options.body.get('level'), 'high');
 });
@@ -583,21 +583,23 @@ test('wallet policy saves in place and recolors only from confirmed attribution'
 
   f.api.update(saved('forced', 'agent', 'Set by an agent · today 11:43'));
   assert.equal(slider.dataset.levelActor, 'agent');
-  assert.equal(f.stops[4].getAttribute('aria-checked'), 'true');
+  assert.equal(f.stops[5].getAttribute('aria-checked'), 'true');
   assert.equal(text.textContent, 'Set by an agent · today 11:43');
 });
 
 test('the slider is one radio group: the arrow keys move it and save', async () => {
   const f = start();
-  assert.deepEqual(f.stops.map(stop => stop.tabIndex), [-1, -1, 0, -1, -1]);
+  assert.deepEqual(f.stops.map(stop => stop.tabIndex), [-1, -1, 0, -1, -1, -1]);
   const form = f.document.querySelector('.lv');
   form.dispatch('keydown', {key: 'ArrowLeft'});
   assert.equal(f.document.querySelector('.lv').className, 'lv at-1 is-low');
   assert.equal(f.document.activeElement, f.stops[1]);
   form.dispatch('keydown', {key: 'End'});
-  assert.equal(f.document.querySelector('.lv').className, 'lv at-4 is-forced');
+  assert.equal(f.document.querySelector('.lv').className, 'lv at-5 is-forced');
+  form.dispatch('keydown', {key: 'ArrowLeft'});
+  assert.equal(f.document.querySelector('.lv').className, 'lv at-4 is-priority');
   form.dispatch('keydown', {key: 'Tab'});                            // any other key is left alone
-  assert.equal(f.document.querySelector('.lv').className, 'lv at-4 is-forced');
+  assert.equal(f.document.querySelector('.lv').className, 'lv at-4 is-priority');
   await flush();
   assert.equal(f.requests[0].options.body.get('level'), 'low');
 });

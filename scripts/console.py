@@ -82,8 +82,8 @@ except ImportError:
     from scripts import plugins as plugin_tiles
 
 PRODUCT_NAME = fleetctl.PRODUCT_NAME
-LEVEL_WORDS = {"off": "Off", "low": "Low", "normal": "Normal", "high": "High", "forced": "Max"}
-LEVELS = tuple(LEVEL_WORDS)
+LEVEL_WORDS = fleetctl.LEVEL_LABELS
+LEVELS = fleetctl.LEVELS
 STATIC_TYPES = {".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".js": "text/javascript; charset=utf-8"}
 # The page is never stored; its assets are. The stylesheet and script are asked for by a content
 # hash (?v=...), so a year is safe; the fonts never change under one name. Sending no-store with
@@ -937,7 +937,7 @@ LEVEL_PLAIN = {
     "low": "Used sparingly: one task at a time, cheapest model first, the big model only for a single answer.",
     "normal": "Used as its limits allow: freely while there is room, less as they run low.",
     "high": "Used freely: strong models and several tasks at once, until its limits are nearly spent.",
-    "forced": "Uses this provider despite quota estimates. Local budgets and actual refusals still apply.",
+    "priority": "Tries this plan first when it fits the job, picks the model normally, and follows quota like High.",
 }
 
 
@@ -968,7 +968,8 @@ def _level_meaning(level: str) -> str:
 
 WALLET_LEVEL_MEANING = {"off": "Routing skips this plan.", "low": "Conserve allowance.",
                         "normal": "Follow quota estimates.", "high": "Use allowance more freely.",
-                        "forced": "Ignores quota estimates. Actual caps and refusals still apply.",
+                        "priority": "This plan first when it fits; the model fits the job. Quota works like High.",
+                        "forced": "This plan first; smartest model every time. Ignores quota estimates, not actual caps or refusals.",
                         "mixed": "The allowances have different settings. Choose a stop to set them together."}
 
 

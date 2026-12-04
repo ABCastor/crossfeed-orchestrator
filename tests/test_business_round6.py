@@ -49,11 +49,20 @@ class Round6PolicyTests(unittest.TestCase):
 
     # BR-SELECT-007
     def test_max_is_the_label_for_forced_not_a_level(self):
-        self.assertEqual(fleetctl.LEVELS, ('off', 'low', 'normal', 'high', 'forced'))
+        self.assertEqual(fleetctl.LEVELS, ('off', 'low', 'normal', 'high', 'priority', 'forced'))
         self.assertEqual(fleetctl.LEVEL_LABELS['forced'], 'Max')
         self.assertIn('ignores quota estimates', fleetctl.LEVEL_MEANING['forced'])
         self.assertNotEqual(self.fleet('level', 'codex', 'max').returncode, 0)
         self.assertEqual(self.fleet('level', 'codex', 'forced').stdout.strip(), 'forced')
+
+    # BR-SELECT-016
+    def test_priority_cli_round_trip_and_legacy_switch_display(self):
+        changed = self.fleet('level', 'codex', 'priority')
+        self.assertEqual((changed.returncode, changed.stdout.strip()), (0, 'priority'), changed.stderr)
+        self.assertEqual(self.fleet('level', 'codex').stdout.strip(), 'priority')
+        self.assertEqual(self.fleet('switch', 'codex').stdout.strip(), 'auto')
+        runtime = fleetctl.load_json(self.state / 'runtime.json')
+        self.assertEqual(runtime['switches']['codex'], 'priority')
 
     # BR-SWITCH-002
     def test_subscription_dial_is_atomic_audited_and_independent(self):

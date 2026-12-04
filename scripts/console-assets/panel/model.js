@@ -92,10 +92,15 @@ window.buildModel = function (glance, preferences) {
     return { level: i.level === "major" || i.level === "critical" ? "Major outage" : "Minor issue",
              severe: i.level === "major" || i.level === "critical", text: i.text, url: p.status_url };
   }
-  const LEVEL = { off: "Off", low: "Low", normal: "Normal", high: "High", max: "Max", forced: "Max" };
+  const spendLevels = G.spend_levels || [
+    { id: "off", label: "Off" }, { id: "low", label: "Low" }, { id: "normal", label: "Normal" },
+    { id: "high", label: "High" }, { id: "forced", label: "Max" },
+  ];
   const policy = (sub) => {
     const s = (G.subscriptions || []).find((x) => x.id === sub);
-    return s ? { id: s.id, level: LEVEL[s.level] || s.level, raw: s.level === "max" ? "forced" : s.level } : null;
+    if (!s) return null;
+    const raw = s.level === "max" ? "forced" : s.level;
+    return { id: s.id, level: spendLevels.find((level) => level.id === raw)?.label || raw, raw };
   };
   const tokenBlock = (p) => {
     const t = p.tokens;
@@ -532,6 +537,7 @@ window.buildModel = function (glance, preferences) {
   }
 
   window.VM = {
+    spendLevels,
     now: NOW, tabs, overview, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && ["auto_reset", "pi_reader"].includes(n.kind) && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds,
     pluginTiles, prefs: P, hiddenTabs, seriesLength, incidents, allSeries, sparkFor, tileOptions, dollars, isApi, barTitle,
     // Every tab id the panel can open: Overview, the strip, the More list and what is in it, and Other (inside More).

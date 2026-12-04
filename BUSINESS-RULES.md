@@ -444,6 +444,13 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - implemented-by: `scripts/selector.py:select_option` (`max_preference`, `MAX_FIT_MARGIN`).
 - tested-by: `tests/test_business_max_first.py:MaxFirstRoutingTests` (Max takes a job Normal gives to a cheaper plan; control: a clearly worse Max route gets no preference; Chat keeps its text jobs; an exact request is never overridden).
 
+## BR-SELECT-016 — Priority puts the plan first, not its smartest model [OPERATOR-DIRECTED 2026-12-04]
+
+- RULE: `priority` is between High and Max. A Priority route gets the same 10-point plan preference and exceptions as BR-SELECT-015, competing with fitting Max routes on expected cost. It keeps normal model choice among fitting routes and fits thinking effort to job difficulty (BR-SELECT-011); only Max forces the smartest model (BR-SELECT-012). Priority follows High for quota bands and parallelism: no step-down before CRITICAL and no bypass of quota estimates or provider refusals.
+- Authority: Operator, 4 Dec: "You don't need to use Astra for every single job using GPT, we still want to keep some form of efficiency. That looks like a little bit too much... maybe we need another setting between high and max. Because yeah, on max actually kind of makes sense to always use Astra."
+- implemented-by: `scripts/selector.py:select_option` (`priority_preference`, `MAX_FIT_MARGIN`) · `scripts/fleetctl.py:level_band`, `effective_cap`.
+- tested-by: `tests/test_business_priority.py:PriorityRoutingTests` (plan preference and margin control, cheaper model versus Max, exact/irreversible/Chat exceptions, High quota behavior and provider refusals).
+
 ## BR-STUDIO-001 — Explicit read-only Studio browser questions [DECIDED 2026-12-01]
 - RULE: The operator may explicitly choose the Google AI Studio browser for a public repository question or for explicitly named, reviewed committed source/document blobs authorized for that account. Local mode requires an exact saved model setting and cannot see the original workspace. There is no automatic routing, paid or alternate-method fallback, or write tool. Its allowance is unknown; a Studio model setting is not an Antigravity lane identity.
 - Authority: operator approval for scoped local/private repository work; BR-DATA-001 governs unverified lanes.

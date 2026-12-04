@@ -45,7 +45,7 @@ crossfeed dispatch --role review --mode read-only \
 
 A *lane* is a model on a particular tool. Its funding is included access, verified-free, metered or unknown; an API key doesn't tell you which. Crossfeed selects a lane and thinking level, then runs its wrapper under a lease and watchdog. Each run records the selected model; provider identity is confirmed only when the provider supplies it. The brief and receipts separate incremental cash and reserved/settled dollars from pressure on a quota window.
 
-The console has five spend levels: **off**, **low**, **normal**, **high** and **ignore estimates** (`forced` in the CLI). Model switches restrict which choices are available. Known exhaustion, provider refusals and configured paid caps remain hard gates, even when estimates are ignored. Missing quota measurements stay unknown. See [quota sources](QUOTA-REFRESH.md).
+The console has six spend levels: **Off**, **Low**, **Normal**, **High**, **Priority**, and **Max** (`forced` in the CLI). Priority puts the plan first when it fits the job, chooses the model normally, and follows quota like High. Max also puts the plan first, but always uses its smartest model and ignores quota estimates. Model switches restrict which choices are available. Known exhaustion, provider refusals and configured paid caps remain hard gates, even when estimates are ignored. Missing quota measurements stay unknown. See [quota sources](QUOTA-REFRESH.md).
 
 ![ChatGPT picker rows and thinking levels with switches and concurrent task capacity](model-switches.png)
 

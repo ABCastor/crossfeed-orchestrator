@@ -1584,16 +1584,21 @@ def select_option(roster: dict, runtime: dict, state_dir: Path, role: str, *,
             chat_preference = {"route": "crossfeed-chat", "margin": CHAT_FIT_MARGIN,
                                "best_p_success": round(best, 4), "chat_p_success": round(preferred[0]["p_success"], 4),
                                "latency": preferred[0]["chat_latency"]}
-    max_preference = None
+    max_preference = priority_preference = None
     if not preferred and target is None and stakes != "irreversible":
-        # BR-SELECT-015: Max means spend this plan. Its route wins any job it does nearly as well as the best.
+        # BR-SELECT-015, BR-SELECT-016
         best = max(o["p_success"] for o in scored)
-        at_max = [o for o in scored if fleet.pool_level(runtime, o["pool"]) == "forced"
-                  and o["p_success"] >= best - MAX_FIT_MARGIN]
-        if at_max:
-            preferred = sorted(at_max, key=lambda o: (o["expected_cost"] is None, o["expected_cost"] or 0, -o["p_success"]))
-            max_preference = {"route": "max-plan", "pool": preferred[0]["pool"], "margin": MAX_FIT_MARGIN,
-                              "best_p_success": round(best, 4), "max_p_success": round(preferred[0]["p_success"], 4)}
+        fit = [o for o in scored if fleet.pool_level(runtime, o["pool"]) in {"priority", "forced"}
+               and o["p_success"] >= best - MAX_FIT_MARGIN]
+        if fit:
+            preferred = sorted(fit, key=lambda o: (o["expected_cost"] is None, o["expected_cost"] or 0, -o["p_success"]))
+            winner = preferred[0]
+            evidence = {"pool": winner["pool"], "margin": MAX_FIT_MARGIN, "best_p_success": round(best, 4)}
+            success = round(winner["p_success"], 4)
+            if fleet.pool_level(runtime, winner["pool"]) == "forced":
+                max_preference = dict(evidence, route="max-plan", max_p_success=success)
+            else:
+                priority_preference = dict(evidence, route="priority-plan", priority_p_success=success)
     if preferred:
         ids = {id(o) for o in preferred}
         scored = preferred + [o for o in scored if id(o) not in ids]
@@ -1647,6 +1652,7 @@ def select_option(roster: dict, runtime: dict, state_dir: Path, role: str, *,
               "quota_fallback": "measured-pi-coding-relay" if relay is not None else None,
               "hard_reasoning_preference": hard_reasoning_preference, "chat_preference": chat_preference,
               "max_preference": max_preference,
+              "priority_preference": priority_preference,
               "lambdas": {pool: value["lambda"] for pool, value in prices.items()},
               "pool_prices": prices, "pool_cash": pool_cash, "role": role, "family": family, "stakes": stakes,
               "rejected": rejected, "allow": allow_list, "selection_file": str(receipt) if receipt else None,

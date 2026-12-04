@@ -82,16 +82,16 @@ h1{font:600 32px/1.12 var(--read);letter-spacing:-.012em;margin:17px 0 .55rem}  
 
 .pool.lvl-off h2{text-decoration:line-through;text-decoration-color:var(--ink);text-decoration-thickness:1px}
 
-/* the slider: five stops on one line. The filled part of the line is how much of the plan
+/* the slider: equal stops on one line. The filled part of the line is how much of the plan
    the agents may spend; the thumb is where it stands. Every stop is a button, so it works
    without scripts, from the keyboard, and on a phone. */
 .ctl{min-width:0}
-.lv{--level-color:var(--quiet);position:relative;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:0}
+.lv{--level-color:var(--quiet);position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin:0}
 .lv[data-level-actor="agent"]{--level-color:var(--machine)}
 .lv[data-level-actor="owner"]{--level-color:var(--human)}
-.lv .rail{position:absolute;left:10%;right:10%;top:10px;height:2px;border-radius:2px;background:var(--rule);pointer-events:none}
+.lv .rail{position:absolute;left:calc(100% / 12);right:calc(100% / 12);top:10px;height:2px;border-radius:2px;background:var(--rule);pointer-events:none}
 .lv .fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:2px;background:var(--level-color);transition:width 120ms var(--ease)}
-.lv.at-1 .fill{width:25%}.lv.at-2 .fill{width:50%}.lv.at-3 .fill{width:75%}.lv.at-4 .fill{width:100%}
+.lv.at-1 .fill{width:20%}.lv.at-2 .fill{width:40%}.lv.at-3 .fill{width:60%}.lv.at-4 .fill{width:80%}.lv.at-5 .fill{width:100%}
 .stop{position:relative;display:flex;flex-direction:column;align-items:center;gap:.55rem;border:0;background:none;margin:0;padding:0 0 .15rem;cursor:pointer;color:var(--quiet);font:500 14px/1 var(--face);letter-spacing:.03em}
 .stop i{display:block;width:10px;height:10px;margin:6px 0 5px;border-radius:50%;background:var(--paper);border:1.5px solid var(--rule-strong);transition:transform calc(var(--T) / 4) var(--ease),border-color calc(var(--T) / 4) var(--ease),background calc(var(--T) / 4) var(--ease)}
 .stop span{display:block;padding-top:1px}

@@ -154,8 +154,10 @@ class CopyAndSlider(unittest.TestCase):
     def test_the_slider_is_a_labelled_radio_group_in_plain_words(self):
         codex = section(page_of(codex_roster()), "codex")
         self.assertIn('role="radiogroup" aria-label="How much of Codex to use"', codex)
-        self.assertEqual(codex.count('role="radio"'), 5)
+        self.assertEqual(codex.count('role="radio"'), 6)
+        self.assertRegex(codex, r'aria-label="High".*aria-label="Priority".*aria-label="Max"')
         self.assertIn(console.LEVEL_PLAIN["normal"], codex)
+        self.assertIn(console.LEVEL_PLAIN["priority"], codex)
         self.assertNotIn("routing follows the quota gauges", codex)                        # the agents' words stay in the brief
         self.assertNotIn(" style=", codex)
 

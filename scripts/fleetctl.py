@@ -518,21 +518,23 @@ def _state_for_used(used_percent: int) -> str:
 #   low     cheapest capable lane first, one call at a time; the big model only as a one-shot
 #   normal  the measured behaviour: quota bands decide
 #   high    strong models freely: no step-down and no frontier clamp until the pool is CRITICAL
-#   forced  route there even when the quota looks low (the gauges are ignored)
+#   priority  plan first when it fits; models and quota still matter
+#   forced  plan first with its smartest model, even when the gauges look low
 #
 # Stored in runtime.json under `switches`, the key the three-way hand switch already used, so
 # existing files keep their meaning and an older reader keeps working: "off" stays "off",
-# "forced" is written as the old "on", "normal" is the absence of an entry, and the two new
-# values ("low", "high") read as "auto" to anything that predates them.
-LEVELS = ("off", "low", "normal", "high", "forced")
-LEVEL_LABELS = dict(zip(LEVELS, ("Off", "Low", "Normal", "High", "Max")))
+# "forced" is written as the old "on", "normal" is the absence of an entry, and any
+# unrecognized value (including "priority" on an older reader) defaults to Normal.
+LEVELS = ("off", "low", "normal", "high", "priority", "forced")
+LEVEL_LABELS = dict(zip(LEVELS, ("Off", "Low", "Normal", "High", "Priority", "Max")))
 # One line each, read by agents in `brief` and by people on the console page.
 LEVEL_MEANING = {
     "off": "never used",
     "low": "cheapest lane first, one call at a time, big model only as a one-shot",
     "normal": "routing follows the quota gauges",
     "high": "strong models freely, full parallel until the pool is critical",
-    "forced": "ignores quota estimates; obeys provider limits",
+    "priority": "this plan first; model fits the job; uses quota like High",
+    "forced": "this plan first; smartest model every time; ignores quota estimates, not provider limits",
 }
 # The same meanings, cut to what an agent needs in a line it reads on every plan.
 LEVEL_BRIEF = {
@@ -540,9 +542,10 @@ LEVEL_BRIEF = {
     "low": "cheapest lane, 1 at a time, big model one-shot only",
     "normal": "follow the quota gauges",
     "high": "strong models, full parallel until critical",
-    "forced": "ignores quota estimates",
+    "priority": "this plan first; model fits the job",
+    "forced": "this plan first; smartest model every time; ignores quota estimates",
 }
-_LEVEL_STORED = {"off": "off", "low": "low", "high": "high", "forced": "on"}
+_LEVEL_STORED = {"off": "off", "low": "low", "high": "high", "priority": "priority", "forced": "on"}
 _STORED_LEVEL = {**{value: key for key, value in _LEVEL_STORED.items()}, "forced": "forced"}
 _LEGACY_SWITCH_WORD = {"off": "off", "forced": "on"}
 
@@ -2134,6 +2137,7 @@ def task_band(pool_state: str, evidence: dict[str, Any] | None = None) -> str:
     return "critical"
 
 
+# BR-SELECT-016
 def effective_cap(
     lane: dict[str, Any],
     pool_state: str,
@@ -2147,9 +2151,9 @@ def effective_cap(
     lanes stay single-slot while the pool state is unproven or tight.
 
     `level` is the pool's spend level: `low` holds every lane of the pool to one
-    slot whatever the gauges say; `high` and `forced` keep the declared
-    `max_parallel` through CONSERVE (high still clamps a frontier lane at
-    CRITICAL, which is the "within quota" half of the promise). The declared
+    slot whatever the gauges say; `high`, `priority` and `forced` keep the declared
+    `max_parallel` through CONSERVE (`high` and `priority` still clamp a frontier
+    lane at CRITICAL). The declared
     `max_parallel` is never exceeded: it encodes what the provider tolerates.
     """
     cap = int(lane.get("max_parallel", 1))
@@ -2159,7 +2163,7 @@ def effective_cap(
     if policy == "off":
         return cap
     state = gating_state(pool_state, evidence, policy)
-    if level in {"high", "forced"}:
+    if level in {"high", "priority", "forced"}:
         if state == "CRITICAL" and lane.get("quality_tier") == "frontier":
             cap = min(cap, 1)
         return cap
@@ -2220,16 +2224,17 @@ def lane_cost_rank(lane: dict[str, Any]) -> float:
     return float(TIER_COST_RANK.get(str(lane.get("quality_tier")), 2))
 
 
+# BR-SELECT-016
 def level_band(level: str, band: str) -> str:
     """The routing band once the routing pool's own spend level is applied.
 
     low    at least `conserve`: step down to the cheaper lists even with quota to spare
-    high   never step down for CONSERVE, only for CRITICAL
+    high / priority: never step down for CONSERVE, only for CRITICAL
     forced / off / normal: unchanged (forced already reads ABUNDANT, off EXHAUSTED)
     """
     if level == "low" and band == "quality_first":
         return "conserve"
-    if level == "high" and band == "conserve":
+    if level in {"high", "priority"} and band == "conserve":
         return "quality_first"
     return band
 
@@ -6863,7 +6868,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     level = sub.add_parser(
         "level",
-        help="how much of a pool to spend: off | low | normal | high | forced (Max); accepts a pool or subscription; no value shows it, no pool lists all",
+        help="how much of a pool to spend: off | low | normal | high | priority | forced (Max); accepts a pool or subscription; no value shows it, no pool lists all",
     )
     level.add_argument("pool", nargs="?")
     level.add_argument("value", nargs="?", choices=LEVELS)
@@ -7614,6 +7619,7 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
         if activity["rows"] or "pi_observations" in activity:
             payload["route_usage"] = activity
     payload["subscriptions"] = overview.get("subscriptions", [])
+    payload["spend_levels"] = [{"id": level, "label": LEVEL_LABELS[level]} for level in LEVELS]
     # Enabled plugin tiles ride with the glance, cached per their own refresh_seconds. A broken plugin is
     # one error tile, never a failed reading.
     payload["plugins"] = plugin_tiles.glance(state_dir) if state_dir else []
