@@ -266,7 +266,8 @@ public struct Presenter {
         groups.map { group in
             // The strip's mini bar follows the main window, as the Overview card does: own pools, unscoped windows.
             let own = group.pools.filter { !$0.pool.hasSuffix("-3p") }
-            var bars = (own.isEmpty ? group.pools : own).flatMap { poolBars($0, unscopedOnly: true) }
+            let mainBars = (own.isEmpty ? group.pools : own).flatMap { poolBars($0, unscopedOnly: true) }
+            var bars = mainBars.isEmpty ? group.pools.flatMap { poolBars($0) } : mainBars   // only scoped windows (Copilot): those
             if bars.isEmpty, let pool = group.pools.first, Self.isAPI(pool), let spend = apiSpend(pool) {
                 bars = spend.tabBar.map { [$0] } ?? []
             }

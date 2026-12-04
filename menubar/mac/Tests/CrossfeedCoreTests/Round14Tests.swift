@@ -65,16 +65,28 @@ final class PaceWordTests: XCTestCase {
         XCTAssertEqual(card.line?.pace?.text, "19% surplus", "the tightest window is the weekly one")
         XCTAssertNil(card.line?.heldText)
         XCTAssertEqual(card.tickets, 1)
-        // The Fable window is the tightest now: its card says the word and the held reset.
+        // The Fable window is the tightest now, but it is scoped: the card keeps speaking for the main weekly window
+        // (owner's call, 4 Dec 2026: a secondary window must not take over the card; MainWindowTests covers the extra line).
         let fable = try claudeCard(try presenter(edit: editLimit("claude", "claude-weekly-scoped-fable") {
             $0["used_percent"] = 60
             var pace = $0["pace"] as! [String: Any]
             pace["status"] = "deficit"; pace["points"] = 10; pace["words"] = "10% in deficit"; pace["used_percent"] = 60.0
             $0["pace"] = pace
         }))
-        XCTAssertEqual(fable.line?.pace, PaceWord(text: "10% deficit", kind: .deficit))
-        XCTAssertEqual(fable.line?.heldText, "🎟️ 1 held")
-        XCTAssertNil(fable.line?.runsOut, "a held window never runs out")
+        XCTAssertEqual(fable.line?.pace?.text, "19% surplus")
+        XCTAssertEqual(fable.window, "Weekly")
+        XCTAssertNil(fable.also, "60% is not near the limit")
+        XCTAssertEqual(fable.tickets, 1)
+        // The Fable window's own row in the Claude tab still says the word and the held reset.
+        let row = try XCTUnwrap(try claudeLines(try presenter(edit: editLimit("claude", "claude-weekly-scoped-fable") {
+            $0["used_percent"] = 60
+            var pace = $0["pace"] as! [String: Any]
+            pace["status"] = "deficit"; pace["points"] = 10; pace["words"] = "10% in deficit"; pace["used_percent"] = 60.0
+            $0["pace"] = pace
+        })).last)
+        XCTAssertEqual(row.pace, PaceWord(text: "10% deficit", kind: .deficit))
+        XCTAssertEqual(row.heldText, "🎟️ 1 held")
+        XCTAssertNil(row.runsOut, "a held window never runs out")
     }
 
     func testAntigravityStillSaysItsDeficit() throws {
