@@ -424,7 +424,6 @@ body.overviewpage .panel{box-shadow:none}
 .upcoming li>span{display:flex;align-items:center;gap:5px}
 @media(min-width:761px){
   .upcoming ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));column-gap:12px}
-  .overviewpage .frame:has(.panel:not([data-tab=overview])){max-width:60rem}
   .overviewpage .panel .tabs .tl{font-size:12px}
 }
 .overviewpage .frame{width:100%;margin:0 auto}
@@ -436,8 +435,8 @@ body.overviewpage .panel{box-shadow:none}
 }
 @media(min-width:1001px){
   body.overviewpage{--gut:max(24px,calc((100vw - 83rem)/2))}
-  .overviewpage .panel[data-tab=overview] .blk[data-block=tokens] .tokline{flex-direction:column;align-items:stretch;gap:12px}
-  .overviewpage .panel[data-tab=overview] .spark{width:100%;height:64px}
+  .overviewpage .panel .blk[data-block=tokens] .tokline{flex-direction:column;align-items:stretch;gap:12px}
+  .overviewpage .panel .spark{width:100%;height:64px}
   .overviewpage .panel[data-tab=overview] .blk[data-block=links] .lift{padding-block:5px}
 }
 .overviewpage #host{padding-top:16px}
