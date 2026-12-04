@@ -123,7 +123,8 @@ class FamilyHeaderTests(unittest.TestCase):
     def test_the_olive_knot_follows_the_selected_tab_on_the_line(self):
         # The olive dot rides the line directly under the current tab and follows it; terracotta runs from the
         # column's left edge to that tab's centre, teal after. The anchor fallbacks keep equal halves without it.
-        self.assertIn("--between:#667D2F", CSS)
+        # CrossfeedUI.Theme.betweenNS: the same olive knot, lifted on the dark panel ground.
+        self.assertIn("--between:light-dark(#667D2F,#8FA84F)", CSS)
         knot = rule(V28, ".mast .here")
         self.assertEqual(knot["background"], "var(--between)")
         self.assertEqual((knot["width"], knot["height"], knot["border-radius"]), ("8px", "8px", "50%"))
