@@ -68,7 +68,6 @@
   } else return;
   document.documentElement.classList.add('tile-page');
   const heading = el('div', 'board-heading');
-  heading.append(el('span','tile-label','Crossfeed / workspace'));
   if (title === 'Providers') heading.append(el('h1','','Provider board'));
   const edit = btn('Arrange tiles', 'board-arrange', 'Arrange tiles');
   toolbar.prepend(heading); toolbar.append(edit);

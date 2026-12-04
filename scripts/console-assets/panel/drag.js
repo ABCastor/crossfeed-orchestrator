@@ -36,19 +36,35 @@
     let order = [...box.querySelectorAll(".blk")].map((b) => b.dataset.block);
     const els = {}; for (const b of box.querySelectorAll(".blk")) els[b.dataset.block] = b;
     const W = dir === "B" ? box.clientWidth : panel.clientWidth, GAP = dir === "B" ? 6 : 0, HALF = (W - GAP) / 2;
-    const half = (id) => els[id].classList.contains("half");
-    let H = {}, HH = {};
+    // On the expanded dashboard pair regular tiles too. Keep grouped provider cards
+    // and the More list on a full row; the drag preview uses this same geometry.
+    const expanded = W >= 680 && document.body.classList.contains("overviewpage");
+    const overviewBoard = expanded && box.dataset.scope === "overview";
+    const third = (id) => overviewBoard && W >= 1000 && ["subscriptions", "tokens", "status"].includes(id);
+    const THIRD = (W - 2 * GAP) / 3;
+    const half = (id) => els[id].classList.contains("half") ||
+      (expanded && !(overviewBoard && id === "links") && !["providers", "alert", "morelist", "other"].includes(id));
+    let H = {}, HH = {}, HT = {};
     function measure() {
       box.classList.remove("laid");
-      for (const id in els) { const e = els[id]; e.style.transform = ""; e.style.height = ""; e.style.width = W + "px"; e.classList.add("spans"); H[id] = e.offsetHeight; e.classList.remove("spans"); if (half(id)) { e.style.width = HALF + "px"; HH[id] = e.offsetHeight; } }
+      for (const id in els) {
+        const e = els[id]; e.style.transform = ""; e.style.height = "";
+        e.style.width = W + "px"; e.classList.add("spans"); H[id] = e.offsetHeight; e.classList.remove("spans");
+        if (half(id)) { e.style.width = HALF + "px"; HH[id] = e.offsetHeight; }
+        if (third(id)) { e.style.width = THIRD + "px"; HT[id] = e.offsetHeight; }
+      }
       box.classList.add("laid");
     }
     // view: an order -> where every section sits. B+ pairs two adjacent halves; a half alone spans the row.
     function view(ord) {
       const out = {}; let y = 0;
       for (let i = 0; i < ord.length; i++) {
-        const a = ord[i], b = ord[i + 1];
-        if (dir === "B" && half(a) && b && half(b)) {
+        const a = ord[i], b = ord[i + 1], c = ord[i + 2];
+        if (third(a) && third(b) && third(c)) {
+          const h = Math.max(HT[a], HT[b], HT[c]);
+          [a, b, c].forEach((id, col) => { out[id] = { x: col * (THIRD + GAP), y, w: THIRD, h }; });
+          y += h + GAP; i += 2;
+        } else if (dir === "B" && half(a) && b && half(b)) {
           const h = Math.max(HH[a], HH[b]);
           out[a] = { x: 0, y, w: HALF, h }; out[b] = { x: HALF + GAP, y, w: HALF, h }; y += h + GAP; i++;
         } else { out[a] = { x: 0, y, w: W, h: H[a] }; y += H[a] + GAP; }

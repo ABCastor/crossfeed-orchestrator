@@ -548,9 +548,6 @@ REFRESH = ('<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18
 COPY = ('<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><g class="i-copy"><rect x="8.6" y="8.6" width="10.4" '
         'height="10.4" rx="2.2"/><path d="M15.4 8.6V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v6.4a2 2 0 0 0 2 2h1.6"/></g>'
         '<path class="i-done" d="m6 12.4 4 4 8-8.6"/></svg>')
-# The three typefaces the first screen is set in: asked for with the page, not after the CSS.
-PRELOAD_FONTS = ("commissioner.woff2", "literata.woff2", "crossfeedreadserif.woff2")
-
 # "Crossfeed" is the name, "Orchestrator" what it is: two spans, set in two voices (weight and colour).
 _BN, _, _BD = PRODUCT_NAME.partition(" ")
 BRAND_WORDS = f'<span class="bn">{html.escape(_BN)}</span> <span class="bd">{html.escape(_BD)}</span>'
@@ -596,8 +593,6 @@ def _masthead(settings: bool = False, settings_content: str = "", benchmarks: bo
 def shell(title: str, body: str, front: bool = False, settings: bool = False, settings_content: str = "",
           benchmarks: bool = False, dashboard: bool = False, usage: bool = False) -> str:
     """A page. `front` is the console's front page, where the name starts as large as its row allows."""
-    fonts = "".join(f'<link rel="preload" href="/static/fonts/{font}" as="font" type="font/woff2" crossorigin>'
-                    for font in PRELOAD_FONTS)
     front_class = ' class="dashboard"' if dashboard else ' class="front"' if front else ''
     # Resolve a bare phone visit before painting the (much larger) Providers board.
     entry = (f'<script src="/static/entry.js?v={_asset_version("entry.js")}"></script>'
@@ -611,7 +606,7 @@ def shell(title: str, body: str, front: bool = False, settings: bool = False, se
         f'<!doctype html><html lang="en"{front_class}><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         '<meta name="color-scheme" content="light dark">'
-        f"<title>{html.escape(title)} · {html.escape(PRODUCT_NAME)}</title>{entry}{fonts}"
+        f"<title>{html.escape(title)} · {html.escape(PRODUCT_NAME)}</title>{entry}"
         f'<link rel="icon" type="image/svg+xml" href="{TAB_ICON}">'  # inline: no favicon.ico request
         f'<link rel="stylesheet" href="/static/console.css?v={_asset_version("console.css")}">'
         f'{board_assets}<script src="/static/console.js?v={_asset_version("console.js")}" defer></script>'
@@ -2792,7 +2787,8 @@ def render_benchmarks(cards: dict[str, Any], form_token='', links=None, direct_s
 
 
 def message_page(title: str, text: str) -> str:
-    return shell(title, f"<h1>{html.escape(title)}</h1><p class=\"lede\">{html.escape(text)}</p>")
+    return shell(title, f'<section class="message-card"><h1>{html.escape(title)}</h1>'
+                 f'<p class="lede">{html.escape(text)}</p></section>')
 
 
 def render_panel_page(token: str, *, overview: bool = False) -> str:

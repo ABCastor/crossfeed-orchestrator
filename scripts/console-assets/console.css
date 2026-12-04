@@ -10,12 +10,12 @@
 @font-face{font-family:Hand;font-weight:500;src:url(fonts/randosans-500-sharpie.woff2) format('woff2');font-display:swap}
 
 :root{color-scheme:light dark;
-  --paper:light-dark(#FAF9F4,#141311);--ink:light-dark(#14130F,#E9E6DF);--quiet:light-dark(#4D493F,#BDB8B0);--tab:light-dark(#3B3731,#C2BDB4);
-  --human:#C4552A;--machine:light-dark(#006770,#00858F);--machine-text:light-dark(#006770,#48A2AA);--between:#667D2F;
-  --human-text:light-dark(color-mix(in srgb,#C4552A 78%,#14130F),color-mix(in srgb,#C4552A 72%,#E9E6DF));
-  --rule:light-dark(#DDD8CC,#37342E);--rule-strong:light-dark(#8C877C,#777268);--surface:light-dark(#F3F1E9,#1F1E1A);
-  --face:Face,"Commissioner",system-ui,sans-serif;--ui:var(--face);--read:Read,"Source Serif 4",Georgia,serif;
-  --word:Word,"Literata",Georgia,serif;--mono:Machine,"Martian Mono",ui-monospace,Menlo,monospace;--hand:Hand,"Bradley Hand",cursive;
+  --paper:light-dark(#EFEDE6,#131210);--tile:light-dark(#fff,#22211D);--ink:light-dark(#14130F,#ECE9E2);--quiet:light-dark(#5E594E,#B4AFA6);--tab:light-dark(#3B3731,#C2BDB4);
+  --human:light-dark(#C4552A,#D9693D);--machine:light-dark(#006770,#00858F);--machine-text:light-dark(#006770,#5DB3BA);--between:light-dark(#667D2F,#8FA84F);
+  --human-text:light-dark(#A2441F,#EC9672);
+  --rule:light-dark(#E2DDD2,#36332D);--rule-strong:light-dark(#8C877C,#777268);--surface:light-dark(#F3F1E9,#1F1E1A);
+  --face:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;--ui:var(--face);--read:var(--face);
+  --word:var(--face);--mono:var(--face);--hand:Hand,"Bradley Hand",cursive;
   --T:.9s;--ease:cubic-bezier(.45,0,.55,1)}
 *,*::before,*::after{box-sizing:border-box}
 html{background:var(--paper)}
@@ -483,26 +483,29 @@ h1{margin-top:calc(17px + var(--line-w))}
 /* On phones the same four section links sit above the home indicator. Equal tracks
    place the knot without relying on CSS anchor positioning in older Safari. */
 @media screen and (max-width:680px){
-  body:has(.mast){padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+  :root{--safe-bottom:env(safe-area-inset-bottom,0px);--corner:12px;
+    --dock-floor:clamp(0px,calc(var(--safe-bottom) * .45),24px);
+    --dock-left:max(var(--corner),env(safe-area-inset-left));--dock-right:max(var(--corner),env(safe-area-inset-right))}
+  body:has(.mast){padding-bottom:calc(64px + var(--dock-floor))}
   .mast .nav{position:fixed;z-index:30;inset:auto 0 0;display:grid;grid-template-columns:repeat(5,1fr);
-    gap:0;margin:0;padding:4px env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    background:var(--paper);border-top:2px solid var(--machine);isolation:isolate}
+    gap:0;margin:0;padding:2px var(--dock-right) var(--dock-floor) var(--dock-left);
+    background:linear-gradient(var(--machine),var(--machine)) var(--dock-left) 0/var(--rail) 2px no-repeat,var(--paper);border-top:2px solid transparent;background-origin:border-box;isolation:isolate}
   .mast .nav a{display:grid;place-items:center;min-height:44px;min-width:44px;margin:0;padding:0}
-  .mast .nav a,.mast .phone-settings{font-size:13px;letter-spacing:-.01em;white-space:nowrap}
-  .mast{--rail:calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right));--stop:.1}
+  .mast .nav a,.mast .phone-settings{font-size:clamp(10px,3vw,12px);letter-spacing:-.01em;white-space:nowrap}
+  .mast{--rail:calc(100vw - var(--dock-left) - var(--dock-right));--stop:.1}
   .mast:has(.nav a:nth-child(2)[aria-current]){--stop:.3}
   .mast:has(.nav a:nth-child(3)[aria-current]){--stop:.5}
   .mast:has(.nav a:nth-child(4)[aria-current]){--stop:.7}
   .mast:has(.phone-settings[aria-current]){--stop:.9}
-  .mast .here{position:fixed;z-index:32;top:auto;bottom:calc(45px + env(safe-area-inset-bottom));
-    left:calc(env(safe-area-inset-left) + var(--rail) * var(--stop) - 4px)}
-  .mast .nav::before{content:"";position:absolute;left:env(safe-area-inset-left);top:-2px;height:2px;
+  .mast .here{position:fixed;z-index:32;top:auto;bottom:calc(43px + var(--dock-floor));
+    left:calc(var(--dock-left) + var(--rail) * var(--stop) - 4px)}
+  .mast .nav::before{content:"";position:absolute;left:var(--dock-left);top:-2px;height:2px;
     background:var(--human);width:calc(var(--rail) * var(--stop))}
   .mast>.bar-tools{translate:none;transform:none}
   .mast .phone-settings{display:grid;place-items:center;position:fixed;z-index:31;
-    right:env(safe-area-inset-right);bottom:env(safe-area-inset-bottom);min-height:44px;
-    width:calc((100% - env(safe-area-inset-left) - env(safe-area-inset-right)) / 5);
-    font:400 13px/1 var(--face);color:var(--tab)}
+    right:var(--dock-right);bottom:var(--dock-floor);min-height:44px;
+    width:calc(var(--rail) / 5);
+    font:400 clamp(10px,3vw,12px)/1 var(--face);color:var(--tab)}
   .mast .phone-settings[aria-current]{color:var(--ink);font-weight:700;text-decoration:underline;text-decoration-color:var(--between);text-underline-offset:6px}
   .mast::before{display:none}
   .mast:has(>.here)::after{background-image:none}
@@ -966,7 +969,13 @@ details[open]:not(:is(.quota-explain,.efficient-effort)) > summary:not(:is(.pick
 .us-pace li.behind .us-track .f{fill:var(--human)}
 .us code{font:400 12.5px var(--mono)}
 
-.share-list{display:grid;gap:2.4rem}
+@media screen{
+  .us:has(.share-list) h1{font-size:18px}
+  .us .share-sheet{background:var(--tile);padding:12px;border-radius:8px}
+  .us .share-sheet .sc-title{font-size:16px}
+  .us .share-sheet p{font-size:13px}
+}
+.share-list{display:grid;gap:8px}
 .share-sheet{background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:1.5rem 1.6rem 1.4rem}
 .share-sheet p{margin:.5rem 0;font-size:15px;line-height:1.5}
 .share-sheet .sc-title{font:600 22px/1.2 var(--read);margin:0}
@@ -1092,6 +1101,13 @@ details[open]:not(:is(.quota-explain,.efficient-effort)) > summary:not(:is(.pick
 .plan-meta{margin-left:.8rem;color:var(--quiet);font-weight:400}
 .setting-row.plan-row,.setting-row summary{display:flex;flex-wrap:wrap;gap:.2rem 0;align-items:baseline}
 .setting-row.plan-row{padding:.7rem 0}
+/* The shared menu shell, including local sign-in and refusal documents. */
+body{font-variant-numeric:tabular-nums}
+.mast .compact-brand{font-family:var(--face);font-weight:600;letter-spacing:-.035em}
+.message-card{max-width:38rem;margin:24px 0;padding:16px;background:var(--tile);border:1px solid var(--rule);border-radius:8px}
+.message-card h1{font-size:16px;margin:0 0 6px}
+.message-card .lede{font:400 13px/1.5 var(--face);color:var(--quiet)}
+@media(min-width:1001px){:root{--nm:21px;--air:22px;--air-held:12px}}
 .us-head{gap:1rem}
 .us-action{display:inline-block;padding:.65rem 0}
 .us-head+.stamp,.us-head+.us-basis{margin-top:.5rem}

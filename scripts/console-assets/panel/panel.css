@@ -403,21 +403,36 @@ body.panelpage .grip { cursor: grab; }
 .overview-links a{display:flex;align-items:center;min-height:44px;font-size:13px;color:inherit}
 .overviewpage.light{color-scheme:light}
 .overviewpage.dark{color-scheme:dark}
-body.overviewpage{display:block;box-sizing:border-box;padding:0 var(--gut) 36px;background:var(--paper);color:var(--ink)}
+body.overviewpage{display:block;box-sizing:border-box;padding:0 var(--gut) 36px;background:light-dark(#EFEDE6,#131210);color:var(--ink)}
 .reading-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .reading-head .summary{min-width:0}
 .reading-head .notice{font-size:12px;margin-top:3px}
 .overviewpage .pagebar{display:none}
-.overviewpage .frame{width:min(390px,100%);margin:0 auto}
+body.overviewpage .panel{box-shadow:none}
+.overviewpage .frame{width:100%;margin:0 auto}
+@media(min-width:761px){
+  .overviewpage .panel .olist{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:6px;margin:0}
+  .overviewpage .panel .olist .ocard + .ocard{margin:0}
+  .overviewpage .sheet{max-width:42rem;margin-inline:auto}
+  .overviewpage .panel .tabs{margin-bottom:6px;border-bottom:1px solid var(--rule)}
+}
+@media(min-width:1001px){
+  body.overviewpage{--gut:max(24px,calc((100vw - 83rem)/2))}
+  .overviewpage .panel[data-tab=overview] .blk[data-block=tokens] .tokline{flex-direction:column;align-items:stretch;gap:12px}
+  .overviewpage .panel[data-tab=overview] .spark{width:100%;height:64px}
+  .overviewpage .panel[data-tab=overview] .blk[data-block=links] .lift{padding-block:5px}
+}
 .overviewpage #host{padding-top:16px}
 .overviewpage .panel,.overviewpage .sheet{width:100%}
 .overviewpage .dirB .blk.prov .lift{padding:0;background:none;box-shadow:none}
 .overviewpage .olist .ocard{padding:10px 12px;border:0;border-radius:8px;background:var(--tile);box-shadow:0 0 0 .5px var(--tileEdge)}
 .overviewpage .olist .ocard + .ocard{margin-top:6px}
 .overviewpage .panel .tok{white-space:normal}
-.overviewpage #pagelive:not(.live){margin:12px 0}
+.overviewpage #pagelive:not(.live){margin:12px 8px;padding:12px;border:1px solid var(--rule);border-radius:8px;background:var(--tile);color:var(--ink);font:500 13px/1.45 var(--face)}
+.overviewpage .frame:has(#pagelive:not(.live)){display:flex;flex-direction:column}
+.overviewpage #pagelive:not(.live){order:-1}
 @media screen and (max-width:680px){
-  body.overviewpage{padding:env(safe-area-inset-top) 0 calc(64px + env(safe-area-inset-bottom))}
+  body.overviewpage{padding:env(safe-area-inset-top) 0 calc(64px + var(--dock-floor))}
   .overviewpage .mast{padding:0;height:0}
   .overviewpage .mast>:not(.nav,.bar-tools,.here),.overviewpage .bar-tools>:not(.phone-settings){display:none}
   .overviewpage .bar-tools{display:contents}
