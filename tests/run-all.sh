@@ -24,6 +24,9 @@ unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
 # HOME would be refused on a full disk although their stub workers write almost nothing. The gate's
 # own suite, test_resource_gate.py, turns it back on explicitly.
 export RESOURCE_GATE=off
+# Status-feed and cost refreshes normally run as detached children that outlive the call. A suite's
+# temporary state directory is removed as its test ends, so such a child races the removal.
+export CROSSFEED_NO_DETACHED_REFRESH=1
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"

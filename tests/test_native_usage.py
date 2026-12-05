@@ -794,3 +794,16 @@ class FleetWiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DetachedRefreshTests(unittest.TestCase):
+    def test_the_test_switch_keeps_status_refreshes_in_process(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(native.subprocess, "Popen") as spawn:
+            state = Path(tmp)
+            with patch.dict(native.os.environ, {"CROSSFEED_NO_DETACHED_REFRESH": "1"}):
+                native._spawn_locked(state / "status.json", ["--status", "x"], state)
+            spawn.assert_not_called()
+            with patch.dict(native.os.environ, {"CROSSFEED_NO_DETACHED_REFRESH": "0"}):
+                native._spawn_locked(state / "status.json", ["--status", "x"], state)
+            spawn.assert_called_once()
+

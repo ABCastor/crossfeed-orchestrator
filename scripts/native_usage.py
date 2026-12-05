@@ -2044,8 +2044,16 @@ def provider_incident(pool: str, oracle: Any, state_dir: Path, now: dt.datetime,
     return {**record, "age_s": age, "stale": age >= STATUS_TTL_S * 6}
 
 
+def _detached_refresh_allowed() -> bool:
+    """False under the test runner: a detached child that outlives its test writes into a state
+    directory the test is already removing."""
+    return os.environ.get("CROSSFEED_NO_DETACHED_REFRESH") != "1"
+
+
 def _spawn_locked(cache: Path, args: list[str], state_dir: Path) -> None:
     """One detached child per cache file; retries no faster than every five minutes."""
+    if not _detached_refresh_allowed():
+        return
     fd = None
     try:
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -2729,7 +2737,7 @@ def usage_cost(config, state_dir, now, *, refresh):
         saved = {}
     stamp = _parse_time(saved.get("observed_at"))
     age = max(0, int((now - stamp).total_seconds())) if stamp else None
-    if refresh and (age is None or age >= COST_TTL_S):
+    if refresh and (age is None or age >= COST_TTL_S) and _detached_refresh_allowed():
         fd = None
         try:
             state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
