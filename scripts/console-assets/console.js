@@ -295,7 +295,7 @@ function setupComparison(section) {
     error.textContent = '';
     section.setAttribute('aria-busy', 'true');
     try {
-      const response = await window.fetch('/benchmarks/compare?' + query);
+      const response = await window.fetch((window.location.pathname === '/' ? '/' : '/benchmarks') + '?' + query);
       if (!response.ok) throw new Error('Comparison refused');
       const doc = new window.DOMParser().parseFromString(await response.text(), 'text/html');
       if (mine !== request) return;
@@ -326,7 +326,7 @@ function setupComparison(section) {
       }
       const updated = params(desired.get('preview-value'));
       if (change || desired.get('preview-value')) {
-        window.history.replaceState(null, '', '/benchmarks/compare?' + updated + window.location.hash);
+        window.history.replaceState(null, '', '/benchmarks?' + updated + '#compare');
       }
       desired = updated;
     } catch (_) {

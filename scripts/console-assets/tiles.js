@@ -29,10 +29,6 @@
   };
   let root = main, title;
   const toolbar = el('div', 'board-toolbar');
-  if (location.pathname === '/benchmarks/compare') {
-    document.documentElement.classList.add('tile-page', 'compare-page');
-    return;
-  }
   if ($('.wb-wallet')) {
     title = 'Providers';
     const wallet = $('.wb-wallet');
@@ -60,7 +56,7 @@
       const name = nameOf(n) + (pool ? ` · ${pool}` : '');
       add(n, n.id || name, name, 'Preference');
     }
-  } else if (location.pathname === '/benchmarks') {
+  } else if ($('.bench-page')) {
     title = 'Benchmarks'; root = $('.bench-page'); const ledger = $('.jobs-ledger');
     const models = $('.model-list'); const pending = $('.unmeasured-box');
     ledger.previousElementSibling.before(toolbar, grid);
@@ -68,7 +64,9 @@
       const heading = n.previousElementSibling, group = el('div','');
       group.append(heading, n); add(group, id, heading.textContent, 'Evidence');
     }
-    add(pending, 'pending', 'Not measured yet', 'Evidence');
+    const groups = el('div','evidence-groups');
+    groups.append(pending, ...all('.model-group'));
+    add(groups, 'pending', 'Model index', 'Evidence');
   } else return;
   document.documentElement.classList.add('tile-page');
   const heading = el('div', 'board-heading');
@@ -77,7 +75,7 @@
   toolbar.prepend(heading); toolbar.append(edit);
   const hint = el('p','tile-hint','Drag the grip or use the arrows. Add or remove tiles on this device only.');
   toolbar.after(hint); hint.hidden = true;
-  const key = 'crossfeed.tiles.v1:' + location.pathname;
+  const key = 'crossfeed.tiles.v1:' + (title === 'Benchmarks' ? '/benchmarks' : location.pathname);
   const defaults = [...cards.keys()]; let order = defaults.slice(), hidden = new Set(), focused = null, editing = false;
   try {
     const saved = JSON.parse(localStorage.getItem(key));
@@ -142,10 +140,10 @@
   function anchor() {
     let target; try { target = document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch (_) { return; }
     if (!target) return; reveal(target);
+    for (let p = target; p; p = p.parentElement) if (p.matches('details')) p.open = true;
     if (target.closest('.board-tile') && !target.getClientRects().length) {
       focused = target.closest('.board-tile').dataset.tile; render();
     }
-    for (let p = target; p; p = p.parentElement) if (p.matches('details')) p.open = true;
     target.scrollIntoView({block:'start'});
   }
   grid.addEventListener('crossfeed:reveal',e=>reveal(e.target));
@@ -153,7 +151,7 @@
   window.addEventListener('keydown',e=>{ if(e.key==='Escape' && focused) cards.get(focused).focus.click(); });
   // Let the next tile start below the shorter neighbour instead of paying for a whole empty row.
   // Grid owns reading order; observers remeasure when a disclosure, font or viewport changes.
-  if ('ResizeObserver' in window) {
+  if (title !== 'Benchmarks' && 'ResizeObserver' in window) {
     grid.classList.add('pack');
     const observer = new ResizeObserver(entries => {
       for (const {target} of entries) target.style.setProperty('--rows', Math.ceil((target.offsetHeight + 8) / 4));
@@ -161,4 +159,8 @@
     for (const {tile} of cards.values()) observer.observe(tile);
   }
   render(); anchor();
+  if (title === 'Benchmarks' && location.hash.startsWith('#model-')) {
+    const initialHash = location.hash;
+    document.fonts.ready.then(() => { if (location.hash === initialHash) anchor(); });
+  }
 })();

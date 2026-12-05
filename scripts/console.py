@@ -71,6 +71,7 @@ _keep_spec.loader.exec_module(console_keep)
 keep_html = console_keep.keep_html
 
 try:
+    import benchmark_page
     import phone_view
     import panel_prefs
     import providers
@@ -78,7 +79,7 @@ try:
     import sharing
     import usage_page
 except ImportError:
-    from scripts import phone_view, panel_prefs, providers, sharing, usage_page
+    from scripts import benchmark_page, phone_view, panel_prefs, providers, sharing, usage_page
     from scripts import plugins as plugin_tiles
 
 PRODUCT_NAME = fleetctl.PRODUCT_NAME
@@ -1657,7 +1658,7 @@ def _archived_keys(roster: dict[str, Any]) -> set[str]:
     keys = set()
     for records in (fleetctl.model_cards(roster), roster.get('model_evidence', {})):
         for key, record in records.items():
-            if isinstance(record, dict) and (record.get('status') in {'archived', 'retired'} or record.get('archived') is True):
+            if isinstance(record, dict) and (record.get('status') in {'archived', 'retired', 'withdrawn'} or record.get('archived') is True):
                 keys.add(key)
     return keys
 
@@ -1666,7 +1667,7 @@ def _visible_model(roster, archived, pool, key, lanes):
     if key in archived or fleetctl.retired_on(roster, key):
         return False
     statuses = lanes.get((pool, key), ())
-    return not statuses or not all(status in {'retired', 'archived'} for status in statuses)
+    return not statuses or not all(status in {'retired', 'archived', 'withdrawn'} for status in statuses)
 
 
 def _lane_statuses(roster):
@@ -2036,7 +2037,7 @@ def _comparison_grade(data, item, scored, role, policy):
     return f'<span class="wb-grade{cls}">{mean:.3f}</span>{note}'
 
 
-def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
+def _workbench(overview: dict[str, Any], data: dict[str, Any], *, tiles=False) -> str:
     show = panel_prefs.load()['show']
     esc = html.escape
     roster = overview['_brief_context']['roster']
@@ -2046,11 +2047,17 @@ def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
     entries = {(pool['pool'], row['model']): row for pool in overview['pools'] for row in pool.get('options', [])}
     def name(option):
         return _compact_name(models.get(option['model_key']), option['model_key'], option['pool'])
+    def model_href(option):
+        model = option.get('benchmark_identity') or selector.canonical_model(option['model_key'], roster)
+        return '#' + urllib.parse.quote(_benchmark_anchor(model), safe='')
+
     def route(option):
         if not option:
             return 'None eligible'
-        heading = f'<span class="nm">{esc(name(option))}</span>'
-        return heading if option['pool'] == 'chatgpt-work' else heading + ' · ' + esc(_pretty(option['level']))
+        label = esc(name(option))
+        if option['pool'] != 'chatgpt-work':
+            label += ' · ' + esc(_pretty(option['level']))
+        return f'<a class="nm" href="{model_href(option)}">{label}</a>' if tiles else f'<span class="nm">{label}</span>'
     def select(values, current):
         return ''.join(f'<option value="{esc(str(key))}"{" selected" if key == current else ""}>{esc(text)}</option>'
                        for key, text in values.items())
@@ -2066,7 +2073,7 @@ def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
     for key, item in data['menu'].items():
         grouped.setdefault(identity(item), {})[key] = item
 
-    headers, columns = [], []
+    headers, columns, cards = [], [], []
     choices = sorted(grouped.items(), key=lambda pair: (pool_name(pair[0][0]), name(next(iter(pair[1].values())))))
     grade_roles = ['implementation', 'review', 'debug', 'hard-reasoning']
     families = policy.get('families_by_role', {})
@@ -2076,7 +2083,8 @@ def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
         grade_roles.append('default')
     if data['role'] != 'default' and data['role'] not in grade_roles:
         grade_roles.append(data['role'])
-    fields = [(WORKBENCH_ROLES[role], role == data['role']) for role in grade_roles]
+    active_role = data['role'] if data['role'] in grade_roles else 'implementation'
+    fields = [(WORKBENCH_ROLES[role], role == active_role) for role in grade_roles]
     fields += [('Quota / job', False), ('API cost / job', False), ('Cash / job', False),
                ('Context', False), (f'Allowance {show}', False)]
     for index, key in enumerate(data['keys'], 1):
@@ -2092,13 +2100,14 @@ def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
                           for pool, entries in links.items())
         funding = {'included': 'Included', 'verified-free': 'Free route', 'metered': 'Metered'}.get(item.get('funding'), 'Funding unknown')
         effort_options = {k: _pretty(o['level']) for k, o in grouped[identity(item)].items()}
-        headers.append(f'<th scope="col"><select class="wb-model-picker" aria-label="Model {index}" data-col="{index}">{options}</select>'
+        controls = (f'<select class="wb-model-picker" aria-label="Model {index}" data-col="{index}">{options}</select>'
                        f'<small>{esc(pool_name(item["pool"]))} · {funding}</small>'
                        f'<select class="wb-effort-picker" name="compare" aria-label="Effort for {esc(name(item))}" '
                        f'data-col="{index}">{select(effort_options, key)}</select>'
                        + _efficient(item.get('efficient_effort') or entries.get(identity(item), {}).get('efficient_effort')
                                     or models.get(item['model_key'], {}).get('efficient_effort'))
-                       + ('<small>Not ranked for this role</small>' if not scored else '') + '</th>')
+                       + ('<small>Not ranked for this role</small>' if not scored else ''))
+        headers.append('<th scope="col">' + controls + '</th>')
         quote = {**item, **(scored or {})}
         cells = _compare_cells(quote, quote, pools.get(item['pool'], {}), roster, show)
         cash, context, headroom = (esc(cells[i]) for i in (2, 3, 5))
@@ -2117,7 +2126,19 @@ def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
                         + (f'<small>{detail}</small>' if detail else ''))
         columns.append([*[_comparison_grade(data, item, scored, role, policy) for role in grade_roles],
                         quota, raw, cash, context, headroom])
-    if columns:
+        if tiles:
+            primary, more = [], []
+            for (field, active), cell in zip(fields, columns[-1]):
+                reading = f'<div><dt>{esc(field)}</dt><dd>{cell}</dd></div>'
+                (primary if active or field in {'Quota / job', 'API cost / job', 'Cash / job'} else more).append(reading)
+            cards.append(f'<section class="compare-card" aria-label="{esc(name(item))}">'
+                         f'<div class="compare-controls">{controls}</div><dl>{"".join(primary)}</dl>'
+                         f'<details class="compare-more" data-detail="more-{esc(key)}"><summary>All readings</summary>'
+                         f'<dl>{"".join(more)}</dl></details>'
+                         f'<a class="compare-source" href="{model_href(item)}" aria-label="Evidence for {esc(name(item))}">Model evidence</a></section>')
+    if tiles and cards:
+        matrix = f'<div class="compare-grid" data-count="{len(cards)}">{"".join(cards)}</div>'
+    elif columns:
         lines = []
         for (field, active), cells in zip(fields, zip(*columns)):
             lines.append(f'<tr{" class=active" if active else ""}><th scope="row">{field}</th>'
@@ -2132,24 +2153,29 @@ def _workbench(overview: dict[str, Any], data: dict[str, Any]) -> str:
                           for mode, label in VALUE_MODES.items())
     why = ('The selected route is archived and hidden.' if data['hidden_pick'] else
            esc(data['why']) if data['pick'] else 'No route clears the selector gates.')
-    alternate = f' <b>Alternate:</b> {route(data["runner"])}.' if data['runner'] else ''
-    pick = f'{route(data["pick"])}. ' if data['pick'] else ''
+    alternate = f'<span><b>Alternate:</b> {route(data["runner"])}</span>' if data['runner'] else ''
+    pick = route(data['pick']) if data['pick'] else why
+    method = (f'<details class="compare-method" data-detail="ranking"><summary>Ranking notes</summary><ul>'
+              f'<li id="wb-mode-help">Best value weighs cost and likely success; Absolute best puts likely success first.</li>'
+              f'<li>{why}</li><li>Grades run from 0 to 1; costs depend on the role.</li><li>As of {esc(data["as_of"])}.</li></ul></details>')
+    guidance = (f'<div class="compare-verdict"><p role="status"><span><b>{VALUE_MODES[data["value"]]}:</b> '
+                f'{pick}{" (exploring)" if data["exploring"] else ""}</span>{alternate}</p>{method}</div>')
     return (
         '<section class="wb" id="compare" aria-labelledby="compare-heading"><div class="wb-head">'
-        '<h1 id="compare-heading">Compare models</h1><small>Grades 0–1 · costs by role</small></div>'
-        '<form class="wb-query" method="get" action="/benchmarks/compare#compare"><div class="wb-toolbar">'
+        '<h1 id="compare-heading">Compare models</h1>'
+        + ('<nav aria-label="Benchmark sections"><a href="#job-picks">Job picks</a>'
+           '<a href="#model-evidence">Model index</a></nav>' if tiles else '') + '</div>'
+        '<form class="wb-query" method="get" action="/benchmarks#compare"><div class="wb-toolbar">'
         f'<label>Role <select name="role">{select(WORKBENCH_ROLES, data["role"])}</select></label>'
         f'<label>Models <select name="count" aria-label="Number of models to compare">{select({n: str(n) for n in range(1, 5)}, data["count"])}</select></label>'
         f'<input type="hidden" name="value" value="{data["value"]}">'
         f'<div class="wb-mode" role="group" aria-label="Ranking" aria-describedby="wb-mode-help">{mode_switch}</div>'
-        '</div><p id="wb-mode-help" class="wb-mode-help">Best value weighs cost and likely success; Absolute best puts likely success first.</p>'
-        '<p class="wb-error" role="status"></p>'
-        + f'<p class="wb-pick" role="status"><b>{VALUE_MODES[data["value"]]}:</b> {pick}{"(exploring) " if data["exploring"] else ""}{why}{alternate} '
-        f'<small>As of {esc(data["as_of"])}.</small></p>' + matrix
+        '</div><p class="wb-error" role="status"></p>' + guidance + matrix
         + '<noscript><button type="submit">Compare</button></noscript></form>'
         '<details class="wb-numbers"><summary>What the numbers mean</summary><div class="wb-muted">'
-        '<p>The selector converts grades to a success estimate. Quota / job estimates how much of your plan you spend on a job. '
-        'API cost / job is the equivalent API price, not what you pay on an included route. A dash means no comparable reading.</p>'
+        '<ul><li>The selector converts grades to a success estimate.</li><li>Quota / job estimates the share of your plan used.</li>'
+        '<li>API cost / job is the equivalent API price, not an extra charge on an included route.</li>'
+        '<li>A dash means no comparable reading.</li></ul><a href="/benchmarks/compare">Reset comparison</a>'
         + (f'<details><summary>Why other routes are out</summary><ul>{notices}</ul></details>' if notices else '')
         + '<p class="wb-value">Save absolute best ' + _work_switch('role-value', False, 'Save absolute best',
                                                   disabled='Per-run preview only.') + '</p></div></details></section>'
@@ -2673,42 +2699,29 @@ def _onboarding():
 
 
 def _benchmark_anchor(model):
-    return 'model-' + model
+    return benchmark_page.anchor(model)
 
 
 def _benchmark_link(model, name):
     return f'<a class="nm" href="/benchmarks#{urllib.parse.quote(_benchmark_anchor(model), safe="")}">{html.escape(name)}</a>'
 
 
-def _benchmark_url(url):
-    if not isinstance(url, str) or len(url) > 1800 or re.search(r'[\s\\\x00-\x1f\x7f]', url):
-        return None
-    try:
-        target = urllib.parse.urlsplit(url)
-        if target.scheme in {'https', 'http'} and target.hostname and not target.username and not target.password:
-            return url
-    except ValueError:
-        return None
-    return None
+_benchmark_url = benchmark_page.public_url
 
 
 # These pages have public results for the listed model releases, not every entry in the picker.
-BENCHMARK_BOARDS = {
-    'terminal_bench': ('Terminal-Bench', 'https://www.tbench.ai/leaderboard'),
-    'swebench': ('SWE-bench', 'https://www.swebench.com/'),
-}
 CHECKED_BENCHMARKS = {
     'terminal_bench': ('2026-11-25', {'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-v4.1-flash'}),
     'swebench': ('2026-11-25', {'claude-opus-4-6', 'claude-opus-4-5', 'deepseek-v3.2'}),
 }
 
 
-def _benchmark_sources(cards, form_token, links, direct_sources, benchmark_page):
+def _benchmark_sources(cards, form_token, links, direct_sources):
     esc = html.escape
     groups = {}
     for row in cards.get('rows', []):
         groups.setdefault(row['model'], []).extend(row.get('outside', []))
-    boards = {**benchmark_page.OUTSIDE_RANKING_PAGES, **BENCHMARK_BOARDS}
+    boards = benchmark_page.OUTSIDE_RANKING_PAGES
     for model, rows in groups.items():
         found = {}
         for source in [*rows, *direct_sources.get(model, [])]:
@@ -2733,61 +2746,93 @@ def _benchmark_sources(cards, form_token, links, direct_sources, benchmark_page)
             if url and url not in found:
                 found[url] = (entry.get('label') or _source_name(url),
                               entry.get('set_at', '').split('T', 1)[0], 'Added by you')
-        items = ''.join(f'<li><a href="{esc(url)}" rel="noreferrer">{esc(str(label))}</a>'
+        items = ''.join(f'<li>{benchmark_page.external(str(label), url)}'
                         f'<small>{esc(who)} · {esc(str(date)[:10]) if date else "Date not recorded"}</small></li>'
                         for url, (label, date, who) in found.items())
         listing = f'<ul>{items}</ul>' if items else '<p>No linked benchmark sources yet.</p>'
-        form = (f'<form class="benchmark-add" method="post" action="/benchmark-link">'
+        form = (f'<details class="source-editor"><summary>Add a benchmark link</summary><form class="benchmark-add" method="post" action="/benchmark-link">'
                 f'<input type="hidden" name="t" value="{esc(form_token)}">'
                 f'<input type="hidden" name="model" value="{esc(model)}">'
-                '<label>Add a benchmark link <input type="url" name="url" placeholder="https://…" maxlength="1800" required></label>'
+                '<label>Benchmark URL <input type="url" name="url" placeholder="https://…" maxlength="1800" required></label>'
                 '<label>Label (optional) <input name="label" maxlength="120"></label>'
-                '<button class="wb-add" type="submit">Add link</button></form>') if form_token else ''
+                '<button class="wb-add" type="submit">Add link</button></form></details>') if form_token else ''
         yield _benchmark_anchor(model), f'<section class="benchmark-sources"><h3>Benchmark sources</h3>{listing}{form}</section>'
 
 
-def _benchmark_data(overview, cards, evidence):
+def _benchmark_data(overview, cards, evidence, menu=()):
+    """Index the current pool inventory separately from historical measurements and switch state."""
     roster = overview['_brief_context']['roster']
     canonical = lambda key: selector.canonical_model(key, roster)
-    hidden = {(pool['pool'], row['model']) for pool in overview['pools'] for row in pool.get('archived', [])}
-    active = {canonical(row['model']) for pool in overview['pools'] for row in pool.get('options', [])
-              if not row.get('archived') and not row.get('retired_on')}
-    excluded = {canonical(key) for _, key in hidden} - active
-    rows = [dict(row, sources=[s for s in row.get('sources', []) if (s.get('pool'), s.get('model_key')) not in hidden])
-            for row in cards.get('rows', []) if row['model'] not in excluded]
-    seen = {row['model'] for row in rows}
-    for model in overview['models']:
-        key = canonical(model['model'])
-        if key in active and key not in seen:
-            rows.append({'model': key, 'name': _name(model), 'level': 'provider-default'})
-            seen.add(key)
-    references = {}
-    for (key, _), row in evidence.items():
-        references.setdefault(key, []).extend(row.get('sources') or [])
+    withdrawn = _archived_keys(roster)
+    withdrawn.update(row['model'] for row in overview['models'] if row.get('archived'))
+    lanes = _lane_statuses(roster)
+    current_routes, archived_routes, inventory = set(), set(), {}
+    benchmark_levels = {}
+    for pool in overview['pools']:
+        pid = pool['pool']
+        for option in pool.get('archived', []):
+            archived_routes.add((pid, option['model']))
+        for option in [*pool.get('options', []), *pool.get('archived', [])]:
+            key = option['model']
+            inventory[canonical(key)] = option.get('name') or key
+            route = (pid, key)
+            if (option.get('archived') or option.get('retired_on')
+                    or not _visible_model(roster, withdrawn, pid, key, lanes)):
+                archived_routes.add(route)
+            elif option.get('current') and route not in archived_routes:
+                current_routes.add(route)
+    current = {canonical(key) for _, key in current_routes}
+    archived = {canonical(key) for _, key in archived_routes}
     for lane in roster.get('lanes', []):
         key = lane.get('benchmark_identity')
-        if key and key not in seen and canonical(lane['model_key']) in active:
-            rows.append({'model': key, 'level': lane.get('benchmark_effort') or 'provider-default'})
-            seen.add(key)
+        route = (lane.get('quota_pool'), lane.get('model_key'))
+        if key and route in current_routes:
+            current.add(key)
+            inventory.setdefault(key, key)
+            benchmark_levels[key] = lane.get('benchmark_effort') or 'provider-default'
+        elif key and route in archived_routes:
+            archived.add(key)
+    for option in menu:
+        key = option.get('benchmark_identity') or canonical(option['model_key'])
+        inventory.setdefault(key, key)
+    rows = {(r['model'], r['level']): dict(r) for r in cards.get('rows', [])}
+    withdrawn.update(r['model'] for r in rows.values()
+                     if r.get('archived') or r.get('status') in {'archived', 'retired', 'withdrawn'})
+    published = set().union(*(models for _, models in CHECKED_BENCHMARKS.values()))
+    references = {}
+    for (key, level), cell in evidence.items():
+        rankings = cell.get('sources') or []
+        references.setdefault(key, []).extend(rankings)
+        if rankings:
+            # Configured publisher readings count even before the next evidence rebuild.
+            row = rows.setdefault((key, level), {'model': key, 'level': level})
+            if not row.get('outside'):
+                row['outside'] = rankings
+                row['quality'] = {**cell.get('q', {}), **row.get('quality', {})}
+    seen = {key for key, _ in rows}
+    for key in sorted(inventory.keys() - seen):
+        level = benchmark_levels.get(key, 'provider-default')
+        rows[key, level] = {'model': key, 'level': level, 'name': inventory[key]}
+    for (key, _), row in rows.items():
+        gone = key in withdrawn or fleetctl.retired_on(roster, key)
+        row['published_result'] = key in published
+        row['inventory'] = ('archived' if gone else 'current' if key in current else
+                            'archived' if key in archived else 'past')
+        if row['inventory'] == 'current':
+            row['sources'] = [s for s in row.get('sources', [])
+                              if (s.get('pool'), s.get('model_key', key)) in current_routes]
     for records in [fleetctl.model_cards(roster), roster.get('model_evidence') or {}]:
         for key, row in records.items():
             for field in ('benchmarks', 'benchmark_links', 'benchmark_sources'):
                 value = row.get(field) if isinstance(row, dict) else None
                 if isinstance(value, list):
                     references.setdefault(canonical(key), []).extend(value)
-    return dict(cards, rows=rows), references
+    return dict(cards, rows=list(rows.values())), references
 
 
-def render_benchmarks(cards: dict[str, Any], form_token='', links=None, direct_sources=None, settings_content='') -> str:
-    try:
-        from scripts import benchmark_page
-    except ImportError:
-        import benchmark_page
-    body = benchmark_page.render_body(cards)
-    panels = dict(_benchmark_sources(cards, form_token, links or {}, direct_sources or {}, benchmark_page))
-    # Augment the existing model disclosures. Job picks and provider entries share these anchors.
-    body = re.sub(r'(<article id="([^"]+)"><details class="model-disclosure"><summary\b[^>]*>.*?</summary>)',
-                  lambda match: match[1] + panels.get(html.unescape(match[2]), ''), body, flags=re.S)
+def render_benchmarks(cards: dict[str, Any], form_token='', links=None, direct_sources=None, settings_content='', comparison='') -> str:
+    panels = dict(_benchmark_sources(cards, form_token, links or {}, direct_sources or {}))
+    body = benchmark_page.render_body(cards, comparison, panels)
     return shell('Benchmarks', body, benchmarks=True, dashboard=True, settings_content=settings_content)
 
 
@@ -2883,13 +2928,16 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
             if url.path.startswith("/static/"):
                 self._static(url.path[len("/static/"):])
                 return
-            if url.path not in {"/", "/snapshot", "/settings", "/benchmarks", "/benchmarks/compare", "/model-cards.json", "/phone",
+            if url.path not in {"/", "/compare", "/snapshot", "/settings", "/benchmarks", "/benchmarks/compare", "/model-cards.json", "/phone",
                                 "/usage", "/share", "/share/print", "/overview", "/panel", "/panel.json"}:
                 self._refuse(404, "Nothing here", "This console has one page.")
                 return
             if not console.signed_in(self.headers):
                 self._refuse(401, "Signed out",
                              "Open the sign-in link printed by this installation's running console.")
+                return
+            if url.path == '/compare':
+                self._redirect('/benchmarks' + ('?' + url.query if url.query else '') + '#compare')
                 return
             if url.path in {"/panel", "/overview"}:
                 # The Linux tray's "Open panel": the same signed-in page, drawn from the glance document.
@@ -2915,7 +2963,16 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                 self._send(200, body, 'text/html; charset=utf-8', csp=phone_view.CSP)
                 return
             try:
-                if url.path in {'/benchmarks', '/model-cards.json'}:
+                bench = url.path in {'/benchmarks', '/benchmarks/compare'}
+                if bench or url.path == '/':
+                    try:
+                        query = urllib.parse.parse_qs(url.query, max_num_fields=24)
+                        role, value, requested, count = _workbench_query(query)
+                    except ValueError as exc:
+                        self._refuse(400, 'Invalid comparison', str(exc))
+                        return
+                fragment = (bench or url.path == '/') and query.get('fragment') == ['compare']
+                if url.path == '/model-cards.json' or (bench and not fragment):
                     try:
                         from model_cards import read_cards
                     except ImportError:
@@ -2924,24 +2981,8 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                     cards = read_cards(console.state_dir, roster, fleet=fleetctl)
                     if url.path == '/model-cards.json':
                         self._send(200, json.dumps(cards, separators=(',', ':'), allow_nan=False).encode(), 'application/json; charset=utf-8')
-                    else:
-                        overview = console.overview(refresh=False)
-                        runtime = overview['_brief_context']['runtime']
-                        evidence = _comparison_evidence(overview['_brief_context']['roster'], console.state_dir)
-                        cards, sources = _benchmark_data(overview, cards, evidence)
-                        self._html(200, render_benchmarks(cards, console.form_token,
-                                                        runtime.get('console_benchmark_links'), sources,
-                                                        _settings_content(overview, console.form_token, panel=True)))
-                    return
-                if url.path in {'/', '/benchmarks/compare'}:
-                    try:
-                        query = urllib.parse.parse_qs(url.query, max_num_fields=24)
-                        role, value, requested, count = _workbench_query(query)
-                    except ValueError as exc:
-                        self._refuse(400, 'Invalid comparison', str(exc))
                         return
-                fragment = url.path in {'/', '/benchmarks/compare'} and query.get('fragment') == ['compare']
-                overview = console.overview(refresh=not fragment)
+                overview = console.overview(refresh=not (fragment or bench))
                 if url.path == "/snapshot":
                     self._send(200, json.dumps(snapshot_payload(overview)).encode(), "application/json; charset=utf-8")
                     return
@@ -2964,10 +3005,13 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                 else:
                     data = workbench_data(overview, console.state_dir, role, value, requested, count)
                     if fragment:
-                        page = keep_html(_workbench(overview, data))
-                    elif url.path == '/benchmarks/compare':
-                        page = shell('Compare models', _workbench(overview, data), benchmarks=True, dashboard=True,
-                                     settings_content=_settings_content(overview, console.form_token, panel=True))
+                        page = keep_html(_workbench(overview, data, tiles=bench))
+                    elif bench:
+                        cards, sources = _benchmark_data(overview, cards, data['evidence'], data['menu'].values())
+                        runtime = overview['_brief_context']['runtime']
+                        page = render_benchmarks(cards, console.form_token, runtime.get('console_benchmark_links'), sources,
+                                                 _settings_content(overview, console.form_token, panel=True),
+                                                 _workbench(overview, data, tiles=True))
                     else:
                         page = render_page(overview, console.form_token, data, providers_only=query.get('section') == ['providers'])
             except (fleetctl.FleetError, OSError, ValueError) as exc:

@@ -130,7 +130,7 @@ def build_cards(roster, runtime, evidence, *, fleet, now=None):
                 if anchor:
                     outside_quality[family] = anchor['prior_mean']
         outside = [{key: source[key] for key in
-                   ('source', 'metric', 'value', 'weight', 'read_on', 'mapping', 'families') if key in source}
+                   ('source', 'metric', 'value', 'weight', 'read_on', 'mapping', 'families', 'url', 'source_url') if key in source}
                    for source in row.get('sources', [])]
         card = named.get(model) or next((c for key, c in named.items() if canonical_model(key, roster) == model), {})
         cards.append({'model': model, 'level': level, 'family_strengths': strengths,

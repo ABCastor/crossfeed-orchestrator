@@ -116,6 +116,23 @@ class WorkbenchTests(unittest.TestCase):
         self.assertIn(b'id="pool-codex"', providers)
         self.assertNotIn(b'id="compare"', providers)
 
+    def test_benchmarks_opens_with_comparison_and_legacy_urls_keep_the_selection(self):
+        for path in ('/benchmarks', '/benchmarks/compare'):
+            status, body = self.get(path + '?count=2&role=review')
+            self.assertEqual(status.status, 200)
+            self.assertLess(body.index(b'id="compare"'), body.index(b'id="job-picks"'))
+            self.assertIn(b'class="compare-grid" data-count="2"', body)
+            page = Page(body.decode())
+            refs = [n['attrs']['href'][1:] for n in page.nodes
+                    if n['tag'] == 'a' and n['attrs'].get('class') == 'compare-source']
+            self.assertEqual(len(refs), 2)
+            for ref in refs:
+                self.assertTrue(page.ident(ref))
+        fragment = self.get('/benchmarks?fragment=compare&count=1')[1]
+        self.assertIn(b'class="compare-grid" data-count="1"', fragment)
+        self.assertNotIn(b'class="jobs-ledger"', fragment)
+        self.assertEqual(self.get('/compare?count=2')[0].getheader('Location'), '/benchmarks?count=2#compare')
+
     def test_default_does_not_repeat_implementation_grade_row(self):
         response, payload = self.get('/?role=default')
         self.assertEqual(response.status, 200)

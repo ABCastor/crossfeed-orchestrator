@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import datetime
 from html import escape
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 FAMILIES = {'visual': 'design & visuals', 'reasoning': 'writing & hard logic',
             'coding-agent': 'coding & fixing files', 'repo-qa': 'explaining a codebase',
@@ -24,7 +24,7 @@ HARNESSES = dict(claude='Claude Code', codex='Codex', agy='Antigravity', opencod
                  openrouter='OpenRouter', copilot='GitHub Copilot')
 METRICS = {'artificial_analysis_intelligence_index': 'Artificial Analysis Intelligence Index',
            'artificial_analysis_coding_index': 'Artificial Analysis Coding Index',
-           'terminalbench_v4_0': 'Terminal-Bench 4.0 (command-line tasks)',
+           'terminalbench_v4_0': 'Terminal-Bench 4.0 (command-line tasks)', 'terminal_bench_4': 'Terminal-Bench 4',
            'tau2': 'TAU-bench 2 (tool use)', 'lcr': 'Long-Context Reasoning',
            'ifbench': 'IFBench (following strict instructions)', 'elo': 'LMArena human preference Elo',
            'rating': 'LMArena human preference Elo', 'arena_score': 'LMArena human preference Elo'}
@@ -50,6 +50,8 @@ JOBS = [('design', 'Best for design', ('visual',)), ('writing', 'Best for writin
 
 OUTSIDE_RANKING_PAGES = {
     'artificial_analysis': ('Artificial Analysis', 'https://artificialanalysis.ai/models/'),
+    'terminal_bench': ('Terminal-Bench', 'https://www.tbench.ai/leaderboard'),
+    'swebench': ('SWE-bench', 'https://www.swebench.com/'),
     'lmarena': ('WebDev Arena (LMArena)', 'https://arena.ai/leaderboard?category=webdev'),
 }
 VALS_READ_ON = '19 October 2026'
@@ -102,6 +104,8 @@ def sources(row, working=False):
 
 
 def availability(row):
+    if row.get('inventory') in {'archived', 'past'}:
+        return 'Archived' if row['inventory'] == 'archived' else 'Not current'
     active = sources(row)
     if not active:
         return 'Switched off / not in an active pool'
@@ -161,43 +165,65 @@ def evidence_date(value):
         return str(value)
 
 
+def public_url(url):
+    if not isinstance(url, str) or len(url) > 1800 or re.search(r'[\s\\\x00-\x1f\x7f]', url):
+        return None
+    try:
+        target = urlsplit(url)
+        if target.scheme in {'https', 'http'} and target.hostname and not target.username and not target.password:
+            return url
+    except ValueError:
+        pass
+    return None
+
+
+def external(label, url):
+    return f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">{escape(label)}</a>'
+
+
+def ranking_link(source, label=None):
+    board, url = OUTSIDE_RANKING_PAGES.get(source.get('source'), (None, None))
+    label = label or board or source.get('source') or 'Public ranking'
+    url = public_url(source.get('url')) or public_url(source.get('source_url')) or url
+    return external(label, url) if url else escape(label) + ' (public page not configured)'
+
+
+def metric_label(source):
+    metric = source.get('metric') or 'ranking'
+    return METRICS.get(metric, plain(metric))
+
+
+def reading_link(source):
+    publisher = source.get('source') or 'Public ranking'
+    board = OUTSIDE_RANKING_PAGES.get(publisher, (publisher,))[0]
+    metric = metric_label(source)
+    label = metric if metric.lower().startswith(board.lower()) else f'{board} · {metric}'
+    return ranking_link(source, label)
+
+
 def pick_sources(row, families):
-    e = lambda x: escape(str(x))
     rankings = outside(row or {}, families)
-    if not rankings:
-        return '<p class="pick-sources">No outside ranking used for this pick.</p>'
-    links = []
-    missing = []
+    items = []
     for source in rankings:
-        publisher = source.get('source')
-        page = OUTSIDE_RANKING_PAGES.get(publisher)
-        label = page[0] if page else source.get('source', 'Public ranking')
-        detail = [label, METRICS.get(source.get('metric'), plain(source.get('metric', 'ranking')))]
-        score = metric_score(source)
-        if score != 'unmeasured':
-            detail.append(score)
         read = evidence_date(source.get('read_on'))
-        if read:
-            detail.append('read ' + read)
-        text = ' · '.join(detail)
-        if page:
-            links.append(f'<a href="{e(page[1])}" target="_blank" rel="noopener noreferrer">{e(text)}</a>')
-        else:
-            missing.append(e(text))
-    parts = links + [e(label) + ' (public page not configured)' for label in missing]
-    return '<p class="pick-sources"><span>Outside ranking evidence:</span> ' + '; '.join(parts) + '</p>'
+        items.append(f'<li>{reading_link(source)} · {metric_score(source)}{" · " + escape(read) if read else ""}</li>')
+    if not rankings:
+        items.append('<li>No outside ranking used for this pick.</li>')
+    for f, c in local(row or {}, families).items():
+        items.append(f'<li>{escape(FAMILIES[f])}: {c["passes"]}/{c["trials"]} local checks</li>')
+    label = 'Outside ranking evidence:' if rankings else 'Evidence'
+    return f'<details class="pick-sources"><summary>{label}</summary><ul>' + ''.join(items) + '</ul></details>'
 
 
 def vals_references(job):
-    e = lambda x: escape(str(x))
     rankings = VALS_RANKINGS_BY_JOB.get(job, [])
-    if not rankings:
-        return (f'<p class="job-reference">No direct Vals.ai ranking is mapped to this job '
-                f'(checked {e(VALS_READ_ON)}).</p>')
-    links = ''.join(f'<a href="{e(url)}" target="_blank" rel="noopener noreferrer">{e(label)}</a>; '
-                    for label, url in rankings).rstrip('; ')
-    return (f'<p class="job-reference">Related Vals.ai leaderboards, checked {e(VALS_READ_ON)} '
-            f'(context only; not used to score these picks): {links}</p>')
+    vals = external('Vals.ai leaderboards', 'https://www.vals.ai/benchmarks')
+    summary = 'Related rankings' if rankings else 'Ranking coverage'
+    items = ''.join(f'<li>{external(label, url)}</li>' for label, url in rankings)
+    note = ('context only; not used to score these picks' if rankings else
+            external('No direct Vals.ai ranking is mapped to this job', 'https://www.vals.ai/benchmarks'))
+    return (f'<details class="job-reference"><summary>{summary}</summary>{vals} · checked {VALS_READ_ON}'
+            f'<ul>{items}<li>{note}</li></ul></details>')
 
 
 def confidence(row, families):
@@ -220,7 +246,7 @@ def quality_score(row, families, penalty=.5):
 
 
 def has_evidence(row):
-    return bool(local(row, FAMILIES) or row.get('outside') or row.get('owner_prior'))
+    return bool(any(c.get('trials', 0) > 0 for c in row.get('own', {}).values()) or row.get('outside'))
 
 
 def lineage(row):
@@ -315,22 +341,21 @@ def select_jobs(rows):
     return result
 
 
-def why(row, families, fast=False):
-    counts = local(row, families)
-    labels = ', '.join(FAMILIES[f] for f in families if f in counts)
-    if counts:
-        text = f'Our recorded checks passed {sum(c["passes"] for c in counts.values())} of {sum(c["trials"] for c in counts.values())} for {labels}.'
-    elif outside(row, families):
-        metrics = ', '.join(dict.fromkeys(METRICS.get(s.get('metric'), plain(s.get('metric', 'ranking'))) for s in outside(row, families)))
-        text = f'No test of ours yet for this job. Outside rankings: {metrics}; starting estimate {quality_score(row, families, 0):.0%}.'
-    else:
-        text = 'No test of ours yet for this job. Your starting judgement from its provisional roles; an owner’s prior, not a result.'
-    if counts and measured(row, families):
-        text += f' Starting estimate {quality_score(row, families, 0):.0%} for this job.'
-    if row.get('latency_s') and (fast or set(row.get('flags', [])) & {'latency_measured', 'latency_completion_measured'}):
-        timing = 'locally measured' if set(row.get('flags', [])) & {'latency_measured', 'latency_completion_measured'} else 'public or estimated'
-        text += f' About {row["latency_s"]:.0f}s per reply ({timing}).'
-    return text
+def why(row, families):
+    if local(row, families):
+        return f'Starting estimate: {quality_score(row, families, 0):.0%}' if measured(row, families) else ''
+    if outside(row, families):
+        return f'No test of ours yet for this job · starting estimate {quality_score(row, families, 0):.0%}'
+    return 'Provisional roles reflect an owner’s prior, not a result.'
+
+
+def pick_facts(row, families, fast=False, status=''):
+    facts = [status or why(row, families)]
+    measured_speed = set(row.get('flags', [])) & {'latency_measured', 'latency_completion_measured'}
+    if row.get('latency_s') and (fast or measured_speed):
+        facts.append(f'About {row["latency_s"]:.0f}s per reply ({"locally measured" if measured_speed else "public or estimated"})')
+    facts.append(cost_feel(row))
+    return '<ul class="pick-facts">' + ''.join(f'<li>{escape(text)}</li>' for text in facts if text) + '</ul>'
 
 
 def anchor(model):
@@ -351,7 +376,8 @@ def summary_phrases(row, rows):
             bad = f'{FAMILIES.get(qs[-1][0], plain(qs[-1][0]))} ({qs[-1][1]["mean"]:.0%} vs {qs[0][1]["mean"]:.0%} on its best)'
     else:
         good = ', '.join(FAMILIES.get(f, plain(f)) for f in row.get('owner_prior', []))
-        good = good + ' (owner’s prior)' if good else 'Waiting for benchmark evidence'
+        good = (good + ' (owner’s prior)' if good else 'No task score imported' if row.get('published_result')
+                else 'Waiting for benchmark evidence')
         bad = ''
     if not bad:
         slow = next((r for r in rows if r.get('level') == 'max' and (r.get('latency_s') or 0) > 140), None)
@@ -380,10 +406,14 @@ def nerd_panel(best, rows):
         for f, q in measured(setting, setting.get('quality', {})).items():
             count = local(setting, (f,)).get(f)
             provenance = '; '.join(f'{p.get("source")}: n={p.get("n")}, {p.get("date") or "undated"}' for p in setting.get('own_provenance', {}).get(f, []))
-            origin = (f'{count["passes"]}/{count["trials"]} (n={count["trials"]}) local checks; {provenance}' if count else
-                      f'Public anchor: {METRICS.get(q.get("anchor_metric"), plain(q.get("anchor_metric", "unknown")))}; prior strength {q.get("prior_strength", 0):g}')
-            scores.append(f'<li>{e(level(setting))}: {e(FAMILIES.get(f, plain(f)))}: {q["mean"]:.0%} (±{q.get("sd", 0):.0%}) <small>{e(origin)}</small></li>')
-    rankings = [f'<li>{e(level(setting))}: {e(s.get("source", "Public ranking"))}: {e(METRICS.get(s.get("metric"), plain(s.get("metric", "unknown"))))} {metric_score(s)}; weight {s.get("weight", 0):g}; {e(s.get("read_on") or "undated")}; {e(", ".join(FAMILIES.get(f, plain(f)) for f in s.get("families", [])))}</li>' for setting in rows for s in setting.get('outside', [])]
+            anchor = q.get('anchor_metric') or 'unknown'
+            source = next((s for s in setting.get('outside', []) if s.get('metric') == anchor), None)
+            label = METRICS.get(anchor, plain(anchor))
+            link = ranking_link(source, label) if source else e(label)
+            origin = (f'{count["passes"]} passed (n={count["trials"]})' + (f' · {e(provenance)}' if provenance else '') if count else
+                      f'Public anchor: {link}; prior strength {q.get("prior_strength", 0):g}')
+            scores.append(f'<li>{e(level(setting))}: {e(FAMILIES.get(f, plain(f)))}: {q["mean"]:.0%} (±{q.get("sd", 0):.0%}) <small>{origin}</small></li>')
+    rankings = [f'<li>{e(level(setting))}: {reading_link(s)} {metric_score(s)}; weight {s.get("weight", 0):g}; {e(s.get("read_on") or "undated")}; {e(", ".join(FAMILIES.get(f, plain(f)) for f in s.get("families", [])))}</li>' for setting in rows for s in setting.get('outside', [])]
     prices = []
     flags = set()
     for row in rows:
@@ -392,7 +422,9 @@ def nerd_panel(best, rows):
             flags.update(s.get('flags', []))
             price, cost = s.get('price_1m', {}), s.get('cost', {})
             money = lambda v: 'unknown' if v is None else f'${v:g}'
-            prices.append(f'<li>{e(level(row))}: {e(POOLS.get(s.get("pool"), plain(s.get("pool"))))} / {e(HARNESSES.get(s.get("harness"), plain(s.get("harness"))))}: {money(price.get("in"))} in / {money(price.get("out"))} out per million tokens (API equivalent). Allowance: {e(cost.get("percent"))}%/task; estimated dollars {money(cost.get("estimated_usd"))}; scarcity weight {e(s.get("quota_price"))}; {e(cost.get("basis", "unknown"))}. <small>{e(s.get("quota_state", "UNKNOWN"))}{e(" until " + s["quota_reset_at"] if s.get("quota_reset_at") else "")} · {e(availability(dict(row, sources=[s])))}; source timing: {e(s.get("latency") or "unmeasured")}</small></li>')
+            share = cost.get('percent')
+            draw = 'unmeasured' if share is None else f'{share:g}%/task'
+            prices.append(f'<li>{e(level(row))}: {e(POOLS.get(s.get("pool"), plain(s.get("pool"))))} / {e(HARNESSES.get(s.get("harness"), plain(s.get("harness"))))}: {money(price.get("in"))} in / {money(price.get("out"))} out per million tokens (API equivalent). Allowance: {e(draw)}; estimated dollars {money(cost.get("estimated_usd"))}; scarcity weight {e(s.get("quota_price"))}; {e(cost.get("basis", "unknown"))}. <small>{e(s.get("quota_state", "UNKNOWN"))}{e(" until " + s["quota_reset_at"] if s.get("quota_reset_at") else "")} · {e(availability(dict(row, sources=[s])))}; source timing: {e(s.get("latency") or "unmeasured")}</small></li>')
     settings = []
     for r in rows:
         estimates = '; '.join(f'{FAMILIES.get(f, plain(f))} {q["mean"]:.0%} ±{q.get("sd", 0):.0%}' for f, q in measured(r, r.get('quality', {})).items())
@@ -403,15 +435,15 @@ def nerd_panel(best, rows):
         if not translation and flag.startswith('imputed:'):
             translation = FAMILIES.get(flag.split(':', 1)[1], 'Task') + ' estimate inferred from related benchmarks'
         notes.append(f'<li>{e(translation or plain(flag))} <code>{e(flag)}</code></li>')
-    return (f'<div class="nerd-panel"><p>Model: <code>{e(best["model"])}</code></p><p>Public rankings guide job picks where they fit. Our local results stay separate from held-out evaluations.</p>'
+    return (f'<div class="nerd-panel"><p>Model: <code>{e(best["model"])}</code></p>'
             '<h4>Outside benchmark readings</h4><ul>' + (''.join(rankings) or '<li>No outside scores</li>') + '</ul>'
             '<h4>Our results: local checks at the best setting</h4><ul>' + (''.join(scores) or '<li>No measured task scores</li>') + '</ul>'
-            '<h4>Cost and quota: subscription and cost</h4><ul>' + (''.join(dict.fromkeys(prices)) or '<li>No configured source</li>') + '</ul>'
-            '<h4>All thinking levels</h4><table><thead><tr><th>Setting</th><th>Status / evidence</th><th>Task estimates</th><th>Reply speed</th></tr></thead><tbody>' + ''.join(settings) + '</tbody></table>'
-            '<h4>Data notes and cautions</h4><ul>' + (''.join(notes) or '<li>No additional flags</li>') + '</ul></div>')
+            '<details><summary>Cost and quota</summary><ul>' + (''.join(dict.fromkeys(prices)) or '<li>No configured source</li>') + '</ul></details>'
+            '<details><summary>All thinking levels</summary><table><thead><tr><th>Setting</th><th>Status / evidence</th><th>Task estimates</th><th>Reply speed</th></tr></thead><tbody>' + ''.join(settings) + '</tbody></table></details>'
+            '<details><summary>Data notes and cautions</summary><ul>' + (''.join(notes) or '<li>No additional flags</li>') + '</ul></details></div>')
 
 
-def render_body(cards):
+def render_body(cards, comparison='', source_panels=None):
     # BR-BENCH-001
     e = lambda x: escape(str(x))
     rows = cards.get('rows', [])
@@ -423,62 +455,82 @@ def render_body(cards):
         bests[model] = max(settings, key=lambda r: (bool(sources(r)) and bool(local(r, FAMILIES)),
             bool(local(r, FAMILIES)), bool(sources(r)) and bool(r.get('outside')), bool(r.get('outside')),
             quality_score(r, FAMILIES, 0), r.get('level') in {'high', 'medium', 'provider-default'}))
-    main, pending, off = [], [], []
+    main, pending, off, past, archived = [], [], [], [], []
     for model, settings in sorted(groups.items()):
         best = bests[model]
         good, bad = summary_phrases(best, settings)
         active = any(sources(r) for r in settings)
-        known = any(has_evidence(r) for r in settings)
+        known = any(has_evidence(r) or r.get('published_result') for r in settings)
         model_routes = dict(best, sources=[s for r in settings for s in r.get('sources', [])])
         status = availability(model_routes)
         prior = any(r.get('owner_prior') for r in settings)
+        state = best.get('inventory', 'current')
+        tail = f'<span><small>Good at</small>{e(good)}</span><span><small>Limits</small>{e(bad)}</span>'
+        access = f'<span><small>Cost / availability</small>{e(cost_feel(model_routes))}<br>{e(status)}</span>'
+        short = state != 'current' or (known and not active)
+        evidence_badge = ('<span class="conf conf-outside">Published result · score not imported</span>'
+                          if best.get('published_result') and not has_evidence(best) else badge(best, FAMILIES))
         row = (f'<article id="{e(anchor(model))}"><details class="model-disclosure"><summary class="model-line">'
-               f'<span><strong>{e(name(best))}</strong>{badge(best, FAMILIES)}'
-               f'{"<span class=conf>New · provisional</span>" if prior else ""}</span>'
-               f'<span><small>Good at</small>{e(good)}</span><span><small>Limits</small>{e(bad)}</span>'
-               f'<span><small>Cost / availability</small>{e(cost_feel(model_routes))}<br>{e(status)}</span>'
+               f'<span><strong>{e(name(best))}</strong>{"" if short else evidence_badge}'
+               f'{"<span class=conf>New · provisional</span>" if prior and not short else ""}</span>'
+               f'{"" if short else tail + access}'
                f'<span class="details-label">Details ({len(settings)} settings)</span></summary>'
-               + nerd_panel(best, settings) + '</details></article>')
-        (main if active and known else pending if active else off).append(row)
+               + (f'<ul class="pick-facts"><li>Good at: {e(good)}</li><li>Limits: {e(bad)}</li>'
+                  f'<li>{e(cost_feel(model_routes))} · {e(status)}</li></ul>' if short else '')
+               + (source_panels or {}).get(anchor(model), '') + nerd_panel(best, settings) + '</details></article>')
+        group = archived if state == 'archived' else past if state == 'past' else pending if not known else main if active else off
+        group.append(row)
     jobs = []
-    for key, title, families, picks in select_jobs(rows):
+    current = [r for r in rows if r.get('inventory', 'current') == 'current']
+    for key, title, families, picks in select_jobs(current):
         choices = []
         if key == 'design':
-            prior, working = design_choices(rows)
+            prior, working = design_choices(current)
             for label, r in [('Top pick · your judgement', prior), ('Working choice', working)]:
                 if r is None:
-                    text = ('No owner’s prior for design is configured.' if 'Top pick' in label else
-                            'Missing WebDev Arena or visual-family outside ranking for available models. Use your owner’s prior for design when its allowance returns.')
-                    choices.append(f'<div class="job-pick"><small>{label}</small><p>{e(text)}</p>{pick_sources(None, families)}</div>')
+                    if 'Top pick' in label:
+                        text = 'No design prior configured.'
+                    else:
+                        gap = external('Missing WebDev Arena or visual-family outside ranking', OUTSIDE_RANKING_PAGES['lmarena'][1])
+                        text = gap + (' · use your owner’s prior for design when its allowance returns.' if prior else '.')
+                    choices.append(f'<div class="job-pick"><small>{label}</small><p>{text}</p>{pick_sources(None, families)}</div>')
                     continue
                 evidence = 'Guess · owner’s prior' if 'Top pick' in label else 'Outside rankings only'
-                choices.append(f'<div class="job-pick"><small>{label}</small><a class="pick-name" href="#{quote(anchor(r["model"]), safe="")}"><span translate="no">{e(name(r))}</span> <span class="pick-setting">{e(level(r))}</span></a><span class="conf">{e(evidence)}</span><p>{e(design_status(r))}</p>{pick_sources(r, families)}<p class="cost-feel">{e(cost_feel(r))}</p></div>')
+                choices.append(f'<div class="job-pick"><small>{label}</small><a class="pick-name" href="#{quote(anchor(r["model"]), safe="")}"><span translate="no">{e(name(r))}</span> <span class="pick-setting">{e(level(r))}</span></a><span class="conf">{e(evidence)}</span>{pick_facts(r, families, status=design_status(r))}{pick_sources(r, families)}</div>')
             jobs.append(f'<section class="job-row"><h3>{e(title)}</h3><div class="job-choices">{"".join(choices)}{vals_references(key)}</div></section>')
             continue
-        for i in range(2):
+        for i in range(2 if picks else 1):
             label = 'Top pick' if i == 0 else 'Runner-up'
             if i >= len(picks):
-                choices.append(f'<div class="job-pick"><small>{label}</small><p>No available model with evidence or an owner’s prior for this job yet.</p>{pick_sources(None, families)}</div>')
+                choices.append(f'<div class="job-pick"><small>{label}</small><p>No eligible pick.</p>{pick_sources(None, families)}</div>')
                 continue
             r = picks[i]
-            choices.append(f'<div class="job-pick"><small>{label}</small><a class="pick-name" href="#{quote(anchor(r["model"]), safe="")}"><span translate="no">{e(name(r))}</span> <span class="pick-setting">{e(level(r))}</span></a>{badge(r, families)}<p>{e(why(r, families, key == "fast"))}</p>{pick_sources(r, families)}<p class="cost-feel">{e(cost_feel(r))}</p></div>')
+            choices.append(f'<div class="job-pick"><small>{label}</small><a class="pick-name" href="#{quote(anchor(r["model"]), safe="")}"><span translate="no">{e(name(r))}</span> <span class="pick-setting">{e(level(r))}</span></a>{badge(r, families)}{pick_facts(r, families, key == "fast")}{pick_sources(r, families)}</div>')
         jobs.append(f'<section class="job-row"><h3>{e(title)}</h3><div class="job-choices">{"".join(choices)}{vals_references(key)}</div></section>')
     local_count = sum(any(local(r, FAMILIES) for r in rs) for rs in groups.values())
-    outside_count = sum(any(r.get('outside') for r in rs) for rs in groups.values())
+    outside_count = sum(any(r.get('outside') or r.get('published_result') for r in rs) for rs in groups.values())
     new_count = sum(any(r.get('owner_prior') for r in rs) for rs in groups.values())
     try:
         date = datetime.fromisoformat(cards.get('read_on', '').replace('Z', '+00:00')).strftime('%d %B %Y')
     except (ValueError, AttributeError):
         date = 'not built yet'
-    extras = [f'<li><a href="#{quote(anchor(model), safe="")}">{e(name(bests[model]))}</a>: {e(", ".join(level(r) for r in rs if not has_evidence(r)))}</li>' for model, rs in groups.items() if any(has_evidence(r) for r in rs) and any(not has_evidence(r) for r in rs)]
-    return ('<div class="bench-page"><div class="bench-title"><h1>What each model is best at</h1><a href="/benchmarks/compare">Compare models</a></div><p class="lede">Public rankings guide each job where they fit. Our measured results stay visible and labelled as ours; newly admitted models get one small admission check.</p>'
-        f'<div class="bench-intro">{e(date)} · {outside_count} with outside rankings · {local_count} models with our checks · {new_count} provisional admissions '
-        '<a href="/model-cards.json" download="model-cards.json">Private model cards ↓</a></div>'
-        '<p class="quiet">Working choices use current switches and quota readings. Unknown quota is not a guarantee of availability. Estimates are not calibrated success probabilities.</p>'
-        + ('' if rows else '<p>No model evidence or thinking levels are configured. Refresh public rankings, or run the approved small admission check for a newly admitted model.</p>') + '<h2>Best models by job</h2><div class="jobs-ledger">' + ''.join(jobs) + '</div>'
-        '<h2>Models switched on</h2><div class="model-list">' + (''.join(main) or '<p>No measured models switched on yet.</p>') + '</div>'
-        f'<details class="unmeasured-box"><summary>Not measured yet ({len(pending) + len(off)} models)</summary><h3>Switched on, waiting for first benchmark</h3>'
-        + (''.join(pending) or '<p>None</p>') + '<h3>Switched off / not in an active pool</h3>' + (''.join(off) or '<p>None</p>')
-        + '<h3>Unmeasured thinking settings on measured models</h3><ul>' + (''.join(extras) or '<li>None</li>') + '</ul></details>'
-        '<p class="quiet">Exports include private runtime publisher readings. Keep them private.</p></div>'
-)
+    def drawer(label, items, cls):
+        return (f'<details class="{cls}"><summary>{label} ({len(items)} models)</summary>'
+                + (''.join(items) or '<p>None</p>') + '</details>')
+
+    return ('<div class="bench-page">' + comparison + '<div class="bench-intro"><h2>What each model is best at</h2>'
+            f'<span>{e(date)} · {outside_count} with outside rankings · {local_count} with our checks · {new_count} provisional</span>'
+            '<details><summary>About the evidence</summary><ul>'
+            '<li>Public rankings guide each job where they fit.</li><li>Our measured results stay visible and labelled as ours; '
+            'newly admitted models get one small admission check.</li><li>Local checks are separate from held-out evaluations.</li>'
+            '<li>Picks use current switches and quota readings. Unknown quota is not a guarantee of availability.</li>'
+            '<li>Estimates are not calibrated success probabilities.</li>'
+            '<li><a href="/model-cards.json" download="model-cards.json">Download private model cards</a> · includes private publisher readings.</li>'
+            '</ul></details></div>'
+            + ('' if rows else '<p>No model evidence or thinking levels are configured. Refresh rankings or run a small admission check for a new model.</p>')
+            + '<h2 id="job-picks">Best models by job</h2><div class="jobs-ledger">' + ''.join(jobs) + '</div>'
+            '<h2 id="model-evidence">Models switched on</h2><div class="model-list">' + (''.join(main) or '<p>No measured models switched on yet.</p>') + '</div>'
+            + drawer('Not measured yet', pending, 'unmeasured-box')
+            + (drawer('Measured · switched off', off, 'model-group') if off else '')
+            + (drawer('Past models', past, 'model-group') if past else '')
+            + (drawer('Archived', archived, 'model-group') if archived else '') + '</div>')

@@ -223,6 +223,53 @@ class JobTests(unittest.TestCase):
             self.assertIn(text, html)
 
 
+class ModelIndexTests(unittest.TestCase):
+    def test_only_current_models_without_a_result_wait_for_measurement(self):
+        names = ('new', 'shared', 'pool-archive', 'option-flag', 'card-flag', 'model-flag', 'withdrawn',
+                 'future-withdrawal', 'replaced', 'old-cache', 'prior-only', 'published', 'checked-off')
+        options = [dict(model=k, current=k != 'replaced', archived=k == 'option-flag')
+                   for k in names if k not in {'pool-archive', 'shared', 'old-cache'}]
+        roster = {'model_cards': {'card-flag': {'archived': True}, 'withdrawn': {'retired_on': '2000-01-01'},
+                                   'future-withdrawal': {'retired_on': '2999-01-01'}}}
+        overview = {'_brief_context': {'roster': roster}, 'models': [dict(model='model-flag', archived=True)],
+                    'pools': [dict(pool='codex', options=options, archived=[dict(model='pool-archive'), dict(model='shared')]),
+                              dict(pool='claude', options=[dict(model='shared', current=True)])]}
+        rows = [row(key, quality={}, own={}, outside=[]) for key in names]
+        next(r for r in rows if r['model'] == 'prior-only')['owner_prior'] = ['visual']
+        next(r for r in rows if r['model'] == 'checked-off').update(own={'review': {'trials': 1, 'passes': 1}},
+                                                                     sources=[])
+        next(r for r in rows if r['model'] == 'shared')['sources'].append(dict(pool='claude', availability={}))
+        evidence = {('published', 'high'): {'sources': [dict(source='artificial_analysis', value=.8)]}}
+        cards, _ = console._benchmark_data(overview, {'rows': rows}, evidence)
+        shared = next(r for r in cards['rows'] if r['model'] == 'shared')
+        self.assertEqual([s['pool'] for s in shared['sources']], ['claude'])
+        html = page.render_body(cards)
+        waiting = html.split('<details class="unmeasured-box">')[1].split('<details class="model-group">')[0]
+        self.assertEqual(set(re.findall(r'<article id="model-([^"]+)', waiting)),
+                         {'new', 'shared', 'future-withdrawal', 'prior-only'})
+        self.assertIn('Not measured yet (4 models)', waiting)
+        archive = html.split('<summary>Archived (5 models)</summary>')[1]
+        self.assertEqual(set(re.findall(r'<article id="model-([^"]+)', archive)),
+                         {'pool-archive', 'option-flag', 'card-flag', 'model-flag', 'withdrawn'})
+
+    def test_job_links_have_unique_targets_and_public_sources_use_new_tabs(self):
+        outside = dict(source='custom', metric='review', value=.9, read_on='2026-10-19', families=['review'],
+                       url='https://rank.example.test/board?x=1&y=2')
+        html = console.render_benchmarks({'rows': [row('fixture-one', family='review', outside=[outside])]})
+        from tests.test_console_agy import Page
+        nodes = Page(html).nodes
+        links = [n['attrs'] for n in nodes if n['tag'] == 'a']
+        picks = [a['href'][1:] for a in links if a.get('class') == 'pick-name']
+        self.assertTrue(picks)
+        for target in picks:
+            self.assertEqual(sum(n['attrs'].get('id') == target for n in nodes), 1)
+        sources = [a for a in links if a['href'].startswith(('https://rank.', 'https://www.vals.'))]
+        self.assertIn(outside['url'], [a['href'] for a in sources])
+        self.assertTrue(all(a.get('target') == '_blank' and 'noopener' in a.get('rel', '') for a in sources))
+        self.assertNotIn('Our recorded checks passed', html)
+        self.assertNotIn('href="javascript:', page.ranking_link(dict(outside, url='javascript:alert(1)')))
+
+
 class AvailabilityTests(unittest.TestCase):
     NOW = dt.datetime(2026, 10, 16, tzinfo=dt.timezone.utc)
     def test_pool_exhaustion_and_switches_are_read_live(self):
