@@ -20,11 +20,12 @@ public struct AlertWindow: Equatable {
     public var held = 0           // usable limit resets held that clear this window
     public var tab: String?       // the provider's tab, where the reset can be used
     public var credits: String?   // "11,872 credits": funded credits the provider holds, when it reports any
+    public var pool: String?      // the provider's pool id, for the logo its notices carry
 
     public init(key: String, label: String, used: Double, resetAt: Date?, resetText: String?, held: Int = 0, tab: String? = nil,
-                credits: String? = nil) {
+                credits: String? = nil, pool: String? = nil) {
         self.key = key; self.label = label; self.used = used; self.resetAt = resetAt; self.resetText = resetText
-        self.held = held; self.tab = tab; self.credits = credits
+        self.held = held; self.tab = tab; self.credits = credits; self.pool = pool
     }
 
     /// "🎟️ 1 held" when a reset is held, else nil.
@@ -72,6 +73,11 @@ public struct AlertEvent: Equatable {
     /// Funded credits are held for this window: the notice offers to open the provider's tab.
     public var offersCredits = false
     public var tab: String?
+    /// The provider the notice is about (its pool id); nil for Crossfeed's own notices, which carry no provider logo.
+    public var pool: String?
+
+    /// The provider logo the notice shows beside its text, if it is about one provider.
+    public var logo: ProviderLogo? { pool.flatMap(ProviderLogo.forPool) }
 }
 
 public enum AlertEngine {
@@ -96,7 +102,7 @@ public enum AlertEngine {
                     key: "\(pool.pool)|\(limit.name ?? limit.title ?? String(index))|\(limit.scope ?? "")", label: label,
                     used: min(100, max(0, used)), resetAt: limit.resetAt.flatMap { Presenter.iso.date(from: $0) },
                     resetText: presenter.resetText(limit), held: limit.held, tab: Presenter.groupID(pool),
-                    credits: presenter.creditsModel([pool])?.amount))
+                    credits: presenter.creditsModel([pool])?.amount, pool: pool.pool))
             }
         }
         return found
@@ -133,7 +139,7 @@ public enum AlertEngine {
                 memory.resetAt = window.resetAt
                 if reset {
                     events.append(AlertEvent(kind: .reset, id: "\(window.key)|reset|\(stamp)", title: "\(window.label) reset",
-                                             body: "Ready to use again."))
+                                             body: "Ready to use again.", pool: window.pool))
                 }
             } else if level > before.level, !quiet {
                 let when = window.resetText ?? ""
@@ -142,14 +148,15 @@ public enum AlertEngine {
                         let help = window.helpText
                         events.append(AlertEvent(kind: .out, id: "\(window.key)|out|\(stamp)", title: "\(window.label) used up",
                                                  body: help.isEmpty ? when : help, offersUse: window.held > 0,
-                                                 offersCredits: window.credits?.isEmpty == false, tab: window.tab))
+                                                 offersCredits: window.credits?.isEmpty == false, tab: window.tab, pool: window.pool))
                     }
                 } else if low {
                     // A held reset changes the news: the window is not about to run out, there is a way on.
                     let held = window.heldText.map { " · " + $0 }
                     events.append(AlertEvent(kind: .low, id: "\(window.key)|low|\(stamp)",
                                              title: "\(window.label) at \(Int(window.used.rounded()))%" + (held ?? ""),
-                                             body: window.held > 0 ? "A reset is held. " + when : when, offersUse: window.held > 0, tab: window.tab))
+                                             body: window.held > 0 ? "A reset is held. " + when : when, offersUse: window.held > 0, tab: window.tab,
+                                             pool: window.pool))
                 }
             }
             next.windows[window.key] = memory
@@ -174,11 +181,11 @@ public enum AlertEngine {
         for notice in notices {
             if notice.kind == "auto_reset", !notice.text.isEmpty {
                 let id = "auto|" + (notice.at ?? notice.text)
-                if remember(id), policy.mode != .quiet { events.append(AlertEvent(kind: .auto, id: id, title: notice.text, body: "")) }
+                if remember(id), policy.mode != .quiet { events.append(AlertEvent(kind: .auto, id: id, title: notice.text, body: "", pool: notice.pool)) }
             } else if notice.kind == "plan_reset", let raw = notice.id, !raw.isEmpty, let title = notice.title, !title.isEmpty {
                 let id = "plan|" + raw
                 if remember(id), policy.mode != .quiet, isNews(planResetID: raw, now: now) {
-                    events.append(AlertEvent(kind: .planReset, id: id, title: title, body: notice.body ?? ""))
+                    events.append(AlertEvent(kind: .planReset, id: id, title: title, body: notice.body ?? "", pool: notice.pool))
                 }
             }
         }

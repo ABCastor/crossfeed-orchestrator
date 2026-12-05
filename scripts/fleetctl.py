@@ -7392,7 +7392,7 @@ def auto_use_resets(state_dir: Path, readings: dict[str, dict[str, Any]], *, now
                 record = {**record, "windows": last}
                 if outcome.get("ok"):
                     record["notice"] = {"text": f"Used the {_reset_word(name)} reset automatically",
-                                        "at": iso(now), "window": name}
+                                        "at": iso(now), "window": name, "pool": pool}
                 atomic_json(path, record)
             return [{"pool": pool, "window": name, "key": chosen["key"], **{k: outcome.get(k) for k in ("ok", "sent", "error")}}]
     return []
@@ -7654,7 +7654,8 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
     # one error tile, never a failed reading.
     payload["plugins"] = plugin_tiles.glance(state_dir) if state_dir else []
     notice = auto_reset_notice(state_dir)
-    payload["notices"] = [{"kind": "auto_reset", "text": notice["text"], "at": notice["at"]}] if notice else []
+    payload["notices"] = ([{"kind": "auto_reset", "text": notice["text"], "at": notice["at"],
+                            **({"pool": notice["pool"]} if isinstance(notice.get("pool"), str) else {})}] if notice else [])
     # BR-ROUTE-USAGE-003
     pi_status = payload.get("route_usage", {}).get("pi_observations", {}).get("status")
     if pi_status in ("error", "stale"):

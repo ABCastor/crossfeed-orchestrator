@@ -73,6 +73,9 @@ if [[ -e $app || -e $agent ]]; then
 fi
 
 /usr/bin/ditto "$src" "$app"
+# Launch Services caches an app's icon; re-registering lets notifications show the current one.
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+[[ ! -x $lsregister ]] || "$lsregister" -f "$app" >/dev/null 2>&1 || true
 "$python" - "$agent" "$label" "$app/Contents/MacOS/Crossfeed" "$python" "$fleet" <<'PY'
 import os
 import plistlib

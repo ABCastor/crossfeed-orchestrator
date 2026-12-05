@@ -166,6 +166,10 @@ class HeldResetsGlanceTests(unittest.TestCase):
         (self.dir / "auto-resets.json").write_text(json.dumps({"notice": {
             "text": "Used the weekly reset automatically", "at": fleetctl.iso(NOW - dt.timedelta(hours=30)), "window": "weekly"}}))
         self.assertEqual(self.glance(runtime(10, []))[1]["notices"], [])
+        (self.dir / "auto-resets.json").write_text(json.dumps({"notice": {
+            "text": "Used the weekly reset automatically", "at": fleetctl.iso(NOW - dt.timedelta(hours=1)), "window": "weekly",
+            "pool": "claude"}}))
+        self.assertEqual(self.glance(runtime(10, []))[1]["notices"][0]["pool"], "claude")
 
     def test_a_used_up_window_with_a_reset_held_reads_used_up_plus_held(self):
         _overview, glance = self.glance(runtime(100, [grant(("weekly",))]))
@@ -213,6 +217,7 @@ class AutoUseTests(unittest.TestCase):
         self.assertEqual([(r["window"], r["ok"]) for r in result], [("weekly", True)])
         notice = fleetctl.auto_reset_notice(self.state, NOW + dt.timedelta(minutes=5))
         self.assertEqual(notice["text"], "Used the weekly reset automatically")
+        self.assertEqual(notice["pool"], "claude", "the notice names its provider, so it can carry that logo")
         self.assertIn("weekly used weekly: ok", (self.state / "auto-resets.log").read_text())
         self.assertNotIn("grant", (self.state / "auto-resets.log").read_text())
         self.assertIsNone(fleetctl.auto_reset_notice(self.state, NOW + dt.timedelta(hours=25)))

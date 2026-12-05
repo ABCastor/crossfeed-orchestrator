@@ -455,6 +455,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
                 let content = UNMutableNotificationContent()
                 content.title = event.title
                 content.body = event.body
+                // A notice about one provider carries its logo; Crossfeed's own notices show only the app's mark.
+                if let logo = event.logo, let url = NotificationLogo.file(logo),
+                   let attachment = try? UNNotificationAttachment(identifier: "logo", url: url, options: nil) {
+                    content.attachments = [attachment]
+                }
                 // "Use" opens the confirm on the provider's reset; the credits action opens the provider's tab. The reset still asks first.
                 if event.offersUse || event.offersCredits {
                     content.categoryIdentifier = event.offersUse && event.offersCredits ? Self.bothCategory

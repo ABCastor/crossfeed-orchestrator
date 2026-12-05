@@ -87,3 +87,45 @@ struct ProviderMark: View {
         }
     }
 }
+
+/// The provider logo a notification carries beside its text: the mark centred on a light paper square, written as a PNG.
+public enum NotificationLogo {
+    /// PNG bytes of `logo` on a paper square `side` pixels wide; nil when the logo's asset is missing.
+    public static func png(_ logo: ProviderLogo, side: CGFloat = 256) -> Data? {
+        guard let mark = ProviderAssets.image(logo, dark: false), mark.size.width > 0, mark.size.height > 0,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(side), pixelsHigh: Int(side), bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        let square = NSRect(x: 0, y: 0, width: side, height: side)
+        NSColor(srgbRed: 0xEF / 255, green: 0xED / 255, blue: 0xE6 / 255, alpha: 1).setFill()
+        NSBezierPath(roundedRect: square, xRadius: side * 0.22, yRadius: side * 0.22).fill()
+        let box = side * 0.56
+        let scale = min(box / mark.size.width, box / mark.size.height)
+        let size = NSSize(width: mark.size.width * scale, height: mark.size.height * scale)
+        let rect = NSRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height)
+        if mark.isTemplate {
+            // One-colour marks are templates: drawn in the panel's ink.
+            let tinted = NSImage(size: size, flipped: false) { r in
+                mark.draw(in: r)
+                NSColor(srgbRed: 0x14 / 255, green: 0x13 / 255, blue: 0x0F / 255, alpha: 1).set()
+                r.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: rect)
+        } else {
+            mark.draw(in: rect)
+        }
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    /// A fresh file for one notification: the system moves an attachment's file into its own store when the notice is added.
+    public static func file(_ logo: ProviderLogo) -> URL? {
+        guard let data = png(logo) else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("crossfeed-logo-\(UUID().uuidString).png")
+        do { try data.write(to: url, options: .atomic) } catch { return nil }
+        return url
+    }
+}

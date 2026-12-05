@@ -68,7 +68,7 @@ public enum ProviderLogo: String, CaseIterable {
     /// Crossfeed Chat's own colour mark (light and dark variants), so its tab is not a second OpenAI logo beside Codex.
     case chat
 
-    static func forPool(_ id: String) -> Self? {
+    public static func forPool(_ id: String) -> Self? {
         if id == "claude" { return .claude }
         if id == "chatgpt-work" { return .chat }
         if id.hasPrefix("codex") || id.hasPrefix("chatgpt") { return .openai }

@@ -32,6 +32,7 @@ case "$platform" in
     cp -- Resources/Fonts/*.ttf Resources/Fonts/OFL-*.txt "$staged/Contents/Resources/Fonts/"
     cp -- Resources/ProviderLogos/*.svg Resources/ProviderLogos/LICENSE-lobe-icons.txt "$staged/Contents/Resources/ProviderLogos/"
     cp -- THIRD_PARTY_NOTICES.md "$staged/Contents/Resources/"
+    cp -- Resources/AppIcon.icns "$staged/Contents/Resources/AppIcon.icns"
     /usr/bin/plutil -lint "$staged/Contents/Info.plist" >&2
     /usr/bin/codesign --force --sign - --identifier org.crossfeed.tray "$staged" >&2
     /usr/bin/codesign --verify --strict "$staged" >&2
