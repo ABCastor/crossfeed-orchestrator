@@ -12,6 +12,7 @@ struct PaceBar: View {
     var height: CGFloat = 6
     var ring: Color = CF.tile
     let label: String
+    var fill: Color = CF.machine
 
     var body: some View {
         let overhang: CGFloat = 3
@@ -27,7 +28,7 @@ struct PaceBar: View {
                 let rect = CGRect(x: x0, y: bar.minY, width: x1 - x0, height: height)
                 switch segment.kind {
                 case .fill:
-                    inner.fill(Path(rect), with: .color(CF.machine))
+                    inner.fill(Path(rect), with: .color(fill))
                 case .deficit, .surplus:
                     inner.fill(Path(rect), with: .color(segment.kind == .deficit ? CF.human : CF.spare))
                     var stripes = inner

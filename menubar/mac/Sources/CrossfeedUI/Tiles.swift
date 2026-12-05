@@ -435,6 +435,78 @@ struct PluginTile: View {
     }
 }
 
+// MARK: Crossfeed Chat
+
+struct ChatUsageReading: View {
+    let chat: ChatUsageModel
+    let show: PanelPrefs.Show
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let pro = chat.pro {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(pro.title).font(CF.face(12, .semibold))
+                        Spacer(minLength: 0)
+                        figure(pro.figure, size: 12).foregroundStyle(pro.hot ? CF.humanText : CF.ink)
+                    }
+                    PaceBar(model: pro.bar(show: show), height: 5, label: "\(pro.figure), estimated allowance", fill: pro.hot ? CF.human : CF.machine)
+                    Label("Estimated allowance", systemImage: "info.circle").font(CF.face(11)).foregroundStyle(CF.quiet)
+                }
+                .help(pro.note)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(pro.note)
+            }
+            Text(chat.summary).font(CF.face(12)).monospacedDigit().foregroundStyle(CF.quiet)
+        }
+    }
+}
+
+struct ChatUsageTile: View {
+    let chat: ChatUsageModel
+    let show: PanelPrefs.Show
+    @State private var hovered: Int?
+
+    var body: some View {
+        TileChrome {
+            VStack(alignment: .leading, spacing: 8) {
+                ChatUsageReading(chat: chat, show: show)
+                if !chat.days.isEmpty {
+                    HStack {
+                        Text("Last \(chat.days.count) days")
+                        Spacer()
+                        if let hovered, chat.days.indices.contains(hovered) {
+                            let count = chat.days[hovered]
+                            let daysAgo = chat.days.count - hovered - 1
+                            Text((daysAgo == 0 ? "Today" : "\(daysAgo)d ago") + " · \(count.formatted()) \(count == 1 ? "chat" : "chats")")
+                                .monospacedDigit()
+                        }
+                    }.font(CF.face(11)).foregroundStyle(CF.quiet)
+                    HStack(alignment: .top, spacing: 5) {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Text(max(chat.days.max() ?? 1, 1).formatted())
+                            Spacer(minLength: 0)
+                            Text("0")
+                        }.font(CF.face(10)).foregroundStyle(CF.quiet).frame(height: 32)
+                        Sparkline(days: chat.days, width: nil, height: 32, label: "Chats started per day, last \(chat.days.count) days")
+                            .overlay {
+                                HStack(spacing: 0) {
+                                    ForEach(chat.days.indices, id: \.self) { index in
+                                        Rectangle().fill(.clear).contentShape(Rectangle()).onHover { inside in
+                                            if inside { hovered = index }
+                                            else if hovered == index { hovered = nil }
+                                        }
+                                    }
+                                }.accessibilityHidden(true)
+                            }
+                    }
+                    Text("Today").font(CF.face(11)).foregroundStyle(CF.machineText).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+        }
+    }
+}
+
 // MARK: Overview
 
 struct ProviderCardTile: View {
@@ -448,6 +520,25 @@ struct ProviderCardTile: View {
     }
 
     var body: some View {
+        if let chat = card.chat {
+            Button { state.onControl(.openTab(card.id)) } label: {
+                TileChrome(vertical: 8) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 7) {
+                            if let logo = card.logo { ProviderMark(logo: logo, size: 16) }
+                            Text(card.title).font(CF.face(13, .semibold))
+                        }
+                        ChatUsageReading(chat: chat, show: state.panel.show)
+                    }
+                }
+            }
+            .buttonStyle(.plain).routed(.openTab(card.id))
+        } else {
+            standardCard
+        }
+    }
+
+    private var standardCard: some View {
         Button { state.onControl(.openTab(card.id)) } label: {
             TileChrome(vertical: 8) {
                 VStack(alignment: .leading, spacing: 0) {

@@ -463,6 +463,15 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - implemented-by: `scripts/route_usage.py:project` · `scripts/fleetctl.py:glance_payload` · `scripts/usage_page.py:route_table`.
 - tested-by: `tests/test_route_usage.py:Routes`.
 
+## BR-CHAT-USAGE-001 — Crossfeed Chat shows a weekly GPT-6 Pro estimate, not the account limit [OPERATOR-DIRECTED 2026-12-05]
+
+- RULE: The dashboard counts distinct jobs started on this Crossfeed Chat gateway (by request ID and worker claim time). Today and the 14-day chart use local calendar days; “this week” means the preceding 168 hours. Only saved GPT-6 Pro routes count against the estimate. Manual ChatGPT messages draw down the same provider allowance but are not visible to Crossfeed; the provider shows its own reset time when the limit is hit and falls back to a less capable model. This estimate is display only: it is not measured quota, is not a reset notification and does not change routing or dispatch.
+- Authority: operator requests the GPT Pro estimate and chats-started counts on the dashboard. The last published figure for Pro 200 was 200 GPT-6 Pro messages per week ([OpenAI Chat model and limits guide](https://help.openai.com/en/articles/20001354-gpt-6-and-other-models-in-chatgpt)). The current [OpenAI Pro tiers help page](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers), checked 5 December 2026, says the lower Pro 200 weekly allowance now matches the higher one but does not publish a number. The displayed default is therefore **about 200/week**, not a guarantee.
+- Configuration: `quota_pools.chatgpt-work.plan.gpt6_pro_weekly_estimate` overrides the shipped dashboard plan estimate; set `0` to hide the gauge without losing chat counts. It is separate from the existing `pro_weekly_allowance` dispatch control.
+- Review when: OpenAI publishes a new number, the account changes plan, or the ChatGPT limit notice consistently disagrees with the estimate. Check the counted routes when the Chat model picker changes.
+- implemented-by: `scripts/route_usage.py:chat_starts` · `scripts/fleetctl.py:attach_chat_starts,glance_payload` · `scripts/console-assets/panel/model.js:chatUsage` · `menubar/mac/Sources/CrossfeedCore/ChatUsage.swift:ChatUsageModel`.
+- tested-by: `tests/test_route_usage.py:ChatStartsTests` · `tests/test_business_round14.py:GlanceChatUsageTests` · `tests/panel.test.cjs` · `menubar/mac/Tests/CrossfeedCoreTests/ChatUsageTests.swift`.
+
 ## BR-DECIDE-001 — Native hosted decisions are optional [DECIDED 2026-12-03 · owner]
 - RULE: Core works without the separately installed module; no local model and no daemon. Only use a decision lane for a task when labelled evidence meets that task’s baseline. The explicit paid controls and public-only free rule still apply.
 - Authority: operator chose a modular, optional native class and explicitly excluded local models, 3 Dec.

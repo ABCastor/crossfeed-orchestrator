@@ -44,11 +44,14 @@ public struct Limit: Decodable, Equatable {
     public var note: String?
     /// Usable limit resets the account holds that clear this window (`resets_held`). Nil or 0 means none.
     public var resetsHeld: Int?
+    public var usedCount: Int?
+    public var allowance: Int?
+    public var estimated: Bool?
 
     enum CodingKeys: String, CodingKey {
         case kind, name, title, scope, minutes, usedPercent = "used_percent", resets, resetAt = "reset_at"
         case resetsInS = "resets_in_s", resetUnknown = "reset_unknown", pace, state, active, note
-        case resetsHeld = "resets_held"
+        case resetsHeld = "resets_held", usedCount = "used_count", allowance, estimated
     }
 
     public var isActive: Bool { active != false }
@@ -153,6 +156,7 @@ public struct Pool: Decodable, Equatable {
     public var resetCapacityPercent: Double?
     /// Spend, balance, models and daily activity of a pool billed per token, by prepaid credit or through a relay.
     public var api: ApiBlock?
+    public var runs: ChatRuns?
 
     /// A pool whose every model is archived or withdrawn is on its way out: the bar never leads with it.
     public var isRetired: Bool {
@@ -165,7 +169,7 @@ public struct Pool: Decodable, Equatable {
         case resetAt = "reset_at", pace, limits, gaugeError = "gauge_error", staleAgeS = "stale_age_s"
         case levelControl = "level_control", models, archivedModels = "archived"
         case credits, statusURL = "status_url", usageCost = "usage_cost", perModel = "per_model"
-        case incident, billing, modelQuota = "model_quota", tokens, limitResets = "limit_resets", api
+        case incident, billing, modelQuota = "model_quota", tokens, limitResets = "limit_resets", api, runs
         case resetCapacityPercent = "reset_capacity_percent", readingSource = "reading_source", watchPlanResets = "watch_plan_resets"
     }
 
@@ -200,6 +204,7 @@ public struct Pool: Decodable, Equatable {
         tokens = try? c.decodeIfPresent(TokenSeries.self, forKey: .tokens)
         limitResets = (try? c.decodeIfPresent([LimitReset].self, forKey: .limitResets)) ?? []
         api = try? c.decodeIfPresent(ApiBlock.self, forKey: .api)
+        runs = try? c.decodeIfPresent(ChatRuns.self, forKey: .runs)
         resetCapacityPercent = try? c.decodeIfPresent(Double.self, forKey: .resetCapacityPercent)
         if let text = try? c.decodeIfPresent(String.self, forKey: .gaugeError) {
             gaugeError = text

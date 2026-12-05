@@ -158,6 +158,10 @@ window.buildModel = function (glance, preferences) {
   // What a sparkline tile draws: the chosen metric over the chosen range, with today's figure in words.
   function sparkFor(series, tab, tile) {
     if (!series) return null;
+    if (tab === "chatgpt-work" && tabs[tab]?.chat) {
+      const { days: values, day } = tabs[tab].chat;
+      return { values, day, days: 14, metric: "requests", label: "Chats started", chats: true };
+    }
     const offered = METRICS.filter((m) => series[m]);
     if (!offered.length) return null;
     const opt = tileOptions(tab, tile);
@@ -251,6 +255,16 @@ window.buildModel = function (glance, preferences) {
     return parts.join(" ");
   }
 
+  // BR-CHAT-USAGE-001
+  function chatUsage(pool) {
+    const runs = pool.runs;
+    if (!Number.isInteger(runs?.last_7d) || !Array.isArray(runs.days)) return null;
+    const l = (pool.limits || []).find(l => l.kind === "count" && l.name === "gpt6-pro" && l.estimated === true);
+    const pro = l && l.allowance > 0 && num(l.used_count) != null ? { ...row(l),
+      title: l.title, count: l.used_count, allowance: l.allowance, note: l.note } : null;
+    return { today: runs.today, week: runs.last_7d, days: runs.days, day: runs.day, pro };
+  }
+
   // ---- one provider tab ----------------------------------------------------------------------
   function buildTab(id) {
     const pools = memberPools(id);
@@ -282,16 +296,17 @@ window.buildModel = function (glance, preferences) {
     const tokens = pools.map(tokenBlock).find(Boolean) || null;
     const series = sumSeries(pools.map(seriesOf));
     const api = isApi(id) ? apiModel(lead) : null;
+    const chat = id === "chatgpt-work" ? chatUsage(lead) : null;
     const resets = buildResets(pools);
     return {
       id, title, fullTitle: id === "antigravity" ? "Antigravity" : API_NAME[id] || PLAN_NAME[id] || title,
       shortTitle: id === "antigravity" ? "AGY" : title,
       logo: logoFor(id, pools),
       plan: planLabel(lead.plan?.name || (G.subscription_spend?.plans || []).find((p) => p.id === lead.subscription || p.id === id)?.name || lead.billing?.plan, id),
-      updated: updated(lead),
+      updated: chat ? updated({ reading_observed_at: lead.runs.observed_at || G.generated_at }) : updated(lead),
       main, secondary, windows,
       badge: main?.full ? { word: "Used up", tone: "hot" } : main?.used >= 90 ? { word: "Low", tone: "hot" } : null,
-      sections: sections.filter(s => s.rows.length || s.note), resets, credits, tokens, series, api, isApi: isApi(id),
+      chat, sections: sections.filter(s => s.rows.length || s.note), resets, credits, tokens, series, api, isApi: isApi(id),
       // The models a plan runs now, by the names the operator knows (GPT-6 Pro first on Crossfeed Chat).
       modelRows: pools.flatMap((p) => p.models || []).filter((m) => m && m.name && !m.archived && !m.retired_on),
       planModels: (lead.models || []).filter((m) => m && m.name && !m.archived).map((m) => String(m.name)),

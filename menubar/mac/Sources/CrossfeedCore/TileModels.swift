@@ -176,11 +176,14 @@ public struct ProviderPage: Equatable {
     public var models: [ApiModelRow] = []
     public var activity: TokensModel?
     public var balanceURL: URL?
+    public var chat: ChatUsageModel?
 
     /// The built-in tiles that have something to show now.
     public var available: [String] {
         var ids: [String] = []
-        if isAPI {
+        if chat != nil {
+            ids.append(TileID.limits)
+        } else if isAPI {
             ids.append(TileID.spend)
             if balance != nil { ids.append(TileID.balance) }
             if !models.isEmpty { ids.append(TileID.models) }
@@ -209,6 +212,7 @@ public struct ProviderCard: Equatable, Identifiable {
     /// Another window of this provider that is used up or nearly so, while the main one is not:
     /// "Claude and GPT used up · resets Sat 10:31". The card's own figure stays the main window's.
     public var also: String? = nil
+    public var chat: ChatUsageModel? = nil
 }
 
 public struct SubscriptionRow: Equatable, Identifiable {
@@ -468,9 +472,11 @@ extension Presenter {
         } else {
             policy = nil
         }
-        let age = pools.compactMap { $0.staleAgeS }.max() ?? ageSeconds()
-        let api = pools.count == 1 && head.map(Self.isAPI) == true
-        let read = pools.contains { $0.measured || $0.usedPercent != nil } || (api && head?.api != nil)
+        let chat = head.flatMap(ChatUsageModel.init)
+        let chatAge = head?.runs?.observedAt.flatMap(Self.controlDate).map { max(0, now.timeIntervalSince($0)) }
+        let age = chat == nil ? (pools.compactMap { $0.staleAgeS }.max() ?? ageSeconds()) : (chatAge ?? ageSeconds())
+        let api = chat == nil && pools.count == 1 && head.map(Self.isAPI) == true
+        let read = chat != nil || pools.contains { $0.measured || $0.usedPercent != nil } || (api && head?.api != nil)
         let title = agy ? "Antigravity" : (Self.titles[tab] ?? (pools.count > 1 ? tab : (head?.label ?? head?.name ?? tab)))
         let status = pools.compactMap { Self.statusURL($0.statusURL) }.first
         let billing = head.flatMap { api ? Self.billingURL($0) : nil }
@@ -490,7 +496,7 @@ extension Presenter {
                             policy: api ? nil : policy, credits: creditsModel(pools), links: links,
                             status: tab == "other" ? nil : statusModel(pools), usagePool: usagePool, isAPI: api,
                             spend: apiPool.map { apiSpend($0, show: show) ?? Self.unreadSpend }, balance: apiPool.flatMap { apiBalance($0, show: show) },
-                            models: apiPool.map(apiModels) ?? [], activity: activity, balanceURL: billing)
+                            models: apiPool.map(apiModels) ?? [], activity: activity, balanceURL: billing, chat: chat)
     }
 
     static let unreadSpend = ApiSpendModel(basis: .none, figure: "Not read", caption: "no spend reported", detail: nil, bar: nil, pace: nil,
@@ -543,6 +549,10 @@ extension Presenter {
         var heldWindow: (words: String, used: Double, full: Bool, tab: String)?
         for id in order {
             guard id != "other", let pools = byID[id], let tab = titles[id] else { continue }
+            if let chat = pools.first.flatMap(ChatUsageModel.init) {
+                cards.append(ProviderCard(id: id, title: tab.title, logo: tab.logo, tickets: 0, line: nil, window: "", chat: chat))
+                continue
+            }
             let tight = tightestLine(pools, tab: id, show: show)
             if pools.count == 1, let pool = pools.first, Self.isAPI(pool) {
                 let line = apiSpend(pool, show: show)?.card

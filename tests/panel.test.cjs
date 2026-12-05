@@ -706,3 +706,47 @@ test("Crossfeed Chat is a plan tab: run counts, GPT-6 Pro first, no spend, balan
   const gemini = render(build(withApi(), apiPrefs({})), "gemini-metered", ["spend"]);
   assert.match(gemini, /No monthly budget/);
 });
+
+// BR-CHAT-USAGE-001
+function chatWithAllowance(count, preferences = {}) {
+  const doc = glance();
+  doc.pools.push({ pool: "chatgpt-work", measured: false, limits: [{
+    kind: "count", name: "gpt6-pro", title: "GPT-6 Pro", estimated: true, used_count: count, allowance: 30,
+    used_percent: count / 30 * 100, note: "Only Crossfeed starts count; rolling 7 days.",
+  }], runs: { today: 1, last_7d: 34, day: "2026-11-27", days: [...Array(12).fill(0), 2, 1] } });
+  const ctx = build(doc, morePrefs({ tabs: ["overview", "claude", "chatgpt-work", "other"], ...preferences }));
+  ctx.window.location = { pathname: "/overview" };
+  return ctx;
+}
+
+test("Crossfeed Chat has its own arrangable Overview tile and a 14-day chats chart on its tab", () => {
+  const ctx = chatWithAllowance(26, { more_tabs: ["chatgpt-work"], tile_options: { "chatgpt-work/activity": { days: 7 } } });
+  const overview = render(ctx, "overview");
+  assert.match(overview, /data-block="provider:chatgpt-work"[\s\S]*Crossfeed Chat[\s\S]*26 of ~30 this week/);
+  assert.match(overview, /1 chat today · 34 this week/);
+  assert.doesNotMatch(overview, /class="seg-fill seg-warning"/);
+  const html = render(ctx, "chatgpt-work");
+  assert.match(html, /Estimated allowance/);
+  assert.match(html, /<summary title="Only Crossfeed starts count; rolling 7 days\."/);
+  assert.match(html, /Chats started per day/);
+  assert.match(html, /Last 14 days/);
+  assert.match(html, /data-label="27 Nov · 1 chat"/);
+  assert.match(html, /data-label="26 Nov · 2 chats"/);
+  assert.match(html, /class="today"/);
+  assert.equal((html.match(/data-point="/g) || []).length, 14);
+  const hidden = chatWithAllowance(26, { hidden_tiles: { "web-overview": ["provider:chatgpt-work"] } });
+  assert.doesNotMatch(render(hidden, "overview"), /data-block="provider:chatgpt-work"/);
+  assert.match(render(hidden, "chatgpt-work"), /26 of ~30 this week/);
+});
+
+test("the GPT-6 Pro estimate warns at 90% and never becomes a provider reset window", () => {
+  const ctx = chatWithAllowance(27);
+  const t = ctx.window.VM.tabs["chatgpt-work"];
+  assert.equal(t.chat.pro.hot, true);
+  assert.equal(t.main, null);
+  assert.equal(t.windows.length, 0);
+  assert.ok(!ctx.window.VM.upcoming.some(r => r.title === "Crossfeed Chat"));
+  assert.match(render(ctx, "chatgpt-work"), /class="seg-fill seg-warning"/);
+  assert.match(render(chatWithAllowance(32), "chatgpt-work"), /32 of ~30 this week/);
+  assert.doesNotMatch(render(chatWithAllowance(32), "chatgpt-work"), /Used up|no reset clock/);
+});
