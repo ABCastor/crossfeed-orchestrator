@@ -184,7 +184,8 @@ public struct PanelPrefs: Equatable {
     public init() {}
 
     public static func defaultTiles(for tab: String) -> [String] {
-        tab == "overview" ? overviewTiles : (tab == "other" ? ["limits"] : (apiTabs.contains(tab) ? apiTiles : providerTiles))
+        if tab == relayPool { return [TileID.limits] + apiTiles }
+        return tab == "overview" ? overviewTiles : (tab == "other" ? ["limits"] : (apiTabs.contains(tab) ? apiTiles : providerTiles))
     }
 
     /// The tile that holds a chart on a tab, if it has one: Activity on an API tab, else Tokens.

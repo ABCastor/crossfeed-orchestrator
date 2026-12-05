@@ -5,12 +5,42 @@ import os
 import re
 from pathlib import Path
 
+try:
+    from .chatgpt_catalog import picker_name
+except ImportError:
+    from chatgpt_catalog import picker_name
+
 
 PERIOD = 7
 ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:/-]{0,149}')
 
 
-def project(roster, state_dir, now, chat_file=None):
+# BR-CHAT-USAGE-001
+def chat_starts(receipts, lanes, now):
+    """Count distinct gateway jobs at the start of work, not when the answer finishes."""
+    labels = {lane['worker_label']: picker_name(lane.get('worker_row'), lane.get('worker_level'))
+              for lane in lanes if lane.get('harness') == 'chatgpt-chat'
+              and lane.get('quota_pool') == 'chatgpt-work' and lane.get('worker_label')}
+    today = dt.datetime.fromtimestamp(now).date()
+    days = [0] * 14
+    week = pro = 0
+    for receipt in receipts:
+        label = receipt.get('label')
+        claimed = receipt.get('claim_at')
+        if label not in labels or type(claimed) is not int or not 0 < claimed <= now * 1000:
+            continue
+        stamp = claimed / 1000
+        back = (today - dt.datetime.fromtimestamp(stamp).date()).days
+        if 0 <= back < len(days):
+            days[-1 - back] += 1
+        if stamp > now - PERIOD * 86400:
+            week += 1
+            pro += labels[label] == 'GPT-6 Pro'
+    return {'today': days[-1], 'last_7d': week, 'days': days, 'day': today.isoformat(),
+            'observed_at': dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat()}, pro
+
+
+def project(roster, state_dir, now, chat_file=None, *, include_chat_starts=False):
     # A subscription-only installation has no job inventory or ledger. Do not invent
     # Studio/Codex rows or read this machine's gateway for that deployment.
     if not roster.get('lanes') and not roster.get('chatgpt_gateway') and not (state_dir / 'runs.jsonl').exists():
@@ -74,6 +104,7 @@ def project(roster, state_dir, now, chat_file=None):
     except (OSError, ValueError, TypeError, AttributeError):
         unknown(False)
 
+    starts = {}
     if chat_file is None:
         # Never mix this machine's private gateway receipts into another service's roster.
         gateway = (roster.get('chatgpt_gateway') or {}).get('lane_template', {}).get('transport', {})
@@ -87,11 +118,18 @@ def project(roster, state_dir, now, chat_file=None):
         if data['version'] != 1 or not isinstance(data['receipts'], list):
             raise ValueError('unsupported receipts')
         # Gateway replaces a job's prior state by request ID. Never add wrapper runs to these counts.
-        for d in {d['request']: d for d in data['receipts']}.values():
+        receipts = {d['request']: d for d in data['receipts']}.values()
+        for d in receipts:
             stamp = (d.get('finish_at') or 0) / 1000
             if start < stamp <= now and d['label'] in labels:
                 sel = labels[d['label']]
                 count(row('chatgpt-web', sel, sel), stamp, d['outcome'], configured=sel)
+        if include_chat_starts:
+            starts['chat_starts'] = chat_starts(receipts, roster.get('lanes', []), now)
+    except FileNotFoundError:
+        unknown(True)
+        if include_chat_starts:
+            starts['chat_starts'] = chat_starts([], [], now)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         unknown(True)
-    return {'period_days': PERIOD, 'rows': sorted(rows.values(), key=lambda r: (r['route'], r['selector']))}
+    return {'period_days': PERIOD, 'rows': sorted(rows.values(), key=lambda r: (r['route'], r['selector'])), **starts}

@@ -18,6 +18,7 @@
     grid: '<svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="5.5" height="5.5" rx="1.4"/><rect x="10" y="2.5" width="5.5" height="5.5" rx="1.4"/><rect x="2.5" y="10" width="5.5" height="5.5" rx="1.4"/><rect x="10" y="10" width="5.5" height="5.5" rx="1.4"/></svg>',
     dots: '<svg viewBox="0 0 18 18" width="17" height="17" fill="currentColor"><circle cx="4" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="14" cy="9" r="1.6"/></svg>',
     plus: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
+    info: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="5"/><path d="M6 5.5v3M6 3.5v.1"/></svg>',
     grip: '<svg viewBox="0 0 6 10" width="6" height="10" fill="currentColor"><circle cx="1" cy="1" r="1"/><circle cx="5" cy="1" r="1"/><circle cx="1" cy="5" r="1"/><circle cx="5" cy="5" r="1"/><circle cx="1" cy="9" r="1"/><circle cx="5" cy="9" r="1"/></svg>',
   };
   // The Castor theme toggle (theme-toggle.html): one drawing per choice; the icon shows the choice, never the resolution.
@@ -50,12 +51,12 @@
   // means deficit, olive-green still means surplus, and the words say it too.
   let MODE = "used";
   window.setMode = (m) => { MODE = m; };
-  function bar(r, h) {
+  function bar(r, h, description) {
     const u = Math.max(0, Math.min(100, r.used));
     const v = MODE === "left" ? 100 - u : u, t = r.tick == null ? null : MODE === "left" ? 100 - r.tick : r.tick;
     let segs = "";
     if (r.full) segs = MODE === "left" ? "" : `<b class="seg-deficit" style="left:0;width:100%"></b>`;
-    else if (t == null) segs = `<b class="seg-fill" style="left:0;width:${v}%"></b>`;
+    else if (t == null) segs = `<b class="seg-fill${r.hot && r.count != null ? " seg-warning" : ""}" style="left:0;width:${v}%"></b>`;
     else if (r.delta > 0) segs = MODE === "left"
       ? `<b class="seg-fill" style="left:0;width:${v}%"></b><b class="seg-deficit" style="left:${v}%;width:${t - v}%"></b>`
       : `<b class="seg-fill" style="left:0;width:${t}%"></b><b class="seg-deficit" style="left:${t}%;width:${v - t}%"></b>`;
@@ -63,8 +64,8 @@
       ? `<b class="seg-fill" style="left:0;width:${t}%"></b><b class="seg-spare" style="left:${t}%;width:${v - t}%"></b>`
       : `<b class="seg-fill" style="left:0;width:${v}%"></b><b class="seg-spare" style="left:${v}%;width:${t - v}%"></b>`;
     const tick = t == null ? "" : `<i class="tick" style="left:${t}%"></i>`;
-    const label = `${fig(r)}${r.paceWord ? ", " + r.paceWord : ""}`;
-    return `<div class="bar" style="height:${h}px" role="img" aria-label="${esc(label)}"><span class="clip">${segs}</span>${tick}</div>`;
+    const label = description || `${fig(r)}${r.paceWord ? ", " + r.paceWord : ""}`;
+    return `<span class="bar" style="height:${h}px" role="img" aria-label="${esc(label)}"><span class="clip">${segs}</span>${tick}</span>`;
   }
   const fig = (r) => r.full ? (r.fullText || "Used up")
     : MODE === "left" ? (r.figLeft || `${Math.round(100 - r.used)}% left`) : (r.figText || `${Math.round(r.used)}% used`);
@@ -162,18 +163,20 @@
     const top = Math.ceil(max / unit) * unit;
     const topLabel = sp.metric === "cost" ? VM.dollars(top) : new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 2 }).format(top);
     const bars = values.map((value, i) => {
-      const day = VM.usageDay ? new Date(VM.usageDay + "T12:00:00Z") : new Date(VM.now);
+      const dateKey = sp.day || VM.usageDay;
+      const day = dateKey ? new Date(dateKey + "T12:00:00Z") : new Date(VM.now);
       day.setUTCDate(day.getUTCDate() - (n - 1 - i));
       const date = day.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
-      const valueText = sp.metric === "cost" ? VM.dollars(value) : value.toLocaleString("en-US") + " " + sp.metric;
+      const valueText = sp.metric === "cost" ? VM.dollars(value) : value.toLocaleString("en-US") + " " + (sp.chats ? value === 1 ? "chat" : "chats" : sp.metric);
       const label = date + " · " + valueText;
       const h = Math.min(100, 100 * value / top);
       const mark = i === n - 1 && !h ? '<line class="today-zero" x1="' + (i*10+1.4) + '" x2="' + (i*10+8.6) + '" y1="99" y2="99"/>' : "";
       return `<g data-point="${i}" data-label="${esc(label)}"><rect class="point-zone" x="${i*10}" y="0" width="10" height="100"/><rect class="${i === n-1 ? "today" : "day"}" x="${i*10+1.4}" y="${100-h}" width="7.2" height="${h}"/>${mark}</g>`;
     }).join("");
+    const head = sp.chats ? `<b>${esc(sp.label)}</b>` : `<a class="tok" href="${esc(href)}" data-href="${esc(href)}"><b class="num">${esc(sp.figure)}</b> <span class="q">${esc(sp.word)}</span></a>
+      <button type="button" class="tmore" data-act="sparkmenu" data-key="${esc(tabId + "/" + tileId)}" aria-label="Graph options">${ICON.dots}</button>`;
     return `<div class="tokline chart-tile" data-spark="${esc(tabId + "/" + tileId)}">
-      <div class="chart-head"><a class="tok" href="${esc(href)}" data-href="${esc(href)}"><b class="num">${esc(sp.figure)}</b> <span class="q">${esc(sp.word)}</span></a>
-      <button type="button" class="tmore" data-act="sparkmenu" data-key="${esc(tabId + "/" + tileId)}" aria-label="Graph options">${ICON.dots}</button></div>
+      <div class="chart-head">${head}</div>
       <div class="chart-range">Last ${n} ${n === 1 ? "day" : "days"}<output class="point-label"></output></div>
       <div class="chart-plot"><span class="chart-scale"><span>${esc(topLabel)}</span><span>0</span></span>
       <svg class="spark" viewBox="0 0 ${10*n} 100" preserveAspectRatio="none" tabindex="0" role="slider" aria-label="${esc(sp.label)} per day" aria-valuemin="1" aria-valuemax="${n}" aria-valuenow="${n}">
@@ -181,7 +184,8 @@
   }
   window.sparkInfo = (tabId, tileId) => {
     const series = tabId === "overview" ? VM.allSeries : (VM.tabs[tabId] || {}).series;
-    return VM.sparkFor(series, tabId, tileId);
+    const chart = VM.sparkFor(series, tabId, tileId);
+    return chart?.chats ? null : chart;
   };
   function linksBlock(links) {
     return `<div class="links${links.length < 2 ? " one" : ""}">` + links.map((link) =>
@@ -195,7 +199,18 @@
     const rows = VM.subs.map((s) => `<div class="srow"><span class="sn">${esc(s.name)}${s.note ? ` <span class="q">${esc(s.note)}</span>` : ""}</span><span class="sh">${s.shareText || ""}</span><span class="sf q num">${esc(s.full)}</span><span class="sy num">${esc(s.yoursText)}</span></div>`).join("");
     return `<div class="subs">${rows}<div class="srow total"><span class="sn">You pay a month</span><span class="sh"></span><span class="sf"></span><span class="sy num">${esc(VM.total)}</span></div></div>`;
   }
-  // Overview card for one provider: the same figure, bar and pace word, with the window under the bar.
+  // BR-CHAT-USAGE-001
+  const chatCount = n => Number(n).toLocaleString("en-US");
+  function chatUsageBlock(t, overview) {
+    const { today, week, pro } = t.chat;
+    const title = overview ? `<a class="chat-title" href="#tab=${t.id}" data-goto="${t.id}">${logo(t.logo, 16)}<b>${esc(t.fullTitle)}</b></a>` : "";
+    const count = pro ? `${chatCount(pro.count)} of ~${chatCount(pro.allowance)} this week` : "";
+    const gauge = pro ? `<details class="chat-pro"><summary title="${esc(pro.note)}">
+      <span class="chat-pro-line"><b>${esc(pro.title)}</b><span class="num${pro.hot ? " hot" : ""}">${esc(count)}</span></span>
+      ${bar(pro, 5, `${pro.title}: ${count}, estimated allowance`)}<span class="chat-estimate q">Estimated allowance ${ICON.info}</span>
+      </summary><p>${esc(pro.note)}</p></details>` : "";
+    return `<section class="chat-usage">${title}${gauge}<p class="chat-count q num">${chatCount(today)} ${today === 1 ? "chat" : "chats"} today · ${chatCount(week)} this week</p></section>`;
+  }
   function upcomingResets() {
     if (!VM.upcoming.length) return "";
     return `<section class="upcoming"><h2>Upcoming resets</h2><ol>${VM.upcoming.map(r =>
@@ -268,6 +283,7 @@
     if (tabId === "overview") {
       // Status shows itself while a provider has an incident, and always when the operator has added it to the tab.
       if (id === "upcoming") return !!VM.upcoming.length;
+      if (id === "provider:chatgpt-work" && VM.tabs["chatgpt-work"]?.chat) return true;
       if (id.startsWith("provider:")) return VM.stripOrder.includes(id.slice(9)) && !!VM.overview[id.slice(9)];
       if (id === "status") return VM.incidents.length > 0 || (VM.prefs.tiles?.[window.layoutKey(tabId)] || VM.prefs.tiles?.overview || []).includes("status");
       return ["alert", "providers", "subscriptions", "tokens", "links"].includes(id);
@@ -276,7 +292,7 @@
     if (tabId === "more") return id === "morelist";
     const t = VM.tabs[tabId];
     if (!t) return false;
-    if (id === "limits") return t.sections.some((s) => s.rows.length || s.note);
+    if (id === "limits") return !!t.chat || t.sections.some((s) => s.rows.length || s.note);
     if (id === "resets") return !!t.resets;
     if (id === "credits") return !!t.credits;
     if (id === "tokens") return !!(t.tokens || t.series);
@@ -313,9 +329,11 @@
       const showProviders = !(VM.prefs.hidden_tiles?.overview || []).includes("providers");
       listed = listed.flatMap(id => id === "providers" ? [...(showProviders ? providers : []), "upcoming"] : [id]);
       if (!listed.includes("upcoming")) listed.push("upcoming");
+      const chat = "provider:chatgpt-work";
+      if (VM.tabs["chatgpt-work"]?.chat && !listed.includes(chat)) listed.splice(listed.indexOf("upcoming"), 0, chat);
       if (tiles[key]) {
         listed = [...tiles[key], ...listed.filter(id => !tiles[key].includes(id))];
-        listed = listed.filter(id => !id.startsWith("provider:") || (showProviders && providers.includes(id)));
+        listed = listed.filter(id => !id.startsWith("provider:") || id === chat || (showProviders && providers.includes(id)));
       }
     }
     if (tabId === "overview" && VM.incidents.length && !listed.includes("status")) {
@@ -345,6 +363,7 @@
       if (id === "alert") inner = alertBlock();
       else if (id === "providers") inner = providersBlock();
       else if (id === "upcoming") inner = upcomingResets();
+      else if (id === "provider:chatgpt-work" && VM.tabs["chatgpt-work"]?.chat) inner = chatUsageBlock(VM.tabs["chatgpt-work"], true);
       else if (id.startsWith("provider:")) inner = overviewCard(id.slice(9));
       else if (id === "subscriptions") inner = subsBlock();
       else if (id === "tokens") inner = sparkTile(VM.allSeries, "overview", "tokens", "/usage");
@@ -356,7 +375,7 @@
       inner = moreBlock();
     } else {
       const t = VM.tabs[tabId];
-      if (id === "limits") inner = limitsBlock(t);
+      if (id === "limits") inner = t.chat ? chatUsageBlock(t, false) : limitsBlock(t);
       else if (id === "resets") inner = resetsBlock(t, o);
       else if (id === "credits") inner = creditsBlock(t);
       else if (id === "tokens") inner = sparkTile(t.series, tabId, "tokens", usageHref(t));
@@ -386,10 +405,11 @@
       { id: "more", title: "More", icon: "dots" }];
     return `<nav class="tabs${all.length > 7 ? " dense" : ""}" role="tablist">` + all.map((t) => {
       const on = t.id === "more" ? inMore : t.id === sel;
-      const r = t.id === "more" ? VM.moreRow : VM.overview[t.id] && VM.overview[t.id].row;
+      const r = t.id === "more" ? VM.moreRow : VM.tabs[t.id]?.chat?.pro || VM.overview[t.id]?.row;
       const mark = t.logo ? logo(t.logo, 17) : `<span class="glyph">${ICON[t.icon]}</span>`;
       const fixed = t.id === "overview" || t.id === "more";
-      const tick = r ? `<i class="qt"><b class="${r.hot ? "hot" : ""}" style="width:${Math.max(2, MODE === "left" ? 100 - r.used : r.used)}%"></b></i>` : `<i class="qt"></i>`;
+      const value = r ? (MODE === "left" ? 100 - r.used : r.used) : 0;
+      const tick = `<i class="qt">${value > 0 ? `<b class="${r.hot ? "hot" : ""}" style="width:${value}%"></b>` : ""}</i>`;
       return `<button type="button" role="tab" aria-selected="${on}" class="tab${on ? " on" : ""}${fixed ? " fixed" : ""}" data-tab-id="${esc(t.id)}"><span class="tlift">${mark}<span class="tl">${esc(t.title)}</span>${tick}</span></button>`;
     }).join("") + `</nav>`;
   }

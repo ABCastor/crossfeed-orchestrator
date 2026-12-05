@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import datetime as dt
 import json
 from pathlib import Path
 import sys
@@ -38,6 +39,58 @@ class Routes(unittest.TestCase):
             self.assertEqual(0,totals['chatgpt:instant']['jobs'])
             self.assertEqual((1,'native'),(totals['codex']['jobs'],totals['codex']['observed_model']))
             self.assertIn('Jobs by route',usage_page.route_table({'rows':list(totals.values())}))
+
+class ChatStartsTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.state = Path(folder.name)
+        self.receipts = self.state / 'receipts.json'
+        self.now = int(dt.datetime(2025, 1, 15, 12).timestamp())
+        self.roster = {'lanes': [self.lane('reasoner', 'GPT-6', 'pro'), self.lane('legacy-name', 'Latest', 'pro'),
+                                 self.lane('high', 'GPT-6', 'high'), self.lane('old-pro', 'GPT-5.6', 'pro'),
+                                 self.lane('elsewhere', 'GPT-6', 'pro', 'another-account')]}
+
+    @staticmethod
+    def lane(label, row, level, pool='chatgpt-work'):
+        return {'worker_label': label, 'worker_row': row, 'worker_level': level,
+                'selector': 'chatgpt:' + label, 'harness': 'chatgpt-chat', 'quota_pool': pool}
+
+    def receipt(self, request, label, ago, **fields):
+        return dict({'request': request, 'label': label, 'claim_at': (self.now - ago) * 1000,
+                     'finish_at': self.now * 1000, 'outcome': 'completed'}, **fields)
+
+    def project(self):
+        return route_usage.project(self.roster, self.state, self.now, self.receipts, include_chat_starts=True)
+
+    # BR-CHAT-USAGE-001
+    def test_chat_starts_are_deduplicated_and_use_claim_time_and_only_gpt6_pro_routes(self):
+        week = 7 * 86400
+        rows = [self.receipt('a', 'reasoner', 12), self.receipt('a', 'reasoner', 12),
+                self.receipt('b', 'legacy-name', week - 1, finish_at=None, outcome='claimed'),
+                self.receipt('c', 'reasoner', week), self.receipt('d', 'high', 5),
+                self.receipt('e', 'old-pro', 2 * 86400), self.receipt('f', 'elsewhere', 1),
+                self.receipt('g', 'reasoner', -1), self.receipt('h', 'reasoner', 30, claim_at=None),
+                self.receipt('i', 'unknown', 40), self.receipt('j', 'reasoner', 14 * 86400)]
+        self.receipts.write_text(json.dumps({'version': 1, 'receipts': rows}))
+        (self.state / 'runs.jsonl').write_text(json.dumps({'harness': 'chatgpt-chat', 'quota_pool': 'chatgpt-work'}))
+        result = self.project()
+        counts, pro = result['chat_starts']
+        self.assertEqual(pro, 2)
+        self.assertEqual((counts['today'], counts['last_7d'], counts['day']), (2, 4, '2025-01-15'))
+        self.assertEqual(counts['days'], [0] * 6 + [2, 0, 0, 0, 0, 1, 0, 2])
+        self.assertEqual(next(r['jobs'] for r in result['rows'] if r['selector'] == 'chatgpt:legacy-name'), 0)
+
+    # BR-CHAT-USAGE-001
+    def test_zero_without_jobs_but_unreadable_is_not_an_authoritative_zero(self):
+        for create_receipts in (False, True):
+            if create_receipts:
+                self.receipts.write_text(json.dumps({'version': 1, 'receipts': []}))
+            counts, pro = self.project()['chat_starts']
+            self.assertEqual((counts['today'], counts['last_7d'], counts['days'], pro), (0, 0, [0] * 14, 0))
+        self.receipts.write_text('{')
+        self.assertNotIn('chat_starts', self.project())
+
 
 if __name__ == '__main__':
     unittest.main()

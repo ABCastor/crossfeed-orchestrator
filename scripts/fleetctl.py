@@ -5481,6 +5481,10 @@ def pool_limits(
     return limits, renews_at
 
 
+# BR-CHAT-USAGE-001: display-only plan facts, not the dispatch meter's pro_weekly_allowance.
+CHAT_PLAN_ESTIMATES = {"chatgpt-work": {"gpt6_pro_weekly_estimate": 200}}
+
+
 def pool_plan(config: dict[str, Any], snapshot: dict[str, Any] | None) -> dict[str, Any]:
     """The pool's plan, minimal: name, monthly price, billing kind, allowance estimate.
 
@@ -7598,24 +7602,50 @@ def refresh_api_usage(state_dir: Path, roster: dict[str, Any], *, force: bool = 
         pass
 
 
-def route_activity(roster, state_dir, now):
+def route_activity(roster, state_dir, now, *, include_chat_starts=False):
     try:
         from scripts.route_usage import project
     except ImportError:
         from route_usage import project
-    activity = project(roster, state_dir, now)
+    activity = project(roster, state_dir, now, include_chat_starts=include_chat_starts)
     pi = pi_observations.summary(state_dir, now=now)
     if pi["status"] != "not_read":
         activity["pi_observations"] = pi  # not job rows; never sent to scoring or quota logic
     return activity
 
 
+# BR-CHAT-USAGE-001
+def attach_chat_starts(rows: list[dict], roster: dict, chat_starts: tuple[dict, int]) -> None:
+    for row in rows:
+        pool = row["pool"]
+        if pool not in CHAT_PLAN_ESTIMATES:
+            continue
+        row["runs"], pro = chat_starts
+        config = api_usage.pool_config(roster, pool)
+        plan = config.get("plan") if isinstance(config.get("plan"), dict) else {}
+        key = "gpt6_pro_weekly_estimate"
+        allowance = plan.get(key, CHAT_PLAN_ESTIMATES[pool][key])
+        if type(allowance) is not int or allowance <= 0:
+            continue
+        row["plan"][key] = allowance
+        row["limits"].append({
+            "kind": "count", "name": "gpt6-pro", "title": "GPT-6 Pro",
+            "used_count": pro, "allowance": allowance, "used_percent": pro * 100 / allowance,
+            "estimated": True,
+            "note": "Only chats Crossfeed started are counted. Chats you type in the ChatGPT app count against the same "
+                    "limit but aren’t visible here. This estimate covers a rolling 7 days. ChatGPT shows its own reset time "
+                    "when you hit the limit and falls back to a less capable model.",
+        })
+
+
 def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None,
                    state_dir: Path | None = None, prefs: dict[str, Any] | None = None) -> dict:
     ledger = subscriptions.view(subscriptions.path_for(overlay), roster, overview, state_dir=state_dir)
     payload = menubar_renderer().as_json(overview, lead, subscriptions.tray_summary(ledger))
+    chat_starts = None
     if state_dir:
-        activity = route_activity(roster, state_dir, time.time())
+        activity = route_activity(roster, state_dir, time.time(), include_chat_starts=True)
+        chat_starts = activity.pop("chat_starts", None)
         if activity["rows"] or "pi_observations" in activity:
             payload["route_usage"] = activity
     payload["subscriptions"] = overview.get("subscriptions", [])
@@ -7681,6 +7711,8 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
     payload["notices"] += used_up_notices(payload["pools"], state_dir, prefs=prefs)
     # BR-QUOTA-008: a window that just reset, once per id.
     payload["notices"] += plan_reset_notices(payload["pools"], state_dir, prefs=prefs)
+    if chat_starts is not None:
+        attach_chat_starts(payload["pools"], roster, chat_starts)
     return payload
 
 

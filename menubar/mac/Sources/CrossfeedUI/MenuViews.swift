@@ -486,6 +486,9 @@ struct ProviderPageView: View {
         return ids.compactMap { id -> TileItem? in
             switch id {
             case TileID.limits:
+                if let chat = page.chat {
+                    return TileItem(id: id, content: AnyView(ChatUsageTile(chat: chat, show: state.panel.show)))
+                }
                 return TileItem(id: id, link: usage, content: AnyView(LimitsTile(groups: page.groups, notMetered: page.notMetered, usagePool: page.usagePool)))
             case TileID.resets: return TileItem(id: id, content: AnyView(ResetsTile(rows: page.resets, state: state)))
             case TileID.tokens:

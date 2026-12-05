@@ -193,6 +193,53 @@ class ChatIsASubscriptionTests(unittest.TestCase):
         self.assertEqual(fleetctl.pool_plan({"plan": {"name": "x"}}, None)["billing"], None)   # control: nothing invented
 
 
+class GlanceChatUsageTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.state = Path(folder.name)
+        self.pool = "chatgpt-work"
+        self.config = {"plan": {"name": "Chat plan", "limit": "none-known"}, "billing": "subscription",
+                       "pro_weekly_allowance": 2}
+        self.roster = {"quota_pools": {self.pool: self.config}, "lanes": [{**CHAT_LANE,
+                       "selector": "chatgpt:latest-pro", "model_key": "chatgpt:latest-pro",
+                       "worker_label": "latest-pro", "worker_row": "GPT-6",
+                       "worker_level": "pro"}], "chatgpt_gateway": {"lane_template": {"transport": {
+                           "api_base": "http://127.0.0.1:4319/v1"}}}}
+
+    def glance(self):
+        with (mock.patch.dict("os.environ", {"CROSSFEED_HOME": str(self.state)}),
+              mock.patch.object(fleetctl.time, "time", return_value=NOW.timestamp())):
+            overview = fleetctl.fleet_overview(self.roster, {}, self.state, NOW, refresh_extras=False)
+            result = fleetctl.glance_payload(self.state / "overlay.json", self.roster, overview, None, self.state, prefs={})
+        return result, next(row for row in result["pools"] if row["pool"] == self.pool)
+
+    # BR-CHAT-USAGE-001
+    def test_estimate_reuses_the_local_job_counts_but_never_becomes_a_measured_limit(self):
+        stamp = int(NOW.timestamp() * 1000)
+        (self.state / "receipts.json").write_text(json.dumps({"version": 1, "receipts": [
+            {"request": "job", "label": "latest-pro", "claim_at": stamp, "finish_at": stamp, "outcome": "completed"}]}))
+        result, row = self.glance()
+        self.assertNotIn("chat_starts", result["route_usage"])
+        self.assertEqual((row["runs"]["today"], row["runs"]["last_7d"]), (1, 1))
+        gauge, = row["limits"]
+        self.assertEqual((gauge["kind"], gauge["name"], gauge["used_count"], gauge["allowance"], gauge["estimated"]),
+                         ("count", "gpt6-pro", 1, 200, True))
+        self.assertNotIn("reset_at", gauge)
+        self.assertFalse(row["measured"])
+        self.assertIsNone(row["used_percent"])
+        self.assertNotIn("api", row)
+        self.config["plan"]["gpt6_pro_weekly_estimate"] = 1
+        result, overridden = self.glance()
+        self.assertEqual(overridden["limits"][0]["used_percent"], 100)
+        self.assertFalse(any(n.get("pool") == self.pool for n in result["notices"]))
+        self.assertEqual(self.roster["chatgpt_pro_usage"][self.pool]["allowance"], 2)
+        self.config["plan"]["gpt6_pro_weekly_estimate"] = 0
+        _, hidden = self.glance()
+        self.assertEqual(hidden["limits"], [])
+        self.assertEqual(hidden["runs"], row["runs"])
+
+
 class ProNameTests(unittest.TestCase):
     def lane(self, level, row="GPT-6"):
         return {"model": f"chatgpt:latest-{level}", "lanes": [{"harness": "chatgpt-chat", "worker_row": row, "worker_level": level}]}
