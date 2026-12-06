@@ -12,7 +12,7 @@ Two layers, both here so every wrapper shares one rule:
   check    refuses before launch (exit 5) when a worker's folder is inside or contains a protected
            root in a mode that can write; when an output file (--last, --events) lands in one;
            when a Codex config grants a protected writable root; or when the brief names a
-           protected path as somewhere to put things ("Output folder: ~/Second Brain/1_Notes/...").
+           protected path as somewhere to put things ("Output folder: <the vault>/...").
   profile  prints a macOS Seatbelt profile that denies every file write under the protected roots.
            Wrappers launch the worker CLI under /usr/bin/sandbox-exec with it, so the whole worker
            process tree (its shell commands, MCP servers it starts, any copy or mv) cannot write

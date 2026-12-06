@@ -378,6 +378,7 @@ extension Presenter {
         var rows: [ResetRow] = []
         func win(_ key: String) -> String {
             if key == "weekly" { return "Weekly" }
+            if key == "session" { return "5-hour" }
             if key.hasPrefix("claude-weekly-scoped-") {
                 let name = String(key.dropFirst("claude-weekly-scoped-".count))
                 return name.prefix(1).uppercased() + name.dropFirst()
@@ -398,7 +399,8 @@ extension Presenter {
                 let ask = "Use the " + (name == "Weekly" ? "weekly" : name) + " reset?"
                 rows.append(ResetRow(id: reset.key ?? "\(pool.pool)-\(index)", name: reset.left > 1 ? "\(name) ×\(reset.left)" : name,
                                      next: reset.next, until: until, key: reset.key,
-                                     canUse: tab == "claude" && pool.pool == "claude" && reset.key != nil && reset.usableNow,
+                                     canUse: ResetRunnerPool.usable.contains(pool.pool) && tab == pool.pool && reset.key != nil
+                                         && reset.usableNow,
                                      ask: ask, effect: effect.isEmpty ? nil : effect))
             }
         }

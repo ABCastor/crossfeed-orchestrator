@@ -18,7 +18,7 @@ public struct TokenSeries: Decodable, Equatable {
     }
 }
 
-/// A limit reset the account holds. Claude's carry `key`, the handle `fleetctl use-reset claude --key` takes.
+/// A limit reset the account holds. Claude's and Codex's carry `key`, the handle `fleetctl use-reset <pool> --key` takes.
 public struct LimitReset: Decodable, Equatable {
     public var label: String
     public var left: Int
@@ -172,7 +172,7 @@ public struct PluginEntry: Decodable, Equatable, Identifiable {
 
 // MARK: Using a Claude reset
 
-/// What `fleetctl use-reset claude --key <key> --yes --json` printed, in the few words the menu shows.
+/// What `fleetctl use-reset <pool> --key <key> --yes --json` printed, in the few words the menu shows.
 public enum ResetOutcome: Equatable {
     case used(left: Int)
     case failed(String)
@@ -187,4 +187,10 @@ public enum ResetOutcome: Equatable {
         let reason = (object["error"] as? String).map { Presenter.sentence($0, limit: 90) } ?? "Not used"
         return .failed(reason)
     }
+}
+
+/// The pools whose resets the menu can use, and which one a handle belongs to: Codex handles start "codex-".
+public enum ResetRunnerPool {
+    public static let usable: Set<String> = ["claude", "codex"]
+    public static func of(key: String) -> String { key.hasPrefix("codex-") ? "codex" : "claude" }
 }

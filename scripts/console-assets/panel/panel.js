@@ -307,10 +307,11 @@
     save("Graph changed.", true);
   }
 
-  // ---- one attempt at a Claude reset -----------------------------------------------------------
+  // ---- one attempt at a limit reset: Codex handles start "codex-", the rest are Claude's -----------
   async function useReset(key) {
     S.confirm = null; S.confirmError = null;
-    const body = new URLSearchParams({ t: TOKEN, pool: "claude", key: key || "" });
+    const pool = String(key || "").startsWith("codex-") ? "codex" : "claude";
+    const body = new URLSearchParams({ t: TOKEN, pool, key: key || "" });
     let text = "";
     try {
       const response = await fetch("/use-reset", {

@@ -6964,8 +6964,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     use_reset = sub.add_parser(
         "use-reset",
-        help="use one Claude limit-reset grant: say which one, and send the single claim only with --yes")
-    use_reset.add_argument("pool", choices=("claude",), help="the pool whose reset grants to use")
+        help="use one Claude or Codex limit reset: say which one, and send the single claim only with --yes")
+    use_reset.add_argument("pool", choices=("claude", "codex"), help="the pool whose limit resets to use")
     use_reset.add_argument("--key", required=True,
                            help="the grant's handle: the first window it clears, as glance's limit_resets show it")
     use_reset.add_argument("--yes", action="store_true", help="actually use the reset; without this nothing is sent")
@@ -7404,7 +7404,7 @@ def _reread_after_reset(args, state_dir: Path) -> None:
     try:
         roster = read_overlay(Path(getattr(args, "overlay", None) or DEFAULT_OVERLAY).expanduser(), state_dir)
         sources = {pool: cfg for pool, cfg in quota_sources(roster).items()
-                   if cfg.get("oracle") == "claude" or pool == args.pool}
+                   if cfg.get("oracle") == args.pool or pool == args.pool}
         if sources:
             refresh_stale_pools(state_dir, list(sources), roster=roster, force=True, auto_use=False)
     except Exception:  # noqa: BLE001 - the claim already happened; a failed re-read leaves the next refresh to it
@@ -7412,7 +7412,10 @@ def _reread_after_reset(args, state_dir: Path) -> None:
 
 
 def use_reset_command(args, state_dir: Path) -> int:
-    """One Claude limit-reset grant, chosen by its handle: say which, and only --yes spends it (BR-QUOTA-003)."""
+    """One limit reset, chosen by its handle: say which, and only --yes spends it (BR-QUOTA-003)."""
+    if args.pool == "codex":
+        return _use_codex_reset(args, state_dir)
+
     def say(payload: dict) -> None:
         if args.json:
             print(json.dumps(payload, sort_keys=True))
@@ -7474,6 +7477,68 @@ def use_reset_command(args, state_dir: Path) -> int:
         return 0
     return stop(f"the reset was sent but {grant['label']} still shows {left} left",
                 label=grant["label"], left=left, sent=True)
+
+
+def _use_codex_reset(args, state_dir: Path) -> int:
+    """One Codex reset credit, by the handle glance shows: the soonest-expiring credit behind it, one consume call."""
+    def say(payload: dict) -> None:
+        if args.json:
+            print(json.dumps(payload, sort_keys=True))
+        elif payload.get("ok"):
+            print(f"Used: {payload['label']}. Left: {payload['left']}")
+        else:
+            print("fleetctl: " + payload["error"], file=sys.stderr)
+
+    def stop(error: str, **shown) -> int:
+        say({"ok": False, "pool": "codex", "key": args.key, "label": shown.get("label"),
+             "left": shown.get("left"), "sent": bool(shown.get("sent")), "error": error})
+        return 1
+
+    headers = native_usage.codex_auth_headers()
+    if headers is None:
+        return stop("no owner-only Codex sign-in available")
+
+    def find() -> tuple[dict | None, int, str | None]:
+        rows, error = native_usage.codex_claim_credits(headers)
+        if error:
+            return None, 0, error
+        total = sum(len(row["credit_ids"]) for row in rows)
+        return next((row for row in rows if row.get("key") == args.key and row["credit_ids"]), None), total, None
+
+    row, total, error = find()
+    if error:
+        return stop(error)
+    if row is None:
+        return stop(f"no limit reset with the key {args.key} in the current reading")
+    if not args.yes:
+        if args.json:
+            print(json.dumps({"ok": True, "pool": "codex", "key": row["key"], "label": row["label"], "left": total,
+                              "total": total, "sent": False, "would_use": True}, sort_keys=True))
+        else:
+            print(f"Would use: {row['label']}. Left: {total} (add --yes to use it)")
+        return 0
+    row, total, error = find()   # a fresh answer, then exactly one consume call
+    if error:
+        return stop(error)
+    if row is None:
+        return stop(f"no limit reset with the key {args.key} in the fresh reading; nothing was sent")
+    status, answer = native_usage.post_codex_reset_consume(row["credit_ids"][0], headers,
+                                                           native_usage.codex_reset_request_id())
+    if status is None:
+        return stop("the reset request could not be sent", label=row["label"])
+    code = answer.get("code")
+    if not 200 <= status < 300:
+        return stop(f"OpenAI did not accept the reset (HTTP {status})", label=row["label"])
+    if code != "reset":
+        why = {"nothing_to_reset": "Codex says there is nothing to reset right now; the reset was kept",
+               "no_credit": "that reset is no longer available", "already_redeemed": "that reset was already used"}
+        return stop(why.get(code, f"Codex answered {code or 'nothing readable'}; the reset may not have been used"),
+                    label=row["label"], sent=True)
+    _reread_after_reset(args, state_dir)
+    _after, left, error = find()
+    say({"ok": True, "pool": "codex", "key": row["key"], "label": row["label"],
+         "left": max(0, total - 1) if error else left, "total": total, "sent": True, "error": None})
+    return 0
 
 
 def panel_command(args) -> int:

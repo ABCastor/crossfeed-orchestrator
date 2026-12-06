@@ -351,11 +351,13 @@ class Console:
         """The same validate-and-write `fleetctl panel set` performs, so the two cannot disagree."""
         return panel_prefs.save(document)
 
-    def use_claude_reset(self, key: str) -> tuple[bool, str]:
-        """One attempt, through the same function `fleetctl use-reset claude --key K --yes` calls."""
+    def use_reset(self, pool: str, key: str) -> tuple[bool, str]:
+        """One attempt, through the same function `fleetctl use-reset <pool> --key K --yes` calls."""
+        if pool not in ("claude", "codex"):
+            return False, "Only Claude and Codex have limit resets."
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}", key or ""):
             return False, "That is not a reset key the glance shows."
-        argv = types.SimpleNamespace(command="use-reset", pool="claude", key=key, yes=True, json=True,
+        argv = types.SimpleNamespace(command="use-reset", pool=pool, key=key, yes=True, json=True,
                                      overlay=self.overlay_path)
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
@@ -3081,12 +3083,12 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                 self._send(200, b'{"ok":true}', 'application/json; charset=utf-8')
                 return
             if path == '/use-reset':
-                # Claude only, one attempt, and the plain outcome back: the panel shows it, then reads again.
+                # Claude or Codex, one attempt, and the plain outcome back: the panel shows it, then reads again.
                 pool = fields.get('pool', [''])[0]
-                if pool != 'claude':
-                    self._send(400, b"Only Claude has limit resets.", "text/plain; charset=utf-8")
+                if pool not in ('claude', 'codex'):
+                    self._send(400, b"Only Claude and Codex have limit resets.", "text/plain; charset=utf-8")
                     return
-                ok, outcome = console.use_claude_reset(fields.get('key', [''])[0])
+                ok, outcome = console.use_reset(pool, fields.get('key', [''])[0])
                 self._send(200 if ok else 409, outcome.encode("utf-8"), "text/plain; charset=utf-8")
                 return
             pool = fields.get("pool", [""])[0]

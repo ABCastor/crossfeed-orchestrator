@@ -28,7 +28,7 @@ Never hand a peer or worker work your session was refused. Record the blocker an
 
 ## The operator's vault is never a worker write target (BR-VAULT-001)
 
-Why: on 18-20 Oct 2026 a Task Manager lead put "Output folder: ~/Second Brain/1_Notes/... (images in images/)" in the preamble of every worker brief and launched Codex (`danger-full-access`) and Antigravity workers with the vault as `--dir`; ~300 MB of screenshots landed in the vault and its git history. Claude Code hooks never ran on those vendors.
+Why: on 18-20 Oct 2026 a Task Manager lead put "Output folder: <the vault>/... (images in images/)" in the preamble of every worker brief and launched Codex (`danger-full-access`) and Antigravity workers with the vault as `--dir`; ~300 MB of screenshots landed in the vault and its git history. Claude Code hooks never ran on those vendors.
 
 What the wrappers do now (`scripts/vault_guard.py`):
 - Refuse with exit 5, before creating `--dir`, taking a lease or starting a model: a write-capable run whose `--dir` is inside or contains the vault; a `--last`/`--events`/`--log` inside it; a Codex config that makes it writable; a brief that names it as a place to put things. `fleetctl.py dispatch` refuses the same upfront.

@@ -268,15 +268,16 @@ class PanelServerTests(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertIn("no limit reset", body)
 
-    def test_only_claude_has_a_reset_and_only_a_key_the_glance_shows(self):
+    def test_only_claude_and_codex_have_a_reset_and_only_a_key_the_glance_shows(self):
         called = []
         with patch.object(fleetctl, "use_reset_command", lambda argv, state_dir: called.append(argv)):
-            self.assertEqual(self.post_form("/use-reset", {"t": self.app.form_token, "pool": "codex", "key": "weekly"})[0], 400)
+            self.assertEqual(self.post_form("/use-reset", {"t": self.app.form_token, "pool": "copilot", "key": "weekly"})[0], 400)
             self.assertEqual(self.post_form("/use-reset", {"t": self.app.form_token, "pool": "claude",
                                                            "key": "../../etc/passwd"})[0], 409)
-        self.assertEqual(called, [])
+            self.assertEqual(called, [])
+            self.post_form("/use-reset", {"t": self.app.form_token, "pool": "codex", "key": "codex-weekly"})
+        self.assertEqual([(argv.pool, argv.key, argv.yes) for argv in called], [("codex", "codex-weekly", True)])
         self.assertEqual(self.post_form("/use-reset", {"t": "wrong", "pool": "claude", "key": "weekly"})[0], 403)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,6 +47,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from urllib.parse import quote, urlencode
 from pathlib import Path
 from typing import Any, Callable
@@ -363,6 +364,7 @@ CODEX_OAUTH_SOURCE = "codex-oauth-usage"
 CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 CODEX_RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
 CODEX_RESET_CREDITS_SOURCE = "codex-oauth-rate-limit-reset-credits"
+CODEX_RESET_CONSUME_URL = CODEX_RESET_CREDITS_URL + "/consume"
 
 
 def _mapping(value: Any) -> dict[str, Any]:
@@ -383,6 +385,17 @@ def _credit(balance, unit, source, expires_at=None, renews_at=None):
 CODEX_RESET_KIND = "codex_reset_credit"
 CODEX_RESET_WINDOW_NAMES = {"seven_day": "weekly", "weekly": "weekly", "weekly_all": "weekly",
                             "five_hour": "session", "session": "session"}
+# A "Full reset" (`reset_type: codex_rate_limits`) names no windows: it clears every Codex window.
+CODEX_FULL_RESET_TYPE = "codex_rate_limits"
+CODEX_FULL_RESET_CLEARS = ["weekly", "session"]
+
+
+def _codex_credit_clears(row: dict[str, Any], fallback_clears: Any) -> list[str]:
+    """The windows one credit clears: its own list, the answer's, or every window for a full reset."""
+    clears = _reset_clear_names(row.get("clears", fallback_clears), CODEX_RESET_WINDOW_NAMES)
+    if not clears and row.get("reset_type") == CODEX_FULL_RESET_TYPE:
+        clears = list(CODEX_FULL_RESET_CLEARS)
+    return clears
 
 
 def _reset_clear_names(raw: Any, names: dict[str, str]) -> list[str]:
@@ -409,17 +422,31 @@ def _codex_reset_rows(usable: list[tuple[str | None, dict[str, Any]]],
     for expiry, members in grouped.items():
         clears: list[str] = []
         for member in members:
-            for name in _reset_clear_names(member.get("clears", fallback_clears), CODEX_RESET_WINDOW_NAMES):
+            for name in _codex_credit_clears(member, fallback_clears):
                 if name not in clears:
                     clears.append(name)
         rows.append({"label": "Limit reset", "left": len(members), "total": len(members), "clears": clears,
                      "expires_at": expiry, "usable_now": True, "kind": CODEX_RESET_KIND})
     rows.sort(key=lambda row: (row["expires_at"] is None, row["expires_at"] or ""))
+    _codex_reset_keys(rows)
     return rows
 
 
-def parse_codex_reset_credits(payload: Any, observed_at: dt.datetime) -> dict[str, Any] | None:
-    """Only available, unexpired credits; never persist redemption identifiers."""
+def _codex_reset_keys(rows: list[dict[str, Any]]) -> None:
+    """A short stable handle per row, "codex-" and the first window it clears, made unique. Never a credit id."""
+    used: set[str] = set()
+    for row in rows:
+        base = "codex-" + (row["clears"][0] if row["clears"] else "limit-reset")
+        key, count = base, 1
+        while key in used:
+            count += 1
+            key = f"{base}-{count}"
+        used.add(key)
+        row["key"] = key
+
+
+def _usable_codex_credits(payload: Any, observed_at: dt.datetime) -> list[tuple[str | None, dict[str, Any]]] | None:
+    """(expiry, credit) for each available, unexpired credit, soonest expiry first; None when unreadable."""
     root = _mapping(payload)
     rows = root.get("credits")
     if not isinstance(rows, list) or type(root.get("available_count")) is not int:
@@ -435,6 +462,74 @@ def parse_codex_reset_credits(payload: Any, observed_at: dt.datetime) -> dict[st
             continue
         usable.append((_iso(expiry) if expiry else None, row))
     usable.sort(key=lambda item: (item[0] is None, item[0] or ""))
+    return usable
+
+
+def codex_auth_headers() -> dict[str, str] | None:
+    """The headers Codex's own sign-in allows; None without an owner-only sign-in. Never printed."""
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        credentials = _mapping(_json(_owner_file(home / "auth.json").decode("utf-8")))
+    except (OSError, ValueError, RecursionError):
+        return None
+    tokens = _mapping(credentials.get("tokens"))
+    token, account = tokens.get("access_token"), tokens.get("account_id")
+    if not isinstance(token, str) or not re.fullmatch(r"[!-~]{1,16000}", token):
+        return None
+    headers = {"Authorization": f"Bearer {token}", "User-Agent": "CodexBar", "Accept": "application/json"}
+    if isinstance(account, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", account):
+        headers["ChatGPT-Account-Id"] = account
+    return headers
+
+
+def codex_claim_credits(headers: dict[str, str], timeout: float = 10, opener: Callable[..., Any] | None = None,
+                        observed_at: dt.datetime | None = None) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """The reset rows a reading shows, each with the credit ids behind it (soonest expiry first), or an error.
+
+    For the claim only: the ids are never written to a snapshot, a receipt or a log.
+    """
+    try:
+        status, body = _http_get(CODEX_RESET_CREDITS_URL, headers, timeout, opener)
+    except Exception:  # noqa: BLE001 - the exception text can carry the request
+        return None, "Codex reset credits could not be read"
+    if status != 200:
+        return None, f"Codex reset credits returned HTTP {status}"
+    usable = _usable_codex_credits(_json(body), observed_at or _now())
+    if usable is None:
+        return None, "Codex reset-credit inventory was unreadable"
+    rows = _codex_reset_rows(usable, _mapping(_json(body)).get("clears"))
+    for row in rows:
+        row["credit_ids"] = [credit.get("id") for expiry, credit in usable
+                             if expiry == row["expires_at"] and isinstance(credit.get("id"), str)]
+    return rows, None
+
+
+def codex_reset_request_id() -> str:
+    """A fresh idempotency value in the form Codex's own client sends; never printed or stored."""
+    return "consume-rate-limit-reset-" + str(uuid.uuid4())
+
+
+def post_codex_reset_consume(credit_id: str, headers: dict[str, str], request_id: str, timeout: float = 10,
+                             opener: Callable[..., Any] | None = None) -> tuple[int | None, dict[str, Any]]:
+    """One consume POST: (status, answer), or (None, {}) when nothing reached OpenAI.
+
+    The answer reads `{"code": "reset" | "no_credit" | "nothing_to_reset" | "already_redeemed", "windows_reset": n}`.
+    """
+    payload = json.dumps({"credit_id": credit_id, "redeem_request_id": request_id}).encode()
+    try:
+        status, body = _http_post(CODEX_RESET_CONSUME_URL, {**headers, "Content-Type": "application/json"},
+                                  payload, timeout, opener)
+    except Exception:  # noqa: BLE001 - the exception text can carry the request
+        return None, {}
+    return status, _mapping(_json(body))
+
+
+def parse_codex_reset_credits(payload: Any, observed_at: dt.datetime) -> dict[str, Any] | None:
+    """Only available, unexpired credits; never persist redemption identifiers."""
+    root = _mapping(payload)
+    usable = _usable_codex_credits(payload, observed_at)
+    if usable is None:
+        return None
     expirations = [expiry for expiry, _ in usable]
     resets = _codex_reset_rows(usable, root.get("clears"))
     return {**_credit(len(expirations), "limit resets", CODEX_RESET_CREDITS_SOURCE,

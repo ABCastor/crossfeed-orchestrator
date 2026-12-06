@@ -42,3 +42,24 @@ final class NotificationProviderTests: XCTestCase {
         XCTAssertEqual(ProviderLogo.forPool("antigravity-gemini"), ProviderLogo.antigravity)
     }
 }
+
+/// Codex's limit resets can be used from its tab, as Claude's can from Claude's; each handle names its own pool.
+final class CodexResetUseTests: XCTestCase {
+    func testCodexTabOffersUseForItsFullReset() throws {
+        var object = try JSONSerialization.jsonObject(with: fixture("glance-today.json")) as! [String: Any]
+        var pools = object["pools"] as! [[String: Any]]
+        let index = try XCTUnwrap(pools.firstIndex { $0["pool"] as? String == "codex" })
+        pools[index]["limit_resets"] = [["label": "Limit reset", "left": 2, "total": 2, "clears": ["weekly", "session"],
+                                         "expires_at": "2026-12-12T22:44:04Z", "usable_now": true,
+                                         "kind": "codex_reset_credit", "key": "codex-weekly"]]
+        object["pools"] = pools
+        let glance = try Glance.decode(try JSONSerialization.data(withJSONObject: object))
+        let presenter = Presenter(glance: glance, loadedAt: fixtureNow, now: fixtureNow)
+        let row = try XCTUnwrap(presenter.providerPage(for: "codex", show: .used)?.resets.first)
+        XCTAssertTrue(row.canUse)
+        XCTAssertEqual(row.key, "codex-weekly")
+        XCTAssertTrue(row.name.hasPrefix("Weekly"))
+        XCTAssertEqual(ResetRunnerPool.of(key: "codex-weekly"), "codex")
+        XCTAssertEqual(ResetRunnerPool.of(key: "weekly"), "claude")
+    }
+}

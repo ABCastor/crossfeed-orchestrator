@@ -24,9 +24,9 @@ class ReaderExtras(unittest.TestCase):
         got = native.parse_codex_reset_credits(payload, NOW)
         self.assertEqual(got["resets"], [
             {"label": "Limit reset", "left": 2, "total": 2, "clears": ["weekly"],
-             "expires_at": soon, "usable_now": True, "kind": "codex_reset_credit"},
+             "expires_at": soon, "usable_now": True, "kind": "codex_reset_credit", "key": "codex-weekly"},
             {"label": "Limit reset", "left": 1, "total": 1, "clears": ["session", "weekly"],
-             "expires_at": later, "usable_now": True, "kind": "codex_reset_credit"}])
+             "expires_at": later, "usable_now": True, "kind": "codex_reset_credit", "key": "codex-session"}])
         self.assertEqual(got["expirations"], [soon, soon, later])   # the credits output is unchanged
         self.assertEqual(got["balance"], 3)
         self.assertNotIn("private", json.dumps(got))
@@ -36,6 +36,14 @@ class ReaderExtras(unittest.TestCase):
         got = native.parse_codex_reset_credits(
             {"available_count": 1, "credits": [{"status": "available", "expires_at": soon}]}, NOW)
         self.assertEqual(got["resets"][0]["clears"], [])
+
+    def test_a_codex_full_reset_clears_every_window(self):
+        soon = native._iso(NOW + dt.timedelta(days=2))
+        got = native.parse_codex_reset_credits(
+            {"available_count": 1, "credits": [{"status": "available", "expires_at": soon,
+                                                 "reset_type": "codex_rate_limits", "title": "Full reset"}]}, NOW)
+        self.assertEqual(got["resets"][0]["clears"], ["weekly", "session"])
+        self.assertEqual(got["resets"][0]["key"], "codex-weekly")
 
     def test_codex_separates_reset_inventory_from_spend_credits(self):
         expiry = native._iso(NOW + dt.timedelta(days=2))

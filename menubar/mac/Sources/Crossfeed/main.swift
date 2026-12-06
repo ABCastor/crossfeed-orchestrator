@@ -79,7 +79,7 @@ enum Reader {
 }
 
 enum ResetRunner {
-    /// `fleetctl use-reset claude --key KEY --yes --json`, 30 s at most, one try. Its JSON is read; nothing else is shown.
+    /// `fleetctl use-reset <pool> --key KEY --yes --json`, 30 s at most, one try. Its JSON is read; nothing else is shown.
     static func run(_ c: Config, key: String) -> ResetOutcome {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: c.python.hasPrefix("/") ? c.python : "/usr/bin/env")
@@ -87,7 +87,7 @@ enum ResetRunner {
         args.append(c.fleetctl)
         if !c.overlay.isEmpty { args += ["--overlay", c.overlay] }
         if !c.state.isEmpty { args += ["--state-dir", c.state] }
-        args += ["use-reset", "claude", "--key", key, "--yes", "--json"]
+        args += ["use-reset", ResetRunnerPool.of(key: key), "--key", key, "--yes", "--json"]
         process.arguments = args
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -456,7 +456,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
                 content.title = event.title
                 content.body = event.body
                 // A notice about one provider carries its logo; Crossfeed's own notices show only the app's mark.
-                if let logo = event.logo, let url = NotificationLogo.file(logo),
+                if let logo = event.logo,
+                   let url = NotificationLogo.file(logo, dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua),
                    let attachment = try? UNNotificationAttachment(identifier: "logo", url: url, options: nil) {
                     content.attachments = [attachment]
                 }
@@ -637,7 +638,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         syncMenu()
     }
 
-    /// Runs `fleetctl use-reset claude --key KEY --yes --json`: once, no retry, and says what it printed in a few words.
+    /// Runs `fleetctl use-reset <pool> --key KEY --yes --json`: once, no retry, and says what it printed in a few words.
     func useReset(_ key: String) {
         guard state.resetFlow?.key == key, state.resetFlow?.phase == .confirm else { return }
         state.resetFlow = ResetFlow(key: key, phase: .running)
