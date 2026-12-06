@@ -184,6 +184,14 @@ class UsedUpNoticeTests(unittest.TestCase):
         self.assertEqual(self.notices([both])[0]["text"], f"Codex weekly used up · {TICKET} 2 resets · {COIN} 5 credits")
         self.assertEqual(self.notices([pool(reset_at=RESET_AT)])[0]["text"], "Claude weekly used up")
 
+    def test_codex_reset_credits_are_the_held_resets_and_are_named_once(self):
+        row = pool("codex", "Codex", held=2, resets=[grant(("weekly", "session"), left=2, key="codex-weekly")],
+                   credits={"balance": 2, "unit": "limit resets"}, reset_at=RESET_AT)
+        found = self.notices([row])[0]
+        self.assertEqual(found["text"], f"Codex weekly used up · {TICKET} 2 resets")
+        self.assertIsNone(found["credits"])
+        self.assertEqual(found["resets"], {"count": 2, "key": "codex-weekly"})
+
     def test_a_window_below_99_5_percent_is_not_used_up(self):
         self.assertEqual(self.notices([pool(used=99, reset_at=RESET_AT)]), [])
         self.assertEqual(len(self.notices([pool(used=99.5, reset_at=RESET_AT)])), 1)

@@ -7119,6 +7119,8 @@ def used_up_notices(pools: list[dict[str, Any]], state_dir: Path | None, now: dt
             grant = choose_reset(pool.get("limit_resets"), name, now)
             held = resets_held_for(pool.get("limit_resets"), name, now)
             credit = pool.get("credits") or {}
+            if credit.get("unit") == "limit resets":   # Codex's reset credits are the held resets, already counted
+                credit = {}
             try:
                 balance = float(credit.get("balance"))
             except (TypeError, ValueError):
