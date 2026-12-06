@@ -14,6 +14,7 @@ public struct MoreRow: Equatable, Identifiable {
     public var hot: Bool
     /// Rows of tabs can be dragged out to the strip or into another place; Other's rows stay where they are.
     public var movable: Bool
+    public var money: String? = nil
 }
 
 extension Presenter {
@@ -22,7 +23,8 @@ extension Presenter {
         let all = tabs
         let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
         var rows = panel.moreOrdered(all.map(\.id)).compactMap { id in
-            byID[id].map { MoreRow(id: id, tab: id, title: $0.title, logo: $0.logo, used: $0.used, hot: $0.hot, movable: true) }
+            let money = groups.first { $0.id == id }?.pools.first?.api.flatMap(meteredAmount)
+            return byID[id].map { MoreRow(id: id, tab: id, title: $0.title, logo: $0.logo, used: $0.used, hot: $0.hot, movable: true, money: money) }
         }
         if panel.placement(of: "other") == .more, let other = groups.first(where: { $0.id == "other" }) {
             rows += other.pools.map { MoreRow(id: "other:" + $0.pool, tab: "other", title: $0.label ?? $0.name, logo: nil, used: nil, hot: false, movable: false) }

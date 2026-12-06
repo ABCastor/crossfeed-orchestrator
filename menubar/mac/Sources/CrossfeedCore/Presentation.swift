@@ -691,7 +691,9 @@ public struct Presenter {
         // A provider that has no reading right now falls back to the most pressed allowance; the text names it.
         let focal = (prefs.show == BarPrefs.pressed ? nil : ranked.first { Self.groupID($0.pool) == prefs.show }) ?? ranked.first
         guard let focal else {
-            return BarSummary(text: "", left: nil, right: nil, deficit: false, tooltip: "Crossfeed · no quota read", icon: .tanks)
+            let metered = prefs.extra == .apiSpend && prefs.text != .none ? meteredBarExtra : nil
+            return BarSummary(text: metered ?? "", left: nil, right: nil, deficit: false,
+                              tooltip: metered ?? "Crossfeed · no quota read", icon: .tanks)
         }
         let name = Self.barName(focal.pool)
         let window = Self.barWindow(focal.limit)
@@ -711,8 +713,11 @@ public struct Presenter {
         let spent = glance.pools.compactMap { $0.usageCost?.todayUSD }
         let cost = spent.isEmpty ? nil : String(format: "US$%.2f today", spent.reduce(0, +))
         var text = BarPrefs.format(name: name, window: window.short, used: focal.used, count: prefs.count, text: prefs.text)
-        let extra: String? = [.reset: reset, .pace: pace, .cost: cost][prefs.extra] ?? nil
-        if !text.isEmpty, let extra { text += " · " + extra }
+        let extra: String? = [.reset: reset, .pace: pace, .cost: cost, .apiSpend: meteredBarExtra][prefs.extra] ?? nil
+        if !text.isEmpty, let extra {
+            text += " · " + extra
+            if prefs.extra == .apiSpend { sentence += " · " + extra }
+        }
         return BarSummary(
             text: text,
             left: fill(tanks.short), right: fill(tanks.weekly), deficit: focal.deficit > 0,

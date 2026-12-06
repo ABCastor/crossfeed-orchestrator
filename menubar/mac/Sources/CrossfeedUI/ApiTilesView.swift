@@ -39,20 +39,75 @@ struct SpendTile: View {
                         .frame(minHeight: 16)
                     }
                 }
-                if model.today != nil || model.week != nil || model.month != nil {
+                if model.today != nil || model.week != nil || model.month != nil || model.metered {
                     HStack(alignment: .top, spacing: 8) {
-                        stat("Today", model.today)
+                        if !model.metered { stat("Today", model.today) }
                         stat("Week", model.week)
                         stat("Month", model.month, bold: true)
                     }
                     .padding(.top, model.bar == nil ? 8 : 6)
                 }
+                if let activity = model.activity {
+                    Text(activity).font(CF.face(11)).foregroundStyle(CF.quiet).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+                }
                 if let source = model.source {
                     Text(source).font(CF.face(11)).foregroundStyle(CF.faint).padding(.top, 6)
+                }
+                if let freshness = model.freshness {
+                    Text(freshness).font(CF.face(11)).foregroundStyle(CF.faint).padding(.top, 2)
+                }
+                if !model.keys.isEmpty {
+                    Text("API keys").font(CF.face(11, .semibold)).foregroundStyle(CF.quiet).padding(.top, 8)
+                    ForEach(model.keys) { row in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(row.name).font(CF.face(12, .medium))
+                            if row.id != "unattributed" { Text(row.id).font(CF.face(10)).foregroundStyle(CF.faint) }
+                            Spacer(minLength: 4)
+                            Text(row.today ?? "–").font(CF.face(12)).monospacedDigit()
+                        }
+                        .padding(.top, 4)
+                        let parts = [row.week.map { "Week \($0)" }, row.month.map { "Month \($0)" }, row.activity].compactMap { $0 }
+                        if !parts.isEmpty {
+                            Text(parts.joined(separator: " · ")).font(CF.face(10)).foregroundStyle(CF.quiet).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct MeteredTodayTile: View {
+    let rows: [MeteredToday]
+    @ObservedObject var state: MenuState
+
+    var body: some View {
+        TileChrome(vertical: 9) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Metered API today").font(CF.face(11, .semibold)).foregroundStyle(CF.quiet)
+                ForEach(rows) { row in
+                    let target: LinkTarget = state.panel.isTabVisible(row.id) ? .tab(row.id) : .usage(row.id)
+                    Button { state.onControl(target.control) } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                if let logo = ProviderLogo.forPool(row.id) { ProviderMark(logo: logo, size: 14) }
+                                Text(row.title).font(CF.face(13, .semibold))
+                                Spacer(minLength: 4)
+                                Text(row.amount).font(CF.face(13, .medium)).monospacedDigit()
+                                Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(CF.faint)
+                            }
+                            let detail = [row.tokens, row.warning].compactMap { $0 }.joined(separator: " · ")
+                            if !detail.isEmpty {
+                                Text(detail).font(CF.face(11)).foregroundStyle(row.warning == nil ? CF.quiet : CF.humanText)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).routed(target.control)
+                }
+            }
+        }
     }
 }
 

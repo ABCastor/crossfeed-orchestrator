@@ -7662,9 +7662,9 @@ def refresh_api_usage(state_dir: Path, roster: dict[str, Any], *, force: bool = 
     """
     if auto_refresh_disabled() and not force:
         return
-    pi_observations.refresh_if_enabled(state_dir)
+    upgraded = pi_observations.refresh_if_enabled(state_dir)
     try:
-        api_usage.refresh(state_dir, roster, force=force)
+        api_usage.refresh(state_dir, roster, force=force, rebuild=bool(upgraded))
     except (OSError, ValueError, TypeError, KeyError, FleetError):
         pass
 
@@ -7703,6 +7703,29 @@ def attach_chat_starts(rows: list[dict], roster: dict, chat_starts: tuple[dict, 
                     "limit but aren’t visible here. This estimate covers a rolling 7 days. ChatGPT shows its own reset time "
                     "when you hit the limit and falls back to a less capable model.",
         })
+
+
+def api_spend_notices(pools: list[dict], now: dt.datetime) -> list[dict]:
+    """One visible, non-quota notice per pool/day. Only fresh external use can pop up."""
+    today = now.astimezone().date()
+    notices = []
+    for pool in pools:
+        api = pool.get("api") or {}
+        spend = api.get("external_today_usd")
+        if pool.get("level") != "off" or api.get("billing_status") != "not_verified" or not spend or spend <= 0:
+            continue
+        label = "Gemini API" if pool["pool"] == "gemini-metered" else pool["name"]
+        scan = api.get("pi_scan") or {}
+        external = api_usage._parse(api.get("external_seen_at"))
+        off_since = api_usage._parse((pool.get("level_control") or {}).get("when"))
+        fresh = (external and external.astimezone().date() == today and 0 <= (now - external).total_seconds() <= 3600
+                 and (not off_since or external >= off_since) and scan.get("status") in ("scanned", "partial"))
+        amount = ("At least " if (api.get("spend") or {}).get("today_unpriced") else "") + f"${spend:,.2f} est. today"
+        notices.append({"kind": "api_spend", "id": f"{pool['pool']}:{today.isoformat()}", "pool": pool["pool"],
+                        "title": f"{label} spend observed", "body": f"{amount} · Crossfeed routing is off",
+                        "text": f"{label} · {amount} · Crossfeed routing is off",
+                        **({"at": api["external_seen_at"]} if fresh else {})})
+    return notices
 
 
 def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None,
@@ -7771,10 +7794,12 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
                             for option in pool.get("options", []) if option.get("retired_on") and not option.get("current")]
     # The API pools' spend blocks come from the cache the refresh path wrote; the operator's budgets are shown, never enforced.
     prefs = panel_prefs.load() if prefs is None else prefs
-    api_usage.attach(payload["pools"], state_dir, prefs.get("budgets"))
     token_now = dt.datetime.now(dt.timezone.utc)
+    payload["usage_day"] = token_now.astimezone().date().isoformat()
+    api_usage.attach(payload["pools"], state_dir, prefs.get("budgets"), now=token_now)
     pi_observations.attach_tokens(payload["pools"], state_dir, token_now, native_usage._local_cost_roots("claude"))
     mac_readings.attach_shared_tokens(payload["pools"], state_dir, token_now)
+    payload["notices"] += api_spend_notices(payload["pools"], token_now)
     # BR-QUOTA-007: used-up windows with what can help, for the clients that announce them; the policy decides who is told.
     payload["notices"] += used_up_notices(payload["pools"], state_dir, prefs=prefs)
     # BR-QUOTA-008: a window that just reset, once per id.

@@ -103,6 +103,12 @@ The public command clones the public default branch without credentials; no loca
 
 `python3 scripts/fleetctl.py serve-api --key-file /path/to/key --dir /path/to/workspace` exposes admitted read-only text models at `http://127.0.0.1:4320/v1`. `/v1/models` lists available model IDs, and `/v1/chat/completions` dispatches through the existing selector and wrappers. Pick a listed model or `crossfeed:auto`. See [the API guide](LANES-API.md) for bearer key setup, supported fields and limits.
 
+### Metered Gemini API usage
+
+**Gemini API** is separate from the Gemini allowance included in Antigravity. The menu and web panel estimate API spend from opted-in Pi session receipts and Crossfeed's local run and media logs. These are not verified charges. A Pi response is not a user prompt, and a Crossfeed run can include multiple calls. Unpriced responses still count toward activity. **Off** stops Crossfeed routing, not API keys used by other apps; Overview still shows spend and warns when it sees external Pi spend. Quiet suppresses Mac notifications, not the Overview reading.
+
+To name local-meter keys, edit the pool's `api_keys` in the access overlay, for example `"quota_pools": {"gemini-metered": {"api_keys": {"a12b": "Pi coding", "c34d": "Media"}}}` (keep the pool's other settings). Choose random four-character lowercase alphanumeric IDs, **not characters from a key**. A local receipt producer that knows which key it actually used can stamp that ID as `credential_id` on its run, completed media entry, or Pi assistant message. This setting does not configure or rotate a credential. Standard untagged Pi receipts and all unrecognized IDs are counted under **Unattributed**; Crossfeed never guesses attribution from the current environment. Do not put keys, secret references or billing project IDs in display names.
+
 ### Spend levels and model switches
 
 Each quota pool has one setting for how much of that plan to spend:

@@ -32,18 +32,19 @@ import datetime as dt
 import glob
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 try:
     import native_usage
 except ImportError:  # imported from the console as scripts.api_usage
     from scripts import native_usage
 try:
-    import secret_store
+    import pi_observations, secret_store
 except ImportError:
-    from scripts import secret_store
+    from scripts import pi_observations, secret_store
 
 SCHEMA = 1
 CACHE = "api-usage.json"
@@ -54,6 +55,7 @@ REBUILD_MIN_S = 30
 DAYS = 30
 MAX_LEDGER_BYTES = 64_000_000
 LOCAL_LABEL = "Measured by Crossfeed"
+PI_LABEL = "Estimated from Pi + Crossfeed logs"
 
 # Pools that bill by the token or by prepaid credit even when the overlay says nothing.
 KNOWN_API_POOLS = {"openrouter-free", "openrouter-mimo", "gemini-metered"}
@@ -149,8 +151,20 @@ def _local_day(moment: dt.datetime) -> dt.date:
     return moment.astimezone().date()
 
 
+class MeterRecord(NamedTuple):
+    day: dt.date
+    model: str
+    usd: float | None
+    tokens: int
+    credential_id: str | None = None
+    requests: int = 1
+    pi_responses: int = 0
+    unpriced: int = 0
+    media_calls: int = 0
+
+
 def run_records(state_dir: Path, pool: str, lane_ids: set[str]):
-    """(local day, model, usd, tokens) for each run the ledger attributes to this pool."""
+    """One Crossfeed run record (not necessarily one provider request)."""
     path = state_dir / RUN_LEDGER
     try:
         if path.stat().st_size > MAX_LEDGER_BYTES:
@@ -176,14 +190,16 @@ def run_records(state_dir: Path, pool: str, lane_ids: set[str]):
             elif record.get("lane_id") not in lane_ids:
                 continue
             cost = record.get("cost") if isinstance(record.get("cost"), dict) else {}
-            usd = _usd(cost.get("estimated_usd")) or 0.0
+            usd = _usd(cost.get("estimated_usd"))
+            unpriced = int(usd is None and pool == "gemini-metered")
             # A Crossfeed Chat run names its saved worker, not a model field.
             model = next((record[key] for key in ("model", "selector", "lane_id") if isinstance(record.get(key), str)), "unknown")
-            yield _local_day(stamp), model, usd, _tokens_of(record)
+            yield MeterRecord(_local_day(stamp), model, None if unpriced else usd or 0.0, _tokens_of(record),
+                              pi_observations.credential_id(record.get("credential_id")), unpriced=unpriced)
 
 
 def gemini_ledger_records(state_dir: Path):
-    """Completed calls from the Gemini image and media spend ledgers: (local day, model, usd, tokens)."""
+    """Completed provider calls from the Gemini image and media spend ledgers."""
     for name in sorted(glob.glob(str(state_dir / "gemini-*-spend.json"))):
         try:
             ledger = json.loads(Path(name).read_text(encoding="utf-8"))
@@ -200,54 +216,120 @@ def gemini_ledger_records(state_dir: Path):
             for entry in entries if isinstance(entries, list) else []:
                 if isinstance(entry, dict) and entry.get("status") == "completed":
                     model = entry.get("model") if isinstance(entry.get("model"), str) else Path(name).stem
-                    yield day, model, _usd(entry.get("actual_usd")) or 0.0, 0
+                    usd = _usd(entry.get("actual_usd"))
+                    yield MeterRecord(day, model, usd, 0, pi_observations.credential_id(entry.get("credential_id")),
+                                      unpriced=int(usd is None), media_calls=1)
 
 
 def _summarise(records, today: dt.date) -> dict[str, Any] | None:
-    """Days, spend windows and top models from (day, model, usd, tokens) tuples."""
+    """Days, spend windows and top models. Missing price is not zero."""
     by_day: dict[dt.date, dict[str, Any]] = {}
     by_model: dict[str, dict[str, Any]] = {}
-    for day, model, usd, tokens in records:
-        bucket = by_day.setdefault(day, {"usd": 0.0, "requests": 0, "tokens": 0})
-        bucket["usd"] += usd
-        bucket["requests"] += 1
-        bucket["tokens"] += tokens
-        if (today - day).days < DAYS:
-            row = by_model.setdefault(model, {"model": model, "usd": 0.0, "requests": 0})
-            row["usd"] += usd
-            row["requests"] += 1
+    for record in records:
+        if not 0 <= (today - record.day).days < DAYS:
+            continue
+        bucket = by_day.setdefault(record.day, {"usd": 0.0, "requests": 0, "tokens": 0})
+        model = by_model.setdefault(record.model, {"model": record.model, "usd": 0.0, "requests": 0})
+        for row in (bucket, model):
+            row["usd"] += record.usd or 0.0
+            row["requests"] += record.requests
+            if record.unpriced:
+                row["unpriced"] = row.get("unpriced", 0) + record.unpriced
+        bucket["tokens"] += record.tokens
+        for field in ("pi_responses", "media_calls"):
+            if count := getattr(record, field):
+                bucket[field] = bucket.get(field, 0) + count
     if not by_day:
         return None
     first = max(min(by_day), today - dt.timedelta(days=DAYS - 1))
+    def priced(row):
+        return {**row, "usd": None if row.get("unpriced", 0) and row["unpriced"] == row["requests"] else round(row["usd"], 9)}
+
     days = []
     for offset in range((today - first).days + 1):
         day = first + dt.timedelta(days=offset)
         bucket = by_day.get(day) or {"usd": 0.0, "requests": 0, "tokens": 0}
-        days.append({"date": day.isoformat(), "usd": round(bucket["usd"], 6), "requests": bucket["requests"],
-                     "tokens": bucket["tokens"]})
+        days.append({"date": day.isoformat(), **priced(bucket)})
     return {"days": days, "spend": spend_of(days, today),
-            "top_models": sorted(({**row, "usd": round(row["usd"], 6)} for row in by_model.values()),
-                                 key=lambda row: (-row["usd"], -row["requests"], row["model"]))[:5]}
+            "top_models": [priced(row) for row in sorted(by_model.values(),
+                           key=lambda row: (-row["usd"], -row["requests"], row["model"]))[:5]]}
 
 
-def spend_of(days: list[dict[str, Any]], today: dt.date) -> dict[str, float]:
-    """Today, the last seven days and the calendar month so far, from per-day rows."""
-    def total(since: dt.date) -> float:
-        return round(sum(row["usd"] for row in days
-                         if isinstance(row.get("usd"), (int, float)) and since <= dt.date.fromisoformat(row["date"]) <= today), 6)
-    return {"today_usd": total(today), "week_usd": total(today - dt.timedelta(days=6)),
-            "month_usd": total(today.replace(day=1))}
+def spend_of(days: list[dict[str, Any]], today: dt.date) -> dict[str, Any]:
+    """Today, the last seven days and the calendar month so far, with price coverage."""
+    spend = {}
+    for period, since in (("today", today), ("week", today - dt.timedelta(days=6)), ("month", today.replace(day=1))):
+        rows = [r for r in days if since <= dt.date.fromisoformat(r["date"]) <= today]
+        unpriced = sum(r.get("unpriced", 0) for r in rows)
+        has_priced = any(r.get("usd") is not None and r.get("requests", 1) > r.get("unpriced", 0) for r in rows)
+        spend[period + "_usd"] = None if unpriced and not has_priced else round(sum(r.get("usd") or 0 for r in rows), 9)
+        if unpriced:
+            spend[period + "_unpriced"] = unpriced
+    return spend
+
+
+def key_aliases(roster, pool):
+    """Opt-in per-pool aliases. Keep credential material out of this display-only setting."""
+    config = pool_config(roster, pool).get("api_keys")
+    if not isinstance(config, dict):
+        return {}
+    return {key: name for key, name in list(config.items())[:32]
+            if pi_observations.credential_id(key) and isinstance(name, str)
+            and re.fullmatch(r"[^\W_][\w .()&'-]{0,31}", name) and not re.search(r"[\w-]{18,}|sk-|AIza|Bearer", name, re.I)}
+
+
+def key_rows(records, aliases, today):
+    grouped = {key: [] for key in (*aliases, None)}
+    for record in records:
+        grouped[record.credential_id if record.credential_id in aliases else None].append(record)
+    rows = []
+    for key, items in grouped.items():
+        summary = _summarise(items, today)
+        days = summary["days"] if summary else []
+        activity = days[-1] if days else {}
+        rows.append({"id": key or "unattributed", "name": aliases.get(key, "Unattributed"),
+                     "spend": summary["spend"] if summary else {},
+                     "requests": activity.get("requests", 0), "tokens": activity.get("tokens", 0)})
+    return rows
 
 
 def local_meter(state_dir: Path, roster: dict[str, Any] | None, pool: str, now: dt.datetime) -> dict[str, Any] | None:
     lanes = {lane["lane_id"] for lane in (roster or {}).get("lanes", []) if lane.get("quota_pool") == pool and lane.get("lane_id")}
+    today = _local_day(now)
     records = list(run_records(state_dir, pool, lanes))
+    extra = {}
     if pool == "gemini-metered":
+        # Crossfeed's Pi worker runs with --no-session; its run ledger and interactive
+        # Pi journals have distinct owners. Do not also journal those runs.
         records += list(gemini_ledger_records(state_dir))
-    summary = _summarise(records, _local_day(now))
-    if summary is None:
+        scan, google = pi_observations.google_meter(state_dir, now.timestamp())
+        if scan["status"] != "not_read":
+            extra["pi_scan"] = {key: scan[key] for key in ("status", "last_scan", "meter_replay", "pending_files") if key in scan}
+        if google:
+            extra.update(includes_pi_tokens=True, source_label=PI_LABEL)
+        external_at = None
+        external_usd = 0.0
+        for day, model, key, usd, priced, live, count, tokens in google:
+            date = dt.date.fromisoformat(day)
+            records.append(MeterRecord(date, model or "Unknown model", usd, tokens, key,
+                                       requests=count, pi_responses=count, unpriced=count-priced))
+            if date == today:
+                external_usd += usd or 0.0
+                if live is not None:
+                    external_at = max(external_at or 0, live)
+        if external_usd > 0:
+            extra["external_today_usd"] = round(external_usd, 9)
+        if external_at is not None:
+            extra["external_seen_at"] = _iso(dt.datetime.fromtimestamp(external_at, dt.timezone.utc))
+    aliases = key_aliases(roster, pool)
+    summary = _summarise(records, today)
+    if summary is None and not aliases and not extra:
         return None
-    return {**summary, "source": "local-meter", "source_label": LOCAL_LABEL, "observed_at": _iso(now)}
+    if aliases:
+        extra["keys"] = key_rows(records, aliases, today)
+    if pool == "gemini-metered":
+        extra["billing_status"] = "not_verified"
+    return {**(summary or {}), "source": "local-meter", "source_label": LOCAL_LABEL, "observed_at": _iso(now), **extra}
 
 
 # ---- OpenRouter: the account the quota reader already stored --------------------------------------
@@ -390,7 +472,7 @@ def _write_cache(state_dir: Path, cache: dict[str, Any]) -> None:
 
 
 def refresh(state_dir: Path, roster: dict[str, Any] | None, runtime: dict[str, Any] | None = None, *,
-            force: bool = False, now: dt.datetime | None = None,
+            force: bool = False, rebuild: bool = False, now: dt.datetime | None = None,
             opener: Callable[..., Any] | None = None, key_for: Callable[[str], str | None] | None = None) -> dict[str, Any]:
     """Read every API pool's sources and save the blocks. Returns the saved blocks by pool.
 
@@ -401,7 +483,7 @@ def refresh(state_dir: Path, roster: dict[str, Any] | None, runtime: dict[str, A
     now = now or _now()
     previous = _read_cache(state_dir)
     stamp = _parse(previous.get("generated_at"))
-    if not force and stamp and 0 <= (now - stamp).total_seconds() < REBUILD_MIN_S:
+    if not (force or rebuild) and stamp and 0 <= (now - stamp).total_seconds() < REBUILD_MIN_S:
         return previous.get("pools") or {}
     if runtime is None:
         try:
@@ -444,10 +526,16 @@ def refresh(state_dir: Path, roster: dict[str, Any] | None, runtime: dict[str, A
             local = local_meter(state_dir, roster, pool, now)
         if block is None:
             block = local
-        elif local and not block.get("days"):
-            block = {**block, "days": local["days"], "days_source": "local-meter"}
-            block.setdefault("spend", local["spend"])
-            block.setdefault("top_models", local["top_models"])
+        elif local and local.get("days") and not block.get("days"):
+            if pool == "gemini-metered":
+                # Never mix estimates into an official bill. A failed future
+                # adapter may fall back to the local block with its own provenance.
+                if not block.get("spend"):
+                    block = {**block, **local}
+            else:
+                block = {**block, "days": local["days"], "days_source": "local-meter"}
+                block.setdefault("spend", local["spend"])
+                block.setdefault("top_models", local["top_models"])
         if block is None:
             continue
         if pool in BILLING_URLS:
@@ -457,7 +545,7 @@ def refresh(state_dir: Path, roster: dict[str, Any] | None, runtime: dict[str, A
     runs = {}
     for pool in relay_pools(roster):
         local = local_meter(state_dir, roster, pool, now)
-        if local:
+        if local and local.get("days"):
             runs[pool] = {"days": [{"date": row["date"], "runs": row["requests"]} for row in local["days"]]}
     _write_cache(state_dir, {"schema": SCHEMA, "generated_at": _iso(now), "pools": pools, "runs": runs,
                              "admin": admin_cache})
@@ -479,7 +567,8 @@ def attach(rows: list[dict[str, Any]], state_dir: Path | None, budgets: dict[str
     cache = _read_cache(state_dir) if state_dir else {}
     saved = cache.get("pools") or {}
     relays = cache.get("runs") if isinstance(cache.get("runs"), dict) else {}
-    today = _local_day(now or _now())
+    now = now or _now()
+    today = _local_day(now)
     for row in rows:
         relay = relays.get(row.get("pool"))
         if isinstance(relay, dict):
@@ -492,6 +581,21 @@ def attach(rows: list[dict[str, Any]], state_dir: Path | None, budgets: dict[str
         if not isinstance(block, dict) or row.get("pool") in relays or row.get("pool") in SUBSCRIPTION_RELAY_POOLS:
             continue
         out = dict(block)
+        if scan := block.get("pi_scan"):
+            at = scan.get("last_scan")
+            if isinstance(at, (int, float)) and now.timestamp() - at > 3600 and scan.get("status") != "error":
+                out["pi_scan"] = {**scan, "status": "stale"}
+        observed = _parse(block.get("observed_at"))
+        if block.get("billing_status") == "not_verified" and observed and _local_day(observed) != today:
+            # Never keep yesterday's dollars or activity under today's label after midnight.
+            if days := block.get("days"):
+                out["spend"] = {**spend_of(days, today), "today_usd": None}
+                last = dt.date.fromisoformat(days[-1]["date"])
+                gap = (today - last).days
+                out["days"] = (days + [{"date": (today - dt.timedelta(days=i)).isoformat()}
+                                     for i in reversed(range(min(DAYS, max(0, gap))))])[-DAYS:]
+            out.pop("external_today_usd", None)
+            out["keys"] = []  # their saved totals are dated to the preceding cache build
         amount = (budgets or {}).get(row["pool"])
         if isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount > 0:
             out["budget"] = {"monthly_usd": amount, "source": "operator"}

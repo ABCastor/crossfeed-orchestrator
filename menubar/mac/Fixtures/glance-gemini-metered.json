@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "title": "Gemini API meter fixture",
+  "generated_at": "2026-12-06T15:00:00Z",
+  "usage_day": "2026-12-06",
+  "pools": [
+    {
+      "pool": "gemini-metered", "name": "Gemini API", "level": "off", "measured": false, "limits": [],
+      "tokens": {"observed": true, "today": 68948115, "days": [0, 68948115]},
+      "api": {
+        "source": "local-meter", "billing_status": "not_verified", "includes_pi_tokens": true,
+        "source_label": "Estimated from Pi + Crossfeed logs", "observed_at": "2026-12-06T15:00:00Z",
+        "pi_scan": {"status": "partial", "last_scan": 1796569200, "meter_replay": true},
+        "spend": {"today_usd": 36.7988532, "week_usd": 36.7988532, "month_usd": 36.7988532},
+        "days": [{"date": "2026-12-06", "usd": 36.7988532, "requests": 275, "pi_responses": 275, "tokens": 68948115}],
+        "top_models": [{"model": "gemini-4-neon", "usd": 36.7988532, "requests": 275}],
+        "keys": [
+          {"id": "a12b", "name": "Pi coding", "spend": {"today_usd": 1, "week_usd": 1, "month_usd": 1}, "requests": 2, "tokens": 30000},
+          {"id": "c34d", "name": "Media", "spend": {"today_usd": 2, "week_usd": 2, "month_usd": 2}, "requests": 3, "tokens": 40000},
+          {"id": "unattributed", "name": "Unattributed", "spend": {"today_usd": 33.7988532, "week_usd": 33.7988532, "month_usd": 33.7988532}, "requests": 270, "tokens": 68878115}
+        ]
+      }
+    },
+    {
+      "pool": "antigravity-gemini", "name": "Gemini", "label": "Antigravity · Gemini", "level": "normal", "measured": true,
+      "subscription": "antigravity", "used_percent": 17,
+      "limits": [{"kind": "window", "name": "session", "title": "5-hour", "used_percent": 17, "minutes": 300}]
+    }
+  ],
+  "notices": [
+    {"kind": "api_spend", "id": "gemini-metered:2026-12-06", "pool": "gemini-metered", "title": "Gemini API spend observed",
+     "body": "$36.80 est. today · Crossfeed routing is off", "text": "Gemini API · $36.80 est. today · Crossfeed routing is off"}
+  ]
+}

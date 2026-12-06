@@ -328,6 +328,30 @@ def route_table(activity):
             + ''.join(body) + '</tbody></table></section>' + pi)
 
 
+def metered_api_table(pools: list[dict[str, Any]]) -> str:
+    rows = []
+    for pool in pools:
+        api = pool.get("api") or {}
+        spend = api.get("spend")
+        if api.get("billing_status") != "not_verified" or not spend:
+            continue
+        amounts = []
+        for period in ("today", "week", "month"):
+            usd = spend.get(period + "_usd")
+            unpriced = spend.get(period + "_unpriced", 0)
+            text = f"{'≥ ' if unpriced else ''}${usd:,.2f} est." if usd is not None else ("Cost unknown" if unpriced else "–")
+            amounts.append(f'<td>{text}</td>')
+        name = "Gemini API" if pool["pool"] == "gemini-metered" else pool.get("label", pool["pool"])
+        rows.append(f'<tr id="{html.escape(pool["pool"])}"><th scope="row">{html.escape(name)}'
+                    f'<small>{html.escape(api.get("source_label") or "Local estimate")}</small></th>{"".join(amounts)}</tr>')
+    if not rows:
+        return ""
+    return ('<section class="us-cost"><h2>Metered API spend</h2><p class="us-basis">Local estimates, not provider bills. '
+            'Separate from subscriptions and their API-equivalent usage below.</p><table class="us-table">'
+            '<thead><tr><th>Pool</th><th>Today</th><th>Week</th><th>Month</th></tr></thead><tbody>'
+            + ''.join(rows) + '</tbody></table></section>')
+
+
 def render_usage(overview: dict[str, Any], series: dict[str, dict[str, dict[str, Any]]], now: float,
                  title: Callable[[dict[str, Any]], str], pretty: Callable[[str], str], stamp: str,
                  share: dict[str, Any] | None = None, window_title: Callable[[dict[str, Any]], str] | None = None,
@@ -337,7 +361,7 @@ def render_usage(overview: dict[str, Any], series: dict[str, dict[str, dict[str,
     group_title = group_title or (lambda _id, members: title(members[0]))
     line_label = line_label or (lambda _pool, limit: _label(limit))
     pools = [p for p in overview.get("pools", []) if p.get("pool")]
-    rows = cost_rows(pools, title)
+    rows = cost_rows([p for p in pools if (p.get("api") or {}).get("billing_status") != "not_verified"], title)
     people = ((share or {}).get("people") or [])
     link = ('<a class="us-action" href="/share">Share costs</a>' if people else
             '<a class="us-action" href="/settings#subscriptions">Set prices to share costs</a>')
@@ -355,7 +379,8 @@ def render_usage(overview: dict[str, Any], series: dict[str, dict[str, dict[str,
                   f'{pace_rows(pools, window_title)}'
                   '</section>')
     return (f'<div class="us"><div class="wb-head us-head"><h1>Usage</h1>{link}</div>'
-            f'<p class="stamp">{html.escape(stamp)}</p>{graphs}{route_table(overview.get("route_usage", {}))}{cost}{allowances}</div>')
+            f'<p class="stamp">{html.escape(stamp)}</p>{metered_api_table(pools)}{graphs}'
+            f'{route_table(overview.get("route_usage", {}))}{cost}{allowances}</div>')
 
 
 def card_html(model: dict[str, Any], person: dict[str, Any], lines: list[tuple[str, str]], text: str) -> str:

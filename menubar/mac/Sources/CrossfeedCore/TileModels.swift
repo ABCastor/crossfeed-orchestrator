@@ -4,7 +4,7 @@ import Foundation
 
 public enum TileID {
     public static let limits = "limits", resets = "resets", tokens = "tokens", policy = "policy", credits = "credits", links = "links"
-    public static let alert = "alert", providers = "providers", subscriptions = "subscriptions"
+    public static let alert = "alert", providers = "providers", subscriptions = "subscriptions", meteredAPI = "metered-api"
     public static let status = "status", spend = "spend", balance = "balance", models = "models", activity = "activity"
     public static func provider(_ id: String) -> String { "provider:" + id }
     public static func isPlugin(_ id: String) -> Bool { id.hasPrefix("plugin:") }
@@ -580,7 +580,10 @@ extension Presenter {
                 line?.window = window
             }
             if let seconds = tight?.runsOut, soonest == nil || seconds < soonest!.seconds {
-                soonest = ("\(tight?.section ?? tab.title) runs out in \(Self.span(seconds))", seconds, id)
+                let span = Self.span(seconds)
+                let words = id == "agy" && tight?.section == "Gemini" && !meteredToday.isEmpty
+                    ? "AGY quota · \(span) left" : "\(tight?.section ?? tab.title) runs out in \(span)"
+                soonest = (words, seconds, id)
             }
             if let l = line, l.held > 0, l.full || l.used >= 90, heldWindow == nil || l.used > heldWindow!.used {
                 let name = tight?.section ?? tab.title

@@ -392,7 +392,7 @@
       + field("Provider", `<select data-set-select="mb.show" aria-label="Provider">${shows.map(([id, text]) => `<option value="${escAttr(id)}"${(mb.show || "pressed") === id ? " selected" : ""}>${esc(text)}</option>`).join("")}</select>`)
       + field("Window", seg("mb.window", mb.window || "tightest", [["tightest", "Tightest"], ["5h", "5h"], ["Week", "Week"], ["Month", "Month"]], "Window"))
       + field("Count", seg("mb.count", mb.count || "used", [["used", "Used"], ["left", "Left"]], "Count used or left"))
-      + field("Extra", seg("mb.extra", mb.extra || "none", [["none", "None"], ["reset", "Reset"], ["pace", "Pace"], ["cost", "Cost"]], "Extra after the number"))
+      + field("Extra", seg("mb.extra", mb.extra || "none", [["none", "None"], ["reset", "Reset"], ["pace", "Pace"], ["cost", "Cost"], ["api_spend", "API spend"]], "Extra after the number"))
       + (mb.extra === "reset" ? field("Reset shows", seg("mb.reset", mb.reset || "countdown", [["countdown", "Countdown"], ["clock", "Clock"]], "Reset as a countdown or a clock time")) : "");
   }
 
@@ -569,7 +569,7 @@
   function i18nName(id) { return window.tileLabel ? window.tileLabel(id) : id; }
 
   function candidateTiles(tab) {
-    const builtin = (window.layoutKey(tab) !== tab ? tilesFor(tab) : defaultTiles(tab)).concat(tab === "overview" ? ["status"] : []);
+    const builtin = (window.layoutKey(tab) !== tab ? tilesFor(tab) : defaultTiles(tab)).concat(tab === "overview" ? ["status", "metered-api"] : []);
     const plugins = Object.keys(window.VM.pluginTiles || {}).filter((id) => {
       const entry = window.VM.pluginTiles[id];
       return !entry.tab || entry.tab === tab || tab === "overview";

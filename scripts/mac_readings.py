@@ -217,6 +217,8 @@ def attach_shared_tokens(rows, state_dir, now):
     if not isinstance(observed, dict):
         return
     for row in rows:
+        if (row.get("api") or {}).get("includes_pi_tokens"):
+            continue  # keep the reconciled local API days and their token projection together
         block = native_usage._token_block(observed.get(row["pool"]))
         if block and 0 <= age < 30 and block.get("observed"):
             days = (block["days"] + [0] * age)[-30:]

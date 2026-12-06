@@ -387,6 +387,54 @@ test("Balance, Models and Activity draw what the pool reports and nothing else",
   assert.deepEqual([...context.window.blocksFor("gemini-metered", "B")], ["spend", "activity", "status", "links"].filter((id) => id !== "status"));
 });
 
+const geminiMeter = () => JSON.parse(fs.readFileSync(path.join(ROOT, "menubar/mac/Fixtures/glance-gemini-metered.json"), "utf8"));
+
+test("metered Gemini stays on Overview and More with routing off; keys and Neon are visible on its tab", () => {
+  const id = "gemini-metered", doc = geminiMeter();
+  const prefs = apiPrefs({ tabs: ["overview", "antigravity", id], limit_policy: { mode: "quiet" } });
+  const w = build(doc, prefs).window;
+  const overview = render(w, "overview");
+  assert.match(overview, /Metered API today[\s\S]*data-goto="gemini-metered"[\s\S]*\$36\.80 est\.[\s\S]*69M tokens[\s\S]*Crossfeed routing is off/);
+  assert.equal(overview.match(/Crossfeed routing is off/g).length, 1);
+  assert.match(overview, /Antigravity|AGY/);
+  assert.match(render(w, "more"), /Gemini API[\s\S]*\$36\.80 est\./);
+  const api = render(w, id);
+  assert.match(api, /Today[\s\S]*\$36\.80 est\.[\s\S]*Week[\s\S]*\$36\.80 est\.[\s\S]*Month[\s\S]*\$36\.80 est\./);
+  for (const text of ["275 observed responses", "69M observed tokens", "Gemini 4 Neon", "Estimated from Pi + Crossfeed logs",
+    "Pi receipt replay in progress", "Pi coding", "a12b", "Media", "c34d", "Unattributed", "$33.80 est."]) assert.ok(api.includes(text), text);
+  assert.doesNotMatch(api, /op:\/\/|AIza|api_key/);
+  assert.equal(w.sparkInfo(id, "activity").figure, "$36.80 est.");
+  assert.match(w.VM.barTitle({ extra: "api_spend" }).text, /API \$36\.80 est\. today/);
+  const shown = build(doc, { ...prefs, more_tabs: [], budgets: { [id]: 50 } }).window;
+  assert.match(render(shown, "overview"), /Metered API today/);
+  assert.match(render(shown, id), /\$36\.80 of \$50\.00/);
+  const hidden = build(doc, { ...prefs, hidden_tabs: [id] }).window;
+  assert.match(render(hidden, "overview"), /href="\/usage#gemini-metered"[\s\S]*\$36\.80 est\./);
+  const noSummary = build(doc, { ...prefs, hidden_tiles: { overview: ["metered-api"] } }).window;
+  assert.doesNotMatch(render(noSummary, "overview"), /Metered API today/);
+  for (const [metric, value] of [["tokens", 68948115], ["requests", 275]]) {
+    const chart = build(doc, { ...prefs, tile_options: { [id + "/activity"]: { metric, days: 7 } } }).window.sparkInfo(id, "activity");
+    assert.deepEqual([chart.metric, chart.today, chart.days], [metric, value, 7]);
+  }
+});
+
+test("metered Gemini distinguishes partial, unpriced, zero and missing cost", () => {
+  for (const [usd, unpriced, expected] of [[1.50, 20, "≥ $1.50 est."], [null, 275, "Cost unknown"], [0, 0, "$0.00 est."], [null, 0, "–"]]) {
+    const doc = geminiMeter(), id = "gemini-metered", meter = doc.pools[0].api;
+    meter.spend = { today_usd: usd, today_unpriced: unpriced };
+    meter.days[0] = { ...meter.days[0], usd, unpriced };
+    meter.keys = [];
+    meter.top_models = [];
+    const w = build(doc, apiPrefs()).window;
+    const html = render(w, id, ["spend"]);
+    assert.ok(html.includes(`<b class="num">${expected}</b>`));
+    if (usd == null) {
+      assert.doesNotMatch(html, /\$0\.00/);
+      assert.equal(w.sparkInfo(id, "activity").metric, "requests");
+    }
+  }
+});
+
 test("an API tab's links add Billing, and the usage link goes to the pool", () => {
   const html = render(build(withApi(), apiPrefs()), "openrouter-free", ["links"]);
   assert.match(html, /href="\/usage#openrouter-free"[^>]*>Usage and cost/);

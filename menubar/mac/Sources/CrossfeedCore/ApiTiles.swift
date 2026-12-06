@@ -22,12 +22,33 @@ public struct ApiSpendModel: Equatable {
     public var read: Bool                // false when the pool reported no `api` block
     /// The overview card's line: the same bar, the figure the card prints on the right.
     public var card: LimitLine?
+    public var metered = false
+    public var activity: String? = nil
+    public var freshness: String? = nil
+    public var keys: [MeteredKeyRow] = []
 
     var tabBar: BarModel? {
         guard let used else { return nil }
         let kind: PaceKind = pace.map { $0.kind == .deficit ? .deficit : ($0.kind == .surplus ? .surplus : .onPace) } ?? .unknown
         return BarModel(used: used, expected: expected, pace: kind, hot: hot)
     }
+}
+
+public struct MeteredKeyRow: Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var today: String?
+    public var week: String?
+    public var month: String?
+    public var activity: String?
+}
+
+public struct MeteredToday: Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    public var amount: String
+    public var tokens: String?
+    public var warning: String?
 }
 
 public struct ApiBalanceRow: Equatable, Identifiable {
@@ -107,6 +128,41 @@ extension Presenter {
 
     // MARK: Spend
 
+    static func estimatedUSD(_ usd: Double?, unpriced: Int64? = nil) -> String? {
+        guard let usd else { return (unpriced ?? 0) > 0 ? "Cost unknown" : nil }
+        return ((unpriced ?? 0) > 0 ? "≥ " : "") + Self.usd(usd) + " est."
+    }
+
+    private func meterDay(_ api: ApiBlock) -> ApiDay? {
+        if let day = glance.usageDay { return api.days.first { $0.date == day } }
+        return api.days.last
+    }
+
+    func meteredAmount(_ api: ApiBlock) -> String? {
+        guard api.estimated, let usd = api.spend?.todayUSD, usd > 0 else { return nil }
+        return Self.estimatedUSD(usd, unpriced: api.spend?.todayUnpriced)
+    }
+
+    public var meteredToday: [MeteredToday] {
+        glance.pools.compactMap { pool in
+            guard let api = pool.api, api.estimated,
+                  let amount = meteredAmount(api) ?? ((api.spend?.todayUnpriced ?? 0) > 0 ? "Cost unknown" : nil) else { return nil }
+            let id = Self.groupID(pool)
+            let notice = glance.notices.first { $0.kind == "api_spend" && $0.pool == pool.pool }
+            return MeteredToday(id: id, title: pool.pool == "gemini-metered" ? "Gemini API" : pool.name, amount: amount,
+                                tokens: meterDay(api)?.tokens.flatMap { $0 > 0 ? Self.big($0) + " tokens" : nil },
+                                warning: notice.map { _ in "Crossfeed routing is off" })
+        }
+    }
+
+    public var meteredBarExtra: String? {
+        let apis = glance.pools.compactMap(\.api).filter(\.estimated)
+        let amounts = apis.compactMap { $0.spend?.todayUSD }
+        let unpriced = apis.compactMap { $0.spend?.todayUnpriced }.reduce(0, +)
+        guard !amounts.isEmpty || unpriced > 0 else { return nil }
+        return Self.estimatedUSD(amounts.isEmpty ? nil : amounts.reduce(0, +), unpriced: unpriced).map { "API " + $0 + " today" }
+    }
+
     /// Where the month stands, in percent of its length.
     func monthElapsed() -> Double {
         var calendar = Calendar(identifier: .gregorian)
@@ -185,6 +241,37 @@ extension Presenter {
             model.hot = full || used >= 90
         }
         model.card = apiCardLine(model, pool: pool, show: show, budget: budget, api: api, month: month)
+        model.keys = api.keys.map { key in
+            func money(_ usd: Double?, _ count: Int64?) -> String? { api.estimated ? Self.estimatedUSD(usd, unpriced: count) : usd.map(Self.usd) }
+            let activity = [key.requests.flatMap { $0 > 0 ? "\($0.formatted()) records" : nil }, key.tokens.flatMap { $0 > 0 ? Self.big($0) + " tokens" : nil }]
+                .compactMap { $0 }.joined(separator: " · ")
+            return MeteredKeyRow(id: key.id, name: key.name, today: money(key.spend?.todayUSD, key.spend?.todayUnpriced),
+                                 week: money(key.spend?.weekUSD, key.spend?.weekUnpriced), month: money(key.spend?.monthUSD, key.spend?.monthUnpriced),
+                                 activity: activity.isEmpty ? nil : activity)
+        }
+        if api.estimated {
+            model.metered = true
+            model.today = Self.estimatedUSD(api.spend?.todayUSD, unpriced: api.spend?.todayUnpriced)
+            model.week = Self.estimatedUSD(api.spend?.weekUSD, unpriced: api.spend?.weekUnpriced)
+            model.month = Self.estimatedUSD(api.spend?.monthUSD, unpriced: api.spend?.monthUnpriced)
+            model.figure = model.today ?? "Not read"
+            model.caption = "today"
+            if let day = meterDay(api) {
+                let pi = day.piResponses ?? 0, calls = day.mediaCalls ?? 0
+                let runs = max(0, (day.requests ?? 0) - pi - calls)
+                let parts: [(Int64, String)] = [(pi, pi == 1 ? "observed response" : "observed responses"),
+                    (calls, calls == 1 ? "media call" : "media calls"), (runs, runs == 1 ? "Crossfeed run" : "Crossfeed runs"),
+                    (day.unpriced ?? 0, "unpriced")]
+                var words = parts.filter { $0.0 > 0 }.map { "\($0.0.formatted()) \($0.1)" }
+                if let tokens = day.tokens, tokens > 0 { words.append(Self.big(tokens) + " observed tokens") }
+                model.activity = words.isEmpty ? nil : words.joined(separator: " · ")
+            }
+            if let scan = api.piScan {
+                let stamp = scan.lastScan.map { whenText(Date(timeIntervalSince1970: $0)) }
+                let coverage = ["partial": " (partial)", "stale": " (stale)", "error": " (refresh failed)"][scan.status] ?? ""
+                model.freshness = scan.meterReplay == true ? "Pi receipt replay in progress" : stamp.map { "Pi scan \($0)\(coverage)" }
+            }
+        }
         return model
     }
 
@@ -272,15 +359,17 @@ extension Presenter {
     func apiModels(_ pool: Pool) -> [ApiModelRow] {
         guard let api = pool.api else { return [] }
         let hasMoney = !Self.isRelay(pool) && api.topModels.contains { $0.usd != nil }
-        func weight(_ m: ApiModelSpend) -> Double? { hasMoney ? m.usd : m.requests.map(Double.init) }
+        func weight(_ m: ApiModelSpend) -> Double? { hasMoney ? (m.usd ?? (m.unpriced != nil ? 0 : nil)) : m.requests.map(Double.init) }
         let top = api.topModels.compactMap { m in weight(m).map { (m, $0) } }.sorted { $0.1 > $1.1 }.prefix(4)
         let peak = top.first?.1 ?? 0
         return top.map { m, value in
             let parts = m.model.split(separator: "/", maxSplits: 1).map(String.init)
             let runs = m.requests.map { "\($0) request" + ($0 == 1 ? "" : "s") }
-            return ApiModelRow(id: m.model, name: parts.count == 2 ? parts[1] : m.model, vendor: parts.count == 2 ? parts[0] : nil,
-                               usd: hasMoney ? Self.usd(value) : (m.requests.map { "\($0) runs" } ?? "–"),
-                               requests: hasMoney ? runs : nil, share: peak > 0 ? value / peak : 0)
+            let name = m.model == "gemini-4-neon" ? "Gemini 4 Neon" : (parts.count == 2 ? parts[1] : m.model)
+            let money = api.estimated ? Self.estimatedUSD(m.usd, unpriced: m.unpriced) : nil
+            return ApiModelRow(id: m.model, name: name, vendor: parts.count == 2 ? parts[0] : nil,
+                               usd: money ?? (hasMoney ? Self.usd(value) : (m.requests.map { "\($0) runs" } ?? "–")),
+                               requests: api.estimated ? m.requests.map { "\($0) records" } : (hasMoney ? runs : nil), share: peak > 0 ? value / peak : 0)
         }
     }
 
@@ -366,8 +455,15 @@ extension Presenter {
         let figure: String, caption: String, days: [Int64]
         switch metric {
         case .tokens: figure = Self.big(Int64(today)); caption = " observed tokens today"; days = shown.map { Int64($0) }
-        case .cost: figure = Self.usd(today); caption = " spent today"; days = shown.map { Int64(($0 * 100).rounded()) }
-        case .requests: figure = Self.big(Int64(today)); caption = " requests today"; days = shown.map { Int64($0) }
+        case .cost:
+            if pools.count == 1, let api = pools.first?.api, api.estimated {
+                figure = Self.estimatedUSD(api.spend?.todayUSD, unpriced: api.spend?.todayUnpriced) ?? "Not read"
+                caption = " today"
+            } else { figure = Self.usd(today); caption = " spent today" }
+            days = shown.map { Int64(($0 * 100).rounded()) }
+        case .requests:
+            figure = Self.big(Int64(today)); caption = pools.first?.api?.estimated == true ? " usage records today" : " requests today"
+            days = shown.map { Int64($0) }
         }
         return TokensModel(today: figure, days: days, metric: metric, window: window, available: all, caption: caption)
     }

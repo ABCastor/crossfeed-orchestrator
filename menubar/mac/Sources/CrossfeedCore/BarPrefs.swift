@@ -23,7 +23,7 @@ public struct BarPrefs: Equatable {
     public enum Text: String, CaseIterable { case full, window, number, none }
 
     /// Something short after the number: when the window resets, how far ahead of an even burn it is, or today's estimated cost.
-    public enum Extra: String, CaseIterable { case none, reset, pace, cost }
+    public enum Extra: String, CaseIterable { case none, reset, pace, cost, apiSpend = "api_spend" }
 
     /// How a reset is written, in the card and after the bar number: "in 4d 8h" or the clock time it happens.
     public enum Reset: String, CaseIterable { case countdown, clock }

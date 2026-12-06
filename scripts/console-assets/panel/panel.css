@@ -304,6 +304,8 @@ body.panelpage .grip { cursor: grab; }
 .incident:not(.severe) > i { background: #C99A2E; }
 .figs { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; margin-top: 8px; }
 .figs b { font-weight: 600; font-size: 13px; }
+.metered-figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.metered-figs b { display: block; }
 .note1 { font-size: 12px; margin-top: 6px; }
 .note1.bad { color: var(--terraText); }
 .lnkbtn { color: var(--tealText); font-size: 12px; text-decoration: underline; }

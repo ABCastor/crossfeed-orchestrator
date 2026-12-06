@@ -338,10 +338,9 @@ class Console:
         overview = self.overview()
         roster = overview['_brief_context']['roster']
         lead = fleetctl.resolve_lead_pool(roster, None)
-        payload = fleetctl.glance_payload(self.overlay_path, roster, overview, lead, self.state_dir)
-        payload["panel"] = panel_prefs.load()
-        # Token buckets use this machine's calendar; a travelling phone must not relabel them.
-        payload["usage_day"] = fleetctl.parse_iso(overview["generated_at"]).astimezone().date().isoformat()
+        prefs = panel_prefs.load()
+        payload = fleetctl.glance_payload(self.overlay_path, roster, overview, lead, self.state_dir, prefs=prefs)
+        payload["panel"] = prefs
         # When every source was last read, so a page can tell "older than a minute" without guessing.
         payload["refreshed_at"] = (dt.datetime.fromtimestamp(self._refreshed_at, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                                    if self._refreshed_at else None)
@@ -2997,7 +2996,9 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                     now = time.time()
                     panel = _settings_content(overview, console.form_token, panel=True)
                     if url.path == '/usage':
-                        overview = dict(overview, route_usage=fleetctl.route_activity(
+                        pools = [dict(p) for p in overview['pools']]
+                        fleetctl.api_usage.attach(pools, console.state_dir, now=dt.datetime.fromtimestamp(now, dt.timezone.utc))
+                        overview = dict(overview, pools=pools, route_usage=fleetctl.route_activity(
                             overview['_brief_context']['roster'], console.state_dir, now))
                         page = render_usage_page(overview, fleetctl.usage_history.series(console.state_dir, now), now,
                                                  console.form_token, panel)

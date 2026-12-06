@@ -11,6 +11,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import stat
 import time
@@ -26,7 +27,26 @@ MAX_LINE = 2 << 20
 SLICE = 2 << 20
 BUDGET = 32 << 20
 MAX_ENTRIES = 50_000
+METER_WARM_BUDGET = 96 << 20  # one-time, in addition to the normal bounded forward replay
+METER_WARM_TAIL = 20 << 20
 TOKEN_FIELDS = ('input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens')
+GOOGLE_MODEL = re.compile(r'(?:gemini|gemma|imagen|veo|lyria|aqa)(?:-[a-z0-9.]{1,16}){0,8}')
+
+
+def credential_id(value):
+    """An explicitly stamped local ID, never a secret or a credential inferred at scan time."""
+    return value if isinstance(value, str) and re.fullmatch(r'[a-z0-9]{4}', value) else None
+
+
+def _google_details(message, usage):
+    model = message.get('model')
+    model = model if isinstance(model, str) and len(model) <= 80 and GOOGLE_MODEL.fullmatch(model) else None
+    cost = usage.get('cost')
+    total = cost.get('total') if isinstance(cost, dict) else None
+    # Pi initializes unsupported tariffs to all zero. A zero needs an explicit pricing signal.
+    if not (type(total) in (int, float) and 0 <= total < 1e9) or (total == 0 and cost.get('priced') is not True):
+        total = None
+    return model, total, credential_id(message.get('credential_id'))
 
 
 def _digest(*parts):
@@ -63,12 +83,12 @@ def _events(entry, now):
             and details.get('fallbackUsed') is False and isinstance(details.get('candidates'),list)
             and details['candidates'] and _id(m.get('toolCallId'))):
         # The extension evaluates all candidates in one call. Empty sets and local fallbacks do not prove usage.
-        yield (_digest('jev-discovery',m['toolCallId']), 'discovery', stamp, *(None for _ in TOKEN_FIELDS))
+        yield (_digest('jev-discovery',m['toolCallId']), 'discovery', stamp, *(None for _ in range(len(TOKEN_FIELDS) + 3)))
     if tool_result and m.get('toolName') == 'codemode' and isinstance(calls, list):
         for c in calls:
             if (isinstance(c, dict) and c.get('name') == 'models.classify' and c.get('status') == 'ok'
                     and c.get('args') == 'typesafe/jev-latest' and _id(c.get('id'))):
-                yield (_digest('jev', c['id']), 'jev', stamp, *(None for _ in TOKEN_FIELDS))
+                yield (_digest('jev', c['id']), 'jev', stamp, *(None for _ in range(len(TOKEN_FIELDS) + 3)))
     u = m.get('usage')
     provider = m.get('provider')
     if not (m.get('role') == 'assistant' and isinstance(provider, str) and provider in POOLS
@@ -85,7 +105,8 @@ def _events(entry, now):
         key = _digest(namespace + '-message', entry['id'], entry['timestamp'])
     else:
         return
-    yield (key, provider, stamp, *counts)
+    details = _google_details(m, u) if provider == 'google' else (None, None, None)
+    yield (key, provider, stamp, *counts, *details)
 
 
 def _cache(state, create=False):
@@ -151,6 +172,110 @@ def _record_failure(state):
         pass
 
 
+UPSERT = '''INSERT INTO event VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(k) DO UPDATE SET model=coalesce(event.model,excluded.model),
+        usd=coalesce(event.usd,excluded.usd), credential_id=coalesce(event.credential_id,excluded.credential_id)
+    WHERE event.route='google' '''
+
+
+def _open_journal(path, info):
+    f = os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb')
+    current = os.fstat(f.fileno())
+    if (current.st_dev, current.st_ino, current.st_uid) != (info.st_dev, info.st_ino, os.getuid()) or not stat.S_ISREG(current.st_mode):
+        f.close()
+        raise OSError('Journal changed during scan')
+    return f, current
+
+
+def _warm_google_meter(db, files, now):
+    """Prioritize today's journal tails on upgrade; the normal replay still fills older coverage."""
+    today = dt.datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    inspected = touched = 0
+    recent = sorted((r for r in files if r[2].st_mtime >= today), key=lambda r: -r[2].st_mtime_ns)
+    for _, path, info in recent[:32]:
+        cap = min(METER_WARM_TAIL, METER_WARM_BUDGET - inspected)
+        if cap <= 0:
+            break
+        try:
+            f, current = _open_journal(path, info)
+            with f:
+                start = max(0, current.st_size - cap)
+                f.seek(start)
+                data = f.read(current.st_size - start)
+            inspected += len(data)
+            touched += 1
+            lines = data.split(b'\n')
+            for i in range(bool(start), len(lines) - 1):  # neither a split first line nor an unterminated last one
+                line = lines[i]
+                if b'google-generative-ai' not in line or len(line) > MAX_LINE:
+                    continue
+                try:
+                    db.executemany(UPSERT, ((*e, 0) for e in _events(json.loads(line), now) if e[1] == 'google'))
+                except (ValueError, UnicodeError, RecursionError):
+                    pass  # the normal scan records coverage failures and skips
+        except OSError:
+            continue
+    return inspected, touched
+
+
+CURSOR_FIELDS = '''(k TEXT PRIMARY KEY, pos INTEGER, size INTEGER, mtime INTEGER,
+    tail TEXT, dropping INTEGER, partial INTEGER, turn INTEGER, skipped INTEGER, touched INTEGER)'''
+
+
+def _scan_files(db, files, now, budget, file_limit, *, replay=False, live_after=None):
+    """One slice per queued journal; replay shares the read budget but not the live offsets."""
+    table = 'meter_cursor' if replay else 'cursor'
+    cursors = {k: v for k,*v in db.execute(f'SELECT * FROM {table}')}
+    files = [r for r in files if r[0] in cursors] if replay else files
+    pending = []; turn = max((v[6] for v in cursors.values()), default=0)
+    for key,p,info in files:
+        cur = cursors.get(key)
+        if not cur or (info.st_size,info.st_mtime_ns) != (cur[1],cur[2]) or (not cur[5] and cur[0]<info.st_size):
+            pending.append((cur[6] if cur else -1, key,p,info,cur))
+    deferred = len(pending)
+    processed = inspected = 0
+    read_error = False
+    for _, key,p,info,cur in sorted(pending,key=lambda r:(r[0],-r[3].st_mtime_ns,r[1])):
+        if processed >= file_limit or inspected >= budget:
+            break
+        processed += 1; turn += 1
+        try:
+            handle, current = _open_journal(p, info)
+            with handle as f:
+                size=current.st_size; cap=min(SLICE,budget-inspected); read=0
+                pos,drop,skips=(cur[0],cur[4],cur[7]) if cur else (0,0,0)
+                if cur and (size < cur[1] or _tail(f,pos) != cur[3]):
+                    pos=drop=skips=0
+                f.seek(pos); partial=0
+                while pos<size and read<cap:
+                    line=f.readline(min(MAX_LINE+1,size-pos)); read+=len(line)
+                    if not line: read_error=True; break
+                    if not line.endswith(b'\n'):
+                        if len(line)>MAX_LINE or drop:
+                            if not drop: skips+=1
+                            drop=1;pos+=len(line);continue
+                        partial=1;break
+                    pos+=len(line)
+                    if drop: drop=0;continue
+                    if replay and b'google-generative-ai' not in line:
+                        continue
+                    try:
+                        entry = json.loads(line)
+                        db.executemany(UPSERT, ((*event, int(live_after is not None and event[2] >= live_after))
+                                               for event in _events(entry, now) if not replay or event[1] == 'google'))
+                    except (ValueError,UnicodeError,RecursionError): skips+=1
+                inspected+=read
+                db.execute(f'INSERT OR REPLACE INTO {table} VALUES(?,?,?,?,?,?,?,?,?,?)',
+                    (key,pos,size,current.st_mtime_ns,_tail(f,pos),drop,partial,turn,skips,now))
+                if pos==size: deferred-=1
+        except OSError:
+            read_error=True
+    # An unchanged partial line remains pending until it is completed, even when not reread.
+    scheduled = {v[1] for v in pending}
+    tails = sum(bool(cursors[k][5]) for k,_,_ in files if k in cursors and k not in scheduled)
+    return inspected, processed, deferred + tails, read_error
+
+
 # BR-ROUTE-USAGE-003
 def refresh(root, state, *, now=None, budget=BUDGET, file_limit=32):
     try:
@@ -173,12 +298,11 @@ def _refresh(root, state, *, now, budget, file_limit):
         raise ValueError('Choose an owned Pi sessions directory')
     if budget <= 0 or file_limit <= 0:
         raise ValueError('Positive scan bounds required')
-    path = _cache(state, True); inspected = processed = 0
+    path = _cache(state, True); warm_bytes = warm_files = 0
     db = sqlite3.connect(path, timeout=1)
     try:
-        db.executescript('''CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS cursor(k TEXT PRIMARY KEY, pos INTEGER, size INTEGER, mtime INTEGER,
-            tail TEXT, dropping INTEGER, partial INTEGER, turn INTEGER, skipped INTEGER, touched INTEGER);
+        db.executescript(f'''CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS cursor{CURSOR_FIELDS};
         CREATE TABLE IF NOT EXISTS event(k TEXT PRIMARY KEY, route TEXT, t INTEGER,
             a INTEGER,b INTEGER,c INTEGER,d INTEGER,e INTEGER);
         CREATE INDEX IF NOT EXISTS event_time ON event(t);''')
@@ -198,52 +322,31 @@ def _refresh(root, state, *, now, budget, file_limit):
         if not db.execute("SELECT 1 FROM meta WHERE k='pool_tokens_v1'").fetchone():
             db.execute('DELETE FROM cursor')
             put('pool_tokens_v1', 1)
+        upgrading = not db.execute("SELECT 1 FROM meta WHERE k='google_meter_v1'").fetchone()
+        last = db.execute("SELECT v FROM meta WHERE k='scanned_at'").fetchone()
+        if upgrading:
+            for column, kind in (('model', 'TEXT'), ('usd', 'REAL'), ('credential_id', 'TEXT'), ('live', 'INTEGER')):
+                db.execute(f'ALTER TABLE event ADD COLUMN {column} {kind}')
+            if last:
+                db.execute(f'CREATE TABLE meter_cursor{CURSOR_FIELDS}')
+                db.execute('INSERT INTO meter_cursor SELECT k,0,-1,0,NULL,0,0,-1,0,touched FROM cursor WHERE pos>0')
+                if budget >= 8 << 20 and file_limit >= 16:
+                    warm_bytes, warm_files = _warm_google_meter(db, files, now)
+                put('google_replay', 1)
+            put('google_meter_v1', 1)
+        replay = db.execute("SELECT 1 FROM meta WHERE k='google_replay'").fetchone()
+        live_after = max(now - 3600, int(last[0])) if last and int(last[0]) < now and not upgrading else None
         put('root',rootkey); cutoff = now-HISTORY_DAYS*86400
         db.execute('DELETE FROM event WHERE t<=?',(cutoff,)); db.execute('DELETE FROM cursor WHERE touched<?',(cutoff-86400,))
-        cursors = {k: v for k,*v in db.execute('SELECT * FROM cursor')}
-        pending = []; turn = max((v[6] for v in cursors.values()), default=0)
-        for key,p,info in files:
-            cur = cursors.get(key)
-            if not cur or (info.st_size,info.st_mtime_ns) != (cur[1],cur[2]) or (not cur[5] and cur[0]<info.st_size):
-                pending.append((cur[6] if cur else -1, key,p,info,cur))
-        deferred = len(pending)
-        for _, key,p,info,cur in sorted(pending,key=lambda r:(r[0],-r[3].st_mtime_ns,r[1])):
-            if processed >= file_limit or inspected >= budget:
-                break
-            processed += 1; turn += 1
-            try:
-                fd = os.open(p,os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-                with os.fdopen(fd,'rb') as f:
-                    current = os.fstat(f.fileno())
-                    if (current.st_dev,current.st_ino,current.st_uid) != (info.st_dev, info.st_ino, os.getuid()) or not stat.S_ISREG(current.st_mode):
-                        read_error = True; continue
-                    size=current.st_size; cap=min(SLICE,budget-inspected); read=0
-                    pos,drop,skips=(cur[0],cur[4],cur[7]) if cur else (0,0,0)
-                    if cur and (size < cur[1] or _tail(f,pos) != cur[3]):
-                        pos=drop=skips=0
-                    f.seek(pos); partial=0
-                    while pos<size and read<cap:
-                        line=f.readline(min(MAX_LINE+1,size-pos)); read+=len(line)
-                        if not line: read_error=True; break
-                        if not line.endswith(b'\n'):
-                            if len(line)>MAX_LINE or drop:
-                                if not drop: skips+=1
-                                drop=1;pos+=len(line);continue
-                            partial=1;break
-                        pos+=len(line)
-                        if drop: drop=0;continue
-                        try:
-                            entry=json.loads(line); db.executemany('INSERT OR IGNORE INTO event VALUES (?,?,?,?,?,?,?,?)',_events(entry,now))
-                        except (ValueError,UnicodeError,RecursionError): skips+=1
-                    inspected+=read
-                    db.execute('INSERT OR REPLACE INTO cursor VALUES(?,?,?,?,?,?,?,?,?,?)',
-                        (key,pos,size,current.st_mtime_ns,_tail(f,pos),drop,partial,turn,skips,now))
-                    if pos==size: deferred-=1
-            except OSError:
-                read_error=True
-        # An unchanged partial line remains pending until it is completed, even when not reread.
-        scheduled = {v[1] for v in pending}
-        tails = sum(bool(cursors[k][5]) for k,_,_ in files if k in cursors and k not in scheduled)
+        inspected, processed, pending, failed = _scan_files(db, files, now, budget, file_limit, live_after=live_after)
+        if replay:
+            scanned, touched, replay_pending, replay_failed = _scan_files(db, files, now, budget-inspected,
+                                                                          file_limit-processed, replay=True)
+            inspected += scanned; processed += touched; pending += replay_pending
+            failed |= replay_failed
+            if not (replay_pending or incomplete or replay_failed):
+                db.execute('DROP TABLE meter_cursor')
+                db.execute("DELETE FROM meta WHERE k='google_replay'")
         # Render paths read at most 30 small buckets per route, not every receipt.
         db.execute('CREATE TABLE IF NOT EXISTS daily(route TEXT, day TEXT, tokens INTEGER)')
         db.execute('DELETE FROM daily')
@@ -251,12 +354,12 @@ def _refresh(root, state, *, now, budget, file_limit):
         current_root = root.lstat()
         if (current_root.st_dev,current_root.st_ino) != (ri.st_dev,ri.st_ino):
             raise ValueError('Pi sessions directory changed during scan')
-        put('read_error',int(read_error))
-        put('scanned_at',now); put('pending',deferred+tails); put('discovery_limited',int(incomplete)); put('files',len(files))
+        put('read_error',int(read_error or failed))
+        put('scanned_at',now); put('pending',pending); put('discovery_limited',int(incomplete)); put('files',len(files))
         db.commit()
         path.with_name('refresh-failed').unlink(missing_ok=True)
     finally: db.close()
-    return {'bytes_read':inspected,'files_touched':processed,**summary(state,now=now)}
+    return {'bytes_read':inspected+warm_bytes,'files_touched':processed+warm_files,**summary(state,now=now)}
 
 
 def summary(state, *, now=None):
@@ -280,6 +383,7 @@ def summary(state, *, now=None):
     unobserved = 0 if n and coverage=='scanned' else None
     j=rows.get('jev'); d=rows.get('discovery'); g=rows.get('google'); count=g[0] if g else 0
     return {'status':coverage if n or coverage != 'scanned' else 'no_journals','period_days':DAYS,'last_scan':at,'pending_files':pending,
+            'meter_replay': 'google_meter_v1' not in meta or 'google_replay' in meta,
             'skipped_records':skipped,'jev_classifications':j[0] if j else unobserved,
             'jev_discovery_calls':d[0] if d else unobserved,
             'google_assistant_records':count if g or (n and coverage=='scanned') else None,
@@ -304,13 +408,30 @@ def daily_tokens(state, now):
         return {}
 
 
+def google_meter(state, now):
+    """Read grouped Google receipts on refresh only. Old schemas still report unpriced usage."""
+    scan = summary(state, now=now)
+    try:
+        path = _cache(state)
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, timeout=.2)) as db:
+            if any(row[1] == 'usd' for row in db.execute('PRAGMA table_info(event)')):
+                details = 'model,credential_id,sum(usd),count(usd),max(CASE WHEN live=1 AND usd>0 THEN t END)'
+            else:
+                details = 'NULL,NULL,NULL,0,NULL'
+            rows = db.execute(f'''SELECT date(t,'unixepoch','localtime'), {details}, count(*),
+                sum(coalesce(nullif(e,0),coalesce(a,0)+coalesce(b,0)+coalesce(c,0)+coalesce(d,0)))
+                FROM event WHERE route='google' AND t>? AND t<=? GROUP BY 1,2,3''',
+                              (now-HISTORY_DAYS*86400, now)).fetchall()
+    except (OSError, ValueError, sqlite3.Error):
+        rows = []
+    return scan, rows
+
+
 def attach_tokens(rows, state, now, claude_roots):
     """Project the private cache into presentation rows; never change a quota or spend figure."""
     if not state:
         return
     by_pool = daily_tokens(state, now.timestamp())
-    if not by_pool:
-        return
     today = now.astimezone().date()
     dates = [(today-dt.timedelta(days=i)).isoformat() for i in reversed(range(HISTORY_DAYS))]
     # A bridge with its own Claude config can still symlink projects to the native home.
@@ -318,9 +439,16 @@ def attach_tokens(rows, state, now, claude_roots):
     for row in rows:
         pool = row['pool']
         pi = by_pool.get(pool)
+        api = row.get('api') or {}
+        if api.get('includes_pi_tokens'):
+            reconciled = {r['date']: r['tokens'] for r in api.get('days', []) if type(r.get('tokens')) is int}
+            # Prefer the same reconciled bucket the API tab shows. For dates outside
+            # the saved API series, Pi alone is still useful as an observation.
+            days = [reconciled.get(day, (pi or {}).get(day, 0)) for day in dates]
+            row['tokens'] = {'today': days[-1], 'days': days, 'observed': True}
+            continue
         if not pi or row.get('reading_origin') == 'mac':
             continue  # adopted numbers can already include these same journals
-        api = row.get('api') or {}
         native = {r['day']:r['tokens'] for r in (row.get('usage_cost') or {}).get('daily', [])
                   if isinstance(r,dict) and isinstance(r.get('day'),str) and type(r.get('tokens')) is int}
         for r in api.get('days', []):
@@ -360,11 +488,15 @@ def refresh_if_enabled(state, now=None):
         path=_cache(state)
         db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=.1)
         try:
-            meta=dict(db.execute("SELECT k,v FROM meta WHERE k IN ('automatic','root','scanned_at','pending')"))
+            meta=dict(db.execute("SELECT k,v FROM meta WHERE k IN ('automatic','root','scanned_at','pending','google_meter_v1')"))
         finally: db.close()
-        if meta.get('automatic')!='1' or now-int(meta['scanned_at']) < (60 if int(meta['pending']) else 300):
-            return
+        if meta.get('automatic') != '1':
+            return False
+        upgrading = 'google_meter_v1' not in meta
+        if not upgrading and now - int(meta['scanned_at']) < (60 if int(meta['pending']) else 300):
+            return False
         refresh(default_root(),state,now=now,budget=8 << 20,file_limit=16)
+        return upgrading
     except (OSError,ValueError,KeyError,sqlite3.Error):
         _record_failure(state)
 

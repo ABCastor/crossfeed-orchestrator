@@ -416,6 +416,7 @@ struct OverviewPageView: View {
         var ids = [TileID.alert, TileID.providers, TileID.links] + pluginIDs(presenter)
         if page.subscriptions != nil { ids.append(TileID.subscriptions) }
         if page.tokens != nil { ids.append(TileID.tokens) }
+        if !presenter.meteredToday.isEmpty { ids.append(TileID.meteredAPI) }
         if presenter.glance.routeUsage?.rows.isEmpty == false { ids.append("routes") }
         // The status tile is there while a provider reports something; pinned by the operator it stays.
         if !page.incidents.isEmpty || state.panel.tiles[Presenter.overviewID]?.contains(TileID.status) == true { ids.append(TileID.status) }
@@ -423,7 +424,15 @@ struct OverviewPageView: View {
     }
 
     private func orderIDs(_ page: OverviewPage) -> [String] {
-        state.panel.tileOrder(Presenter.overviewID, available: available(page), auto: page.incidents.isEmpty ? [] : [TileID.status])
+        let tab = Presenter.overviewID
+        let auto = (page.incidents.isEmpty ? [] : [TileID.status]) + [TileID.meteredAPI]
+        var ordered = state.panel.tileOrder(tab, available: available(page), auto: auto)
+        if state.panel.tiles[tab]?.contains(TileID.meteredAPI) != true,
+           let current = ordered.firstIndex(of: TileID.meteredAPI) {
+            ordered.remove(at: current)
+            ordered.insert(TileID.meteredAPI, at: ordered.firstIndex(of: TileID.alert).map { $0 + 1 } ?? 0)
+        }
+        return ordered
     }
 
     private func items(_ page: OverviewPage, ids: [String]) -> [TileItem] {
@@ -439,6 +448,8 @@ struct OverviewPageView: View {
                 return page.subscriptions.map { TileItem(id: id, link: .console, content: AnyView(SubscriptionsTile(model: $0))) }
             case TileID.tokens:
                 return page.tokens.map { TileItem(id: id, half: false, link: .usage(nil), content: AnyView(TokensTile(tokens: $0, tab: Presenter.overviewID, tile: id, state: state))) }
+            case TileID.meteredAPI:
+                return TileItem(id: id, content: AnyView(MeteredTodayTile(rows: presenter.meteredToday, state: state)))
             case TileID.status:
                 return TileItem(id: id, content: AnyView(OverviewStatusTile(rows: page.incidents, state: state)))
             case TileID.links: return TileItem(id: id, content: AnyView(LinksTile(links: page.links, state: state)))

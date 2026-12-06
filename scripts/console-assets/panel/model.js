@@ -33,6 +33,9 @@ window.buildModel = function (glance, preferences) {
   const TICKET = "🎟\uFE0F";
   const num = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
   const dollars = (n) => n == null ? "" : "$" + (Math.abs(n) >= 100 ? Math.round(n).toLocaleString("en-US") : n.toFixed(2));
+  const estimatedUSD = (usd, unpriced) => usd == null ? (unpriced > 0 ? "Cost unknown" : "")
+    : `${unpriced > 0 ? "≥ " : ""}${dollars(usd)} est.`;
+  const spendNotice = (p) => (G.notices || []).find(n => n.kind === "api_spend" && n.pool === p.pool);
   // The calendar month so far, in the browser's own time zone: the budget bar's pace tick.
   function monthPace() {
     const d = new Date(NOW), start = new Date(d.getFullYear(), d.getMonth(), 1).getTime(), end = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
@@ -170,8 +173,10 @@ window.buildModel = function (glance, preferences) {
     const days = RANGES.includes(opt.days) ? opt.days : 14;
     const values = series[metric].slice(-days);
     const today = values.length ? values[values.length - 1] : 0;
-    const figure = metric === "cost" ? dollars(today) : metric === "requests" ? Math.round(today).toLocaleString("en-US") : big(Math.round(today));
-    const word = metric === "cost" ? "today" : metric === "requests" ? "requests today" : "observed tokens today";
+    const api = tabs[tab]?.api;
+    const figure = metric === "cost" ? (api?.estimated ? api.spend?.today || "Not read" : dollars(today))
+      : metric === "requests" ? Math.round(today).toLocaleString("en-US") : big(Math.round(today));
+    const word = metric === "cost" ? "today" : metric === "requests" ? (api?.estimated ? "usage records today" : "requests today") : "observed tokens today";
     return { metric, days, values, today, figure, word, metrics: offered, label: { tokens: "Tokens", cost: "Cost", requests: "Requests" }[metric] };
   }
 
@@ -213,13 +218,38 @@ window.buildModel = function (glance, preferences) {
       bar = paceFields({ key: "key", minutes: 0, used: Math.max(0, Math.min(100, (limit - remaining) / limit * 100)), tick: null, window: "Key limit", resets: "",
                          figText: `${dollars(remaining)} left`, figLeft: `${dollars(remaining)} left` });
     }
-    const spend = month != null || week != null || today != null ? { today: dollars(today), week: dollars(week), month: dollars(month) } : null;
+    const estimated = a.billing_status === "not_verified";
+    const spendText = (values) => Object.fromEntries(["today", "week", "month"].map(key => {
+      const usd = num(values[key + "_usd"]);
+      return [key, estimated ? estimatedUSD(usd, values[key + "_unpriced"]) : dollars(usd)];
+    }));
+    const spendLabels = spendText(sp);
+    const spend = Object.values(spendLabels).some(Boolean) ? spendLabels : null;
     const hasMoney = [month, week, today].some((v) => v != null && v > 0);
     const hasBalance = balance != null || limit != null;
-    const models = (a.top_models || []).slice(0, 4).map((m) => ({ name: String(m.model).replace(/^[^/]+\//, ""), full: m.model,
-      usd: num(m.usd), requests: num(m.requests), text: m.usd != null && Number(m.usd) > 0 ? dollars(Number(m.usd)) : "" }));
+    const models = (a.top_models || []).slice(0, 4).map((m) => ({
+      name: m.model === "gemini-4-neon" ? "Gemini 4 Neon" : String(m.model).replace(/^[^/]+\//, ""), full: m.model,
+      usd: num(m.usd), requests: num(m.requests), text: estimated ? estimatedUSD(num(m.usd), m.unpriced)
+        : m.usd != null && Number(m.usd) > 0 ? dollars(Number(m.usd)) : "" }));
     const source = a.source === "local-meter" ? (a.source_label || "Measured by Crossfeed") : null;
-    return { bar, spend, hasMoney, relay, budget, source, models, series: seriesOf(p), billingUrl: a.billing_url || null, error: a.error || null,
+    const day = G.usage_day ? a.days?.find(d => d.date === G.usage_day) : a.days?.at(-1);
+    const observed = day?.pi_responses || 0, calls = day?.media_calls || 0;
+    const runs = Math.max(0, (day?.requests || 0) - observed - calls);
+    const count = (n, one, many) => n > 0 ? `${n.toLocaleString("en-US")} ${n === 1 ? one : many}` : "";
+    const activity = [count(observed, "observed response", "observed responses"), count(calls, "media call", "media calls"),
+      count(runs, "Crossfeed run", "Crossfeed runs"), day?.tokens > 0 ? `${big(day.tokens)} observed tokens` : "",
+      count(day?.unpriced, "unpriced", "unpriced")].filter(Boolean).join(" · ");
+    const scan = a.pi_scan;
+    const stamp = scan?.last_scan ? when(new Date(scan.last_scan * 1000).toISOString()) : "";
+    const coverage = { partial: " (partial)", stale: " (stale)", error: " (refresh failed)" }[scan?.status] || "";
+    const freshness = scan?.meter_replay ? "Pi receipt replay in progress" : stamp ? "Pi scan " + stamp + coverage : "";
+    const keys = (a.keys || []).map(k => ({ id: k.id, name: k.name, ...spendText(k.spend || {}),
+      activity: [count(k.requests, "record", "records"), k.tokens > 0 ? `${big(k.tokens)} tokens` : ""].filter(Boolean).join(" · ") }));
+    return { bar, spend, hasMoney, relay, budget, source, models, estimated, activity, freshness, keys,
+             moneyToday: estimated && today > 0 ? spendLabels.today : null,
+             unknownToday: estimated && sp.today_unpriced > 0 && today == null,
+             tokensToday: day?.tokens > 0 ? `${big(day.tokens)} tokens` : "",
+             series: seriesOf(p), billingUrl: a.billing_url || null, error: a.error || null,
              balance: hasBalance ? { credits: dollars(credits), balance: dollars(balance), left: balance != null ? dollars(balance) : "", limit: dollars(limit), remaining: dollars(remaining) } : null,
              daysSource: a.days_source === "local-meter" ? "Measured by Crossfeed" : null };
   }
@@ -423,6 +453,14 @@ window.buildModel = function (glance, preferences) {
   const moreSet = new Set(moreWanted.filter((id) => id !== "overview" && id !== "other"));
   const moreIds = moreWanted.filter((id, i) => tabs[id] && moreWanted.indexOf(id) === i && moreSet.has(id));
   const stripOrder = order.filter((id) => !moreIds.includes(id));
+  const meteredToday = G.pools.flatMap(p => {
+    if (p.api?.billing_status !== "not_verified") return [];
+    const a = tabs[p.pool]?.api || apiModel(p);
+    if (!a.moneyToday && !a.unknownToday) return [];
+    return [{ id: p.pool, title: API_NAME[p.pool] || p.name || p.pool, logo: LOGO[p.pool],
+      amount: a.moneyToday || "Cost unknown", tokens: a.tokensToday,
+      warning: spendNotice(p) ? "Crossfeed routing is off" : "" }];
+  });
 
   const overview = {};
   for (const id of order) {
@@ -449,10 +487,11 @@ window.buildModel = function (glance, preferences) {
       clock: fmt(r.resetAt, { weekday: "short", day: "numeric", month: "short" }) + " " + fmt(r.resetAt, { hour: "2-digit", minute: "2-digit" })
     }));
   }).sort((a,b) => a.at - b.at);
-  const windowName = (t, r) => r.scope ? r.window : r.section || (t.main?.key === r.key ? t.title : t.title + " " + r.window.toLowerCase());
+  const windowName = (t, r) => meteredToday.length && r.pool === "antigravity-gemini" ? "Antigravity Gemini quota"
+    : r.scope ? r.window : r.section || (t.main?.key === r.key ? t.title : t.title + " " + r.window.toLowerCase());
   const soon = order.flatMap(id => {
     const t = tabs[id];
-    return (t.api?.bar ? [t.api.bar] : t.windows).filter(r => r.runsOutS && !r.full)
+    return t.windows.filter(r => r.runsOutS && !r.full)
       .map(row => ({ row, name: windowName(t, row) }));
   }).sort((a,b) => a.row.runsOutS - b.row.runsOutS)[0];
   const secondaryAlert = Object.values(overview).filter(o => o.warning)
@@ -516,7 +555,7 @@ window.buildModel = function (glance, preferences) {
     // The same defaults panel_prefs.py fills: a value outside its choices is the default.
     const choose = (key, allowed, fallback) => { if (!allowed.includes(prefs[key])) prefs[key] = fallback; };
     choose("icon", ["crossfeed", "provider", "none"], "provider"); choose("text", ["full", "window", "number", "none"], "window");
-    choose("extra", ["none", "reset", "pace", "cost"], "none"); choose("reset", ["countdown", "clock"], "countdown");
+    choose("extra", ["none", "reset", "pace", "cost", "api_spend"], "none"); choose("reset", ["countdown", "clock"], "countdown");
     choose("window", ["tightest", "5h", "Week", "Month"], "tightest"); choose("count", ["used", "left"], "used");
     if (prefs.icon === "none" && prefs.text === "none") prefs.icon = "crossfeed";
     const windows = (p) => (p.limits || []).filter((l) => l.kind === "window" && l.used_percent != null && l.active !== false);
@@ -539,7 +578,13 @@ window.buildModel = function (glance, preferences) {
     }
     ranked.sort((a, b) => b.deficit - a.deficit || b.used - a.used);
     const focal = (prefs.show !== "pressed" ? ranked.find((r) => groupOf(r.p) === prefs.show) : null) || ranked[0];
-    if (!focal) return { text: "", icon: prefs.icon === "none" ? "none" : "crossfeed", logo: null, name: "", window: "", used: null, tooltip: "Crossfeed · no quota read", deficit: false };
+    const metered = G.pools.filter(p => p.api?.billing_status === "not_verified").map(p => p.api.spend || {});
+    const apiAmounts = metered.map(s => num(s.today_usd)).filter(n => n != null);
+    const apiUnpriced = metered.reduce((n, s) => n + (num(s.today_unpriced) || 0), 0);
+    const apiSpend = estimatedUSD(apiAmounts.length ? apiAmounts.reduce((a, b) => a + b, 0) : null, apiUnpriced);
+    const apiExtra = apiSpend ? `API ${apiSpend} today` : null;
+    if (!focal) return { text: prefs.extra === "api_spend" && prefs.text !== "none" ? apiExtra || "" : "",
+      icon: prefs.icon === "none" ? "none" : "crossfeed", logo: null, name: "", window: "", used: null, tooltip: "Crossfeed · no quota read", deficit: false };
     const name = AGY_NAMES[focal.p.pool] || (tabs[groupOf(focal.p)] ? tabs[groupOf(focal.p)].title : TITLES[groupOf(focal.p)] || String(focal.p.name || focal.p.pool).slice(0, 14));
     const window = barWindowName(focal.limit);
     const value = Math.max(0, Math.min(100, Math.round(prefs.count === "left" ? 100 - focal.used : focal.used)));
@@ -549,7 +594,9 @@ window.buildModel = function (glance, preferences) {
     const extras = {
       reset: focal.limit && focal.limit.reset_at ? (prefs.reset === "clock" ? when(focal.limit.reset_at) : shortCountdown(focal.limit.reset_at)) : null,
       pace: pace && pace.status === "deficit" ? pts(pace) + "% over" : pace && pace.status === "surplus" ? pts(pace) + "% under" : pace && pace.status === "on_pace" ? "on pace" : null,
-      cost: (() => { const sum = G.pools.reduce((n, p) => n + (num(p.usage_cost && p.usage_cost.today_usd) || 0) + (num(p.api && p.api.spend && p.api.spend.today_usd) || 0), 0); return sum > 0 ? "US$" + sum.toFixed(2) + " today" : null; })(),
+      cost: (() => { const sum = G.pools.reduce((n, p) => n + (num(p.usage_cost?.today_usd) || 0)
+        + (p.api?.billing_status === "not_verified" ? 0 : num(p.api?.spend?.today_usd) || 0), 0); return sum > 0 ? "US$" + sum.toFixed(2) + " today" : null; })(),
+      api_spend: apiExtra,
     };
     const extra = extras[prefs.extra] || null;
     if (text && extra) text += " · " + extra;
@@ -584,7 +631,7 @@ window.buildModel = function (glance, preferences) {
 
   window.VM = {
     spendLevels,
-    now: NOW, usageDay: G.usage_day, tabs, overview, upcoming, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && ["auto_reset", "pi_reader"].includes(n.kind) && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds,
+    now: NOW, usageDay: G.usage_day, tabs, overview, upcoming, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && ["auto_reset", "pi_reader"].includes(n.kind) && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds, meteredToday,
     pluginTiles, prefs: P, hiddenTabs, seriesLength, incidents, allSeries, sparkFor, tileOptions, dollars, isApi, barTitle,
     // Every tab id the panel can open: Overview, the strip, the More list and what is in it, and Other (inside More).
     tabIds: ["overview", ...stripOrder, "more", ...moreIds, ...(otherPools.length ? ["other"] : [])],

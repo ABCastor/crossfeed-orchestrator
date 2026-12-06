@@ -100,6 +100,7 @@ struct SettingsPane: View {
                     Chip("Reset", selected: prefs.extra == .reset, control: .extra(.reset), state: state)
                     Chip("Pace", selected: prefs.extra == .pace, control: .extra(.pace), state: state)
                     Chip("Cost today", selected: prefs.extra == .cost, control: .extra(.cost), state: state)
+                    Chip("API spend", selected: prefs.extra == .apiSpend, control: .extra(.apiSpend), state: state)
                 }
                 if prefs.extra == .reset {
                     SettingRow("Resets") {
@@ -325,7 +326,7 @@ struct TilesEditor: View {
     private static let names = ["limits": "Limits", "resets": "Resets", "tokens": "Tokens", "policy": "Spend policy",
                                 "credits": "Credits", "links": "Links", "alert": "Alert", "providers": "Providers",
                                 "subscriptions": "Subscriptions", "status": "Status", "spend": "Spend", "balance": "Balance",
-                                "models": "Models", "activity": "Activity"]
+                                "models": "Models", "activity": "Activity", "metered-api": "Metered API today"]
 
     private func name(_ id: String, plugins: [PluginEntry]) -> String {
         Self.names[id] ?? plugins.first { $0.id == id }?.doc.title ?? String(id.split(separator: "/").last ?? Substring(id))
@@ -338,14 +339,14 @@ struct TilesEditor: View {
         let overview = presenter?.overviewPage(order: [], show: state.panel.show)
         let builtIns: [String] = {
             if tab == Presenter.overviewID {
-                return [TileID.alert, TileID.providers, TileID.links, TileID.status]
+                return [TileID.alert, TileID.providers, TileID.links, TileID.status, TileID.meteredAPI]
                     + (presenter?.glance.routeUsage?.rows.isEmpty == false ? ["routes"] : [])
                     + (overview?.subscriptions != nil ? [TileID.subscriptions] : []) + (overview?.tokens != nil ? [TileID.tokens] : [])
             }
             return presenter?.providerPage(for: tab, show: state.panel.show)?.available ?? PanelPrefs.providerTiles
         }()
         // Overview's status tile is on by itself while a provider reports an incident.
-        let auto = tab == Presenter.overviewID && overview?.incidents.isEmpty == false ? [TileID.status] : []
+        let auto = tab == Presenter.overviewID ? [TileID.meteredAPI] + (overview?.incidents.isEmpty == false ? [TileID.status] : []) : []
         let listed = state.panel.listed(tab, builtIns: builtIns, auto: auto)
         let on = listed.on.filter { $0 != TileID.alert }
         let alertOn = listed.on.contains(TileID.alert)

@@ -63,7 +63,7 @@ public struct AlertState: Codable, Equatable {
 }
 
 public struct AlertEvent: Equatable {
-    public enum Kind: String { case low, out, reset, auto, planReset }
+    public enum Kind: String { case low, out, reset, auto, planReset, apiSpend }
     public var kind: Kind
     public var id: String
     public var title: String
@@ -182,6 +182,15 @@ public enum AlertEngine {
             if notice.kind == "auto_reset", !notice.text.isEmpty {
                 let id = "auto|" + (notice.at ?? notice.text)
                 if remember(id), policy.mode != .quiet { events.append(AlertEvent(kind: .auto, id: id, title: notice.text, body: "", pool: notice.pool)) }
+            } else if notice.kind == "api_spend", let raw = notice.id, let title = notice.title,
+                      let at = notice.at.flatMap({ Presenter.iso.date(from: $0) }),
+                      (0...3600).contains(now.timeIntervalSince(at)) {
+                // A historical (backfilled) amount has no `at`: it stays visible without using the day's popup.
+                let id = "api|" + raw
+                if remember(id), policy.mode != .quiet {
+                    events.append(AlertEvent(kind: .apiSpend, id: id, title: title, body: notice.body ?? "",
+                                             tab: notice.pool, pool: notice.pool))
+                }
             } else if notice.kind == "plan_reset", let raw = notice.id, !raw.isEmpty, let title = notice.title, !title.isEmpty {
                 let id = "plan|" + raw
                 if remember(id), policy.mode != .quiet, isNews(planResetID: raw, now: now) {

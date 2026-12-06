@@ -100,7 +100,7 @@ class SubscriptionTests(unittest.TestCase):
         body = json.loads(raw)
         # Round 11b adds `plugins`: one validated tile document per enabled plugin tile.
         # Round 12c adds `notices`: the line an automatic reset use leaves (BR-QUOTA-006), empty by default.
-        self.assertEqual(set(body), {'schema', 'title', 'pools', 'readings', 'reading_origin',
+        self.assertEqual(set(body), {'schema', 'title', 'pools', 'readings', 'reading_origin', 'usage_day',
                                      'subscription_spend', 'subscriptions', 'spend_levels', 'plugins', 'notices'})
         self.assertEqual(body['spend_levels'], [
             {'id': key, 'label': label} for key, label in (

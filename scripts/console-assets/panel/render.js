@@ -36,7 +36,7 @@
   const logo = (name, size) => name && L[name] ? `<span class="logo" style="width:${size}px;height:${size}px">${L[themed(name)]}</span>` : "";
   const NAMES = { limits: "Limits", resets: "Resets", credits: "Credits", tokens: "Tokens", policy: "Spend policy",
     links: "Links", alert: "Alert", providers: "Providers", subscriptions: "Subscriptions", other: "Other",
-    status: "Status", spend: "Spend", balance: "Balance", models: "Models", activity: "Activity", morelist: "More" };
+    status: "Status", spend: "Spend", balance: "Balance", models: "Models", activity: "Activity", morelist: "More", "metered-api": "Metered API today" };
   const ADD_PROVIDER_HREF = "/#provider-setup";
   // Everything clickable carries its address and is a link to the keyboard: one delegated handler (panel.js) follows it.
   const hit = (href) => `data-href="${esc(href)}" role="link" tabindex="0"`;
@@ -124,11 +124,15 @@
   // ---- API pools: spend against the operator's budget, balance, models ----
   function spendBlock(t) {
     const a = t.api;
-    const figs = a.spend ? `<div class="figs"><span><span class="q">Today</span> <b class="num">${esc(a.spend.today || "$0.00")}</b></span><span><span class="q">Week</span> <b class="num">${esc(a.spend.week || "$0.00")}</b></span><span><span class="q">Month</span> <b class="num">${esc(a.spend.month || "$0.00")}</b></span></div>` : "";
+    const figs = a.spend || a.estimated ? `<div class="figs${a.estimated ? " metered-figs" : ""}">${["Today", "Week", "Month"].map(label => `<span><span class="q">${label}</span> <b class="num">${esc(a.spend?.[label.toLowerCase()] || "–")}</b></span>`).join("")}</div>` : "";
     const budgetLine = a.budget ? "" : `<div class="q note1">No monthly budget. <button type="button" class="lnkbtn" data-act="budget" data-key="${esc(t.id)}">Set one</button></div>`;
-    const source = a.source ? `<div class="q note1">${esc(a.source)}</div>` : "";
+    const notes = [a.estimated && a.activity, a.source, a.freshness].filter(Boolean).map(s => `<div class="q note1">${esc(s)}</div>`).join("");
+    const keys = a.keys.length ? `<div class="thead note1">API keys</div>` + a.keys.map(k => {
+      const details = [k.week && `Week ${k.week}`, k.month && `Month ${k.month}`, k.activity].filter(Boolean);
+      return `<div class="kv"><span>${esc(k.name)} ${k.id === "unattributed" ? "" : `<small class="q">${esc(k.id)}</small>`}</span><b class="num">${esc(k.today || "–")}</b></div>${details.length ? `<div class="q note1">${esc(details.join(" · "))}</div>` : ""}`;
+    }).join("") : "";
     const error = a.error ? `<div class="q note1 bad">${esc(a.error)}</div>` : "";
-    return `<div class="thead">Spend</div>${a.bar && a.bar.key === "spend" ? limitRow(a.bar, usageHref(t)) : ""}${figs}${budgetLine}${source}${error}`;
+    return `<div class="thead">Spend</div>${figs}${notes}${a.bar && a.bar.key === "spend" ? limitRow(a.bar, usageHref(t)) : ""}${budgetLine}${keys}${error}`;
   }
   function balanceBlock(t) {
     const b = t.api.balance, href = t.api.billingUrl;
@@ -231,6 +235,14 @@
     const notes = (VM.notices || []).map((n) => `<div class="line l3 notice q">${esc(n.text)}</div>`).join("");
     return `<div class="alertblk line l1"><span class="verdict ${v.tone}"><i></i>${esc(v.words)}</span>${use}</div>${notes}`;
   }
+  function meteredTodayBlock() {
+    return `<div class="thead">Metered API today</div>` + VM.meteredToday.map(r => {
+      const href = VM.tabs[r.id] ? `#tab=${encodeURIComponent(r.id)}` : usageHref({ pool: r.id });
+      const go = VM.tabs[r.id] ? `data-goto="${esc(r.id)}"` : "";
+      return `<a class="ocard" href="${esc(href)}" ${go}><div class="line l1"><span class="oname">${logo(r.logo, 16)}${esc(r.title)}</span><b class="num">${esc(r.amount)}</b></div>
+        <div class="q">${esc(r.tokens)}${r.tokens && r.warning ? " · " : ""}${r.warning ? `<span class="hot">${esc(r.warning)}</span>` : ""}</div></a>`;
+    }).join("");
+  }
   function providersBlock() {
     // Only the Shown tabs get a card: what is In More stays out of the first view (the alert line still speaks for it).
     const ids = VM.stripOrder.filter((id) => VM.overview[id]);
@@ -243,7 +255,7 @@
   function moreBlock() {
     const rows = VM.moreIds.map((id) => {
       const t = VM.tabs[id], o = VM.overview[id], r = o && o.row;
-      return `<button type="button" class="mrow" data-more-id="${esc(id)}" data-goto="${esc(id)}" title="Drag onto the tabs to show it there">${logo(t.logo, 17)}<span class="mn">${esc(t.title === "Chat" ? "Crossfeed Chat" : t.fullTitle || t.title)}</span><span class="sp"></span>${r ? `<span class="fig num ${r.hot ? "hot" : ""}">${esc(fig(r))}</span>` : `<span class="q">No reading</span>`}</button>`;
+      return `<button type="button" class="mrow" data-more-id="${esc(id)}" data-goto="${esc(id)}" title="Drag onto the tabs to show it there">${logo(t.logo, 17)}<span class="mn">${esc(t.title === "Chat" ? "Crossfeed Chat" : t.fullTitle || t.title)}</span><span class="sp"></span>${t.api?.moneyToday ? `<span class="fig num">${esc(t.api.moneyToday)}</span>` : r ? `<span class="fig num ${r.hot ? "hot" : ""}">${esc(fig(r))}</span>` : `<span class="q">No reading</span>`}</button>`;
     }).join("");
     const others = (VM.otherPools || []).map((o) => `<button type="button" class="mrow" data-goto="other"><span class="glyph">${ICON.dots}</span><span class="mn">${esc(o.name)}</span><span class="sp"></span><span class="q num">${esc(o.note || "Not metered")}</span></button>`).join("");
     const hint = !rows && !others ? `<div class="q mhint">Drag a tab here to tuck it away.</div>` : "";
@@ -283,6 +295,7 @@
     if (tabId === "overview") {
       // Status shows itself while a provider has an incident, and always when the operator has added it to the tab.
       if (id === "upcoming") return !!VM.upcoming.length;
+      if (id === "metered-api") return !!VM.meteredToday.length;
       if (id === "provider:chatgpt-work" && VM.tabs["chatgpt-work"]?.chat) return true;
       if (id.startsWith("provider:")) return VM.stripOrder.includes(id.slice(9)) && !!VM.overview[id.slice(9)];
       if (id === "status") return VM.incidents.length > 0 || (VM.prefs.tiles?.[window.layoutKey(tabId)] || VM.prefs.tiles?.overview || []).includes("status");
@@ -299,7 +312,7 @@
     if (id === "policy") return !!t.policy;
     if (id === "links") return true;
     if (id === "status") return !!(t.incident || t.status_url);
-    if (id === "spend") return !!(t.api && ((t.api.bar && t.api.bar.key === "spend") || (t.api.spend && t.api.hasMoney)));
+    if (id === "spend") return !!(t.api && (t.api.estimated || t.api.keys.length || t.api.spend || t.api.bar?.key === "spend"));
     if (id === "balance") return !!(t.api && t.api.balance);
     if (id === "models") return !!(t.api?.models.length || t.modelRows?.length);
     if (id === "activity") return !!(t.series && VM.sparkFor(t.series, tabId, "activity"));
@@ -336,6 +349,9 @@
         listed = listed.filter(id => !id.startsWith("provider:") || id === chat || (showProviders && providers.includes(id)));
       }
     }
+    if (tabId === "overview" && VM.meteredToday.length && !listed.includes("metered-api")) {
+      listed.splice(listed.indexOf("alert") + 1, 0, "metered-api");
+    }
     if (tabId === "overview" && VM.incidents.length && !listed.includes("status")) {
       const at = listed.indexOf("links");
       listed.splice(at < 0 ? listed.length : at, 0, "status");
@@ -362,6 +378,7 @@
     } else if (tabId === "overview") {
       if (id === "alert") inner = alertBlock();
       else if (id === "providers") inner = providersBlock();
+      else if (id === "metered-api") inner = meteredTodayBlock();
       else if (id === "upcoming") inner = upcomingResets();
       else if (id === "provider:chatgpt-work" && VM.tabs["chatgpt-work"]?.chat) inner = chatUsageBlock(VM.tabs["chatgpt-work"], true);
       else if (id.startsWith("provider:")) inner = overviewCard(id.slice(9));

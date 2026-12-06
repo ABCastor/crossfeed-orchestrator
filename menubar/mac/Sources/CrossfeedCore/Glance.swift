@@ -357,6 +357,7 @@ public struct RouteUsage: Decodable, Equatable {
 
 public struct Glance: Decodable, Equatable {
     public var routeUsage: RouteUsage?
+    public var usageDay: String?
     public var schema: Int
     public var title: String
     public var pools: [Pool]
@@ -370,11 +371,12 @@ public struct Glance: Decodable, Equatable {
     /// that is used up the resets held and the credits left. Empty when the reading has none.
     public var notices: [GlanceNotice]
 
-    enum CodingKeys: String, CodingKey { case schema, title, pools, subscriptions, readings, spend = "subscription_spend", plugins, notices, routeUsage = "route_usage" }
+    enum CodingKeys: String, CodingKey { case schema, title, pools, subscriptions, readings, spend = "subscription_spend", plugins, notices, routeUsage = "route_usage", usageDay = "usage_day" }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         routeUsage = try? c.decodeIfPresent(RouteUsage.self, forKey: .routeUsage)
+        usageDay = try? c.decodeIfPresent(String.self, forKey: .usageDay)
         schema = try c.decode(Int.self, forKey: .schema)
         guard schema == 1 else { throw GlanceError.unsupportedSchema(schema) }
         title = (try? c.decode(String.self, forKey: .title)) ?? ""

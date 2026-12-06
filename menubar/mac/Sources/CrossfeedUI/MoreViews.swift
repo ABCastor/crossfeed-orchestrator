@@ -41,6 +41,7 @@ struct MoreRowView: View {
     @State private var hovering = false
 
     private var figureText: String? {
+        if let money = row.money { return money }
         guard let used = row.used else { return nil }
         let value = show == .left ? 100 - used : used
         return "\(Int(min(100, max(0, value)).rounded()))%"
@@ -75,7 +76,7 @@ struct MoreRowView: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.title + (figureText.map { ", \($0) " + (show == .left ? "left" : "used") } ?? ""))
+        .accessibilityLabel(row.title + (figureText.map { ", \($0) " + (row.money != nil ? "today" : (show == .left ? "left" : "used")) } ?? ""))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Open") { state.onSelect(row.id) }
         .accessibilityAction(named: "Move to the strip") {

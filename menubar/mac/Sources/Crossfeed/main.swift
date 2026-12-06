@@ -471,6 +471,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
                     content.categoryIdentifier = event.offersUse && event.offersCredits ? Self.bothCategory
                         : (event.offersUse ? Self.useCategory : Self.creditsCategory)
                     content.userInfo = ["tab": event.tab ?? ""]
+                } else if event.kind == .apiSpend {
+                    content.userInfo = ["tab": event.tab ?? "", "metered_api": true]
                 }
                 center.add(UNNotificationRequest(identifier: event.id, content: content, trigger: nil))
             }
@@ -494,10 +496,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         defer { completionHandler() }
         let content = response.notification.request.content
-        guard [Self.useCategory, Self.creditsCategory, Self.bothCategory].contains(content.categoryIdentifier) else { return }
+        let metered = content.userInfo["metered_api"] as? Bool == true
+        guard metered || [Self.useCategory, Self.creditsCategory, Self.bothCategory].contains(content.categoryIdentifier) else { return }
         let tab = (content.userInfo["tab"] as? String) ?? ""
-        let wantsUse = response.actionIdentifier == "use"
-        openMenu(on: tab, confirmReset: wantsUse)
+        let wantsUse = !metered && response.actionIdentifier == "use"
+        if metered && !state.panel.isTabVisible(tab) { handle(.usage(tab)) }
+        else { openMenu(on: tab, confirmReset: wantsUse) }
     }
 
     /// Opens the menu on a tab, as a click on the item would; with `confirmReset` the first usable reset is asked about.
