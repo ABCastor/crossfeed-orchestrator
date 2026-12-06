@@ -6,7 +6,7 @@ Crossfeed uses Python 3 and bash, with no Python packages beyond the standard li
 
 The checks workflow runs the suite on Linux and macOS after a push; its fake CLIs exercise stalls, streams, ignored signals and price checks. On an Ubuntu 24.04 server, the npm install path runs end to end with Python 3.12: `setup` from the packed package, `init` against real Codex and Antigravity sign-ins, `doctor`, `select` reading Codex's real quota, and the console serving its page. The setup, init and selector tests also pass on Python 3.9.
 
-Not yet exercised on Linux: dispatching real jobs through the vendor CLIs, the Antigravity terminal bridge with the real `agy`, the console page in a Linux browser, the tray in a real desktop panel, and Alpine or any busybox system (the wrappers read `ps` output, and busybox `ps` differs). Report platform-specific failures with the suite output and tool versions.
+See [Linux coverage](#linux-coverage) for the automated desktop checks and their limits. The wrappers expect procps `ps`, not the BusyBox variant.
 
 ## Requirements
 
@@ -59,34 +59,54 @@ or `{"available": false, "reason": "not logged in"}` when there is nothing to re
 
 ## The tray and the panel
 
-Linux gets the same menu the Mac app draws, in two pieces: a tray icon that carries the one-line
-title and the way in, and the tiles as a web page the console serves at `/panel`.
+The desktop tray shows a quota summary. The panel serves the quota and spend cards from the local console's `/panel` page.
 
-**The tray** (Go, AppIndicator through `fyne.io/systray`):
+**Build and run the tray.** Go 1.23 or newer builds it with `CGO_ENABLED=0`; no GTK or AppIndicator headers are needed. Start it inside a D-Bus desktop session, or add the command to the session's autostart:
 
 ```bash
-bash menubar/build.sh ~/crossfeed-build          # prints the built binary's path
-~/crossfeed-build/Crossfeed -fleetctl "$PWD/scripts/fleetctl.py"
+out="$(mktemp -d)"
+bash menubar/build.sh "$out"
+"$out/Crossfeed" -fleetctl "$PWD/scripts/fleetctl.py"
 ```
 
-It needs a desktop session: a D-Bus session bus and a panel that speaks StatusNotifierItem (GNOME
-needs the AppIndicator extension, KDE and XFCE have it). Add the command to the session's autostart
-to keep it there. Building needs Go 1.23 or newer and the C headers `fyne.io/systray` uses:
-`sudo apt install golang-go libgtk-3-dev libayatana-appindicator3-dev` on Debian and Ubuntu.
+**Optional native window.** On Arch, install `gtk4 webkitgtk-6.0 gtk4-layer-shell` and the C build tools (`base-devel`), then build in the same output directory:
 
-The tray starts its own console (`fleetctl.py console --no-open`), reads the sign-in link that
-console prints, and keeps it in memory: never on disk, never in the menu. Its title is the icon and
-text the operator chose in the panel's Settings > Menu bar (the preview there is the same function):
-the provider's logo, the Crossfeed mark or no icon, then a short line such as `Week 71%`. Its menu
-has one line per provider with the tightest window, and then:
+```bash
+BUILD_WIDGET=1 HAVE_LAYER_SHELL=1 bash menubar/build.sh "$out"
+```
+
+For a regular GTK window, omit `HAVE_LAYER_SHELL=1`. The build needs GTK 4.10 or newer and WebKitGTK 6.0 (packages `libgtk-4-dev libwebkitgtk-6.0-dev` on Debian or Ubuntu), a C compiler, Make and pkg-config. The helper is independent of the Go tray: `make -C menubar/linux-widget OUT="$out/crossfeed-widget"` builds just the helper. Install `crossfeed-widget` beside `Crossfeed` or on its PATH. Install `crossfeed-panel-widget` (the launcher symlink) beside `Crossfeed` and put that directory on the desktop session's PATH.
+
+Primary click toggles the native window on tray hosts that send StatusNotifierItem activation. Use **Open panel** on hosts that open the tray menu instead. `crossfeed-panel-widget --toggle` works without a tray icon if Crossfeed is running in the same session and `XDG_RUNTIME_DIR` is set. The launcher connects to the private `crossfeed-panel.sock` there; it does not start another console. Esc or **Close** also dismisses the window.
+
+- **Hyprland and Sway:** A layer-shell build can place the window at a corner (default: bottom-right). Set `CROSSFEED_WIDGET_CORNER=top-right`, `bottom-left` or `top-left` in the tray's environment to choose another corner. The helper also accepts `--corner`, `--width` and `--height` (default 330 × 640 logical pixels) when run directly with a signed panel URL on stdin.
+- **Plasma:** Wayland uses corner placement when the compositor supports layer-shell. Use the tray menu if clicking the icon opens the menu rather than toggling the window.
+- **GNOME Wayland and X11:** A regular compact window opens where the window manager places it. GNOME needs an AppIndicator extension for a tray icon; X11 needs a StatusNotifierItem host, not a legacy XEmbed-only tray. The launcher does not need either.
+- Corner placement is not attachment to the icon or a guarantee about which monitor or window gets focus. Use Esc, the same toggle, or Close rather than relying on an outside click.
+
+Merge [the Waybar example](../menubar/linux-widget/waybar-example.jsonc) into the bar config and add `custom/crossfeed` to a modules list. Its click command is:
+
+```jsonc
+"custom/crossfeed": {
+  "format": "Crossfeed",
+  "tooltip": false,
+  "on-click": "crossfeed-panel-widget --toggle"
+}
+```
+
+The same command works in a Hyprland bind (`bind = SUPER, C, exec, crossfeed-panel-widget --toggle`) or a Sway bind (`bindsym $mod+c exec crossfeed-panel-widget --toggle`).
+
+The tray starts a loopback console and passes the signed URL to the sandboxed WebKit helper on stdin. The native panel keeps sign-in data in an in-memory browser session. **Open console** opens the full console in a browser; external HTTP(S) links such as Billing or Status also open outside the widget. If the helper is missing or cannot start, the tray opens a Chromium/Chrome app window, or uses `xdg-open`. Browser windows are not managed by the tray and cannot be toggled closed. Signed browser launches pass the URL to the browser or desktop opener as an argument.
+
+The tray menu has one line per provider with the tightest window, then:
 
 | Item | Does |
 |---|---|
-| Open panel | `<console>/login?key=…&next=/panel` in a `--app=` window of chromium or google-chrome when one is on PATH, else `xdg-open`; on the tab named by `open_on` (`last` opens on the tab used last) |
-| Usage and cost | `/usage`, signed in the same way |
-| Settings | `/settings` |
-| Refresh now | reads every provider that is due, then redraws the title |
-| Quit | stops the tray and the console it started |
+| Open panel | Toggles the widget on the tab selected in Settings > General > Open on, or opens the browser fallback |
+| Usage and cost | Opens the signed usage page in a browser |
+| Settings | Opens signed console settings in a browser |
+| Refresh now | Reads every provider that is due, then redraws the title |
+| Quit | Stops the tray, its widget and its console |
 
 The tray reads the cached glance and `panel.json` every minute, so a change made in the panel's
 Settings reaches the title within a minute, and asks `fleetctl.py glance` to read the sources every
@@ -145,13 +165,13 @@ Tiles can come from plugins: see [PLUGINS.md](PLUGINS.md).
 
 ## Linux coverage
 
-On a headless Debian 12 server (Python 3.12, Node 24, Go 1.23, no desktop session):
+In `menubar/`, run `go vet ./...`, `CGO_ENABLED=0 go test ./...`, and the session-bus contract against a fixture tray host:
 
-- The panel, plugin, console-panel and business suites pass under `python3 -m unittest`, and `node --test tests/panel.test.cjs` passes.
-- Headless Chromium drives `/panel` against the real console and a fixed glance document (`tests/panel-flows.cjs`: appearance, the menu bar preview, refresh, open on, API tabs, budgets, click targets, the graph's menu, Settings) and renders it at 310 px in light and dark.
-- The tray passes `go vet ./...` and `go test ./...`, builds with `menubar/build.sh`, and runs; with no StatusNotifierWatcher on the session bus it logs `failed to register` and keeps running.
+```bash
+dbus-run-session -- env CROSSFEED_DBUS_CONTRACT=1 CGO_ENABLED=0 go test -count=1 -run '^TestTrayDBus$' -v
+```
 
-Not covered without a desktop: the tray icon in a real panel (GNOME with the AppIndicator extension, KDE, XFCE) and the `--app=` window it opens.
+The headless browser flows (`tests/panel-flows.cjs`, set `PANEL_BROWSER=webkit` for Playwright WebKit) use the real console with fixed data. They check the shared cards and compact layout, not the native GTK window. A desktop session is needed to verify real tray-host behavior, native placement, monitor choice and keyboard focus.
 
 ## The daily market refresh
 

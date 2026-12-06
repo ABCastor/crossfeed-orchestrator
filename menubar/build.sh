@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build Crossfeed: an ad-hoc signed Crossfeed.app (Swift, SwiftPM, no Xcode project) on macOS, or the
-# Go AppIndicator tray (a Crossfeed executable) on Linux. Everything it writes goes under the one
+# static Go tray and an optional GTK4/WebKitGTK panel helper on Linux. Everything goes under the one
 # absolute output directory, including SwiftPM's scratch and cache folders.
 set -euo pipefail
 if [[ $# != 1 || $1 != /* ]]; then
@@ -13,8 +13,13 @@ mkdir -p -- "$out"
 case "$platform" in
   Linux)
     cd -- "$here"
-    GOTOOLCHAIN=local go build -trimpath -mod=readonly -o "$out/Crossfeed" .
-    printf '%s\n' "$out/Crossfeed"
+    CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -mod=readonly -o "$out/Crossfeed" .
+    ln -sfn Crossfeed "$out/crossfeed-panel-widget"
+    printf '%s\n' "$out/Crossfeed" "$out/crossfeed-panel-widget"
+    if [[ ${BUILD_WIDGET:-0} == 1 ]]; then
+      make -C linux-widget OUT="$out/crossfeed-widget" >&2
+      printf '%s\n' "$out/crossfeed-widget"
+    fi
     ;;
   Darwin)
     app="$out/Crossfeed.app"

@@ -1,6 +1,6 @@
 // Browser flows for the web panel: the real console serving a fixed glance document (panel_flow_server.py),
-// driven by headless Chromium. Needs playwright-core and a Chrome or Chromium; without them it says so and
-// exits 0, so the unit suites stay runnable anywhere.
+// driven by headless Chromium (default) or Playwright WebKit (PANEL_BROWSER=webkit).
+// Needs playwright-core and the selected browser; the unit suites run without them.
 //
 //   PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core CHROME=/usr/bin/google-chrome \
 //   RENDERS=/abs/dir node tests/panel-flows.cjs
@@ -17,7 +17,9 @@ try { playwright = require(process.env.PLAYWRIGHT_CORE || "playwright-core"); } 
   console.log("skip: playwright-core is not installed (set PLAYWRIGHT_CORE)"); process.exit(0);
 }
 const CHROME = process.env.CHROME || ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find((p) => fs.existsSync(p));
-if (!CHROME) { console.log("skip: no Chrome or Chromium found (set CHROME)"); process.exit(0); }
+const engine = process.env.PANEL_BROWSER || "chromium";
+if (!["chromium", "webkit"].includes(engine)) throw new Error("PANEL_BROWSER must be chromium or webkit");
+if (engine === "chromium" && !CHROME) { console.log("skip: no Chrome or Chromium found (set CHROME)"); process.exit(0); }
 const RENDERS = process.env.RENDERS || "";
 if (RENDERS) fs.mkdirSync(RENDERS, { recursive: true });
 
@@ -46,12 +48,15 @@ function startServer(work) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "panel-flows-"));
   const { child, info } = await startServer(work);
   const base = `http://127.0.0.1:${info.port}`;
-  const browser = await playwright.chromium.launch({ executablePath: CHROME, args: ["--no-sandbox"], headless: true });
+  const browser = await playwright[engine].launch(engine === "webkit" ? { headless: true }
+    : { executablePath: CHROME, args: ["--no-sandbox"], headless: true });
+  console.log(`Browser: ${engine} ${browser.version()}`);
   const prefsOnDisk = () => JSON.parse(fs.readFileSync(info.prefs, "utf8"));
   const resetPrefs = () => { try { fs.unlinkSync(info.prefs); } catch (error) { /* none yet */ } };
 
   async function open(options = {}, hash = "") {
-    const context = await browser.newContext({ viewport: { width: 330, height: 900 }, colorScheme: options.scheme || "light", deviceScaleFactor: 2 });
+    const context = await browser.newContext({ viewport: { width: 330, height: options.widget ? 640 : 900 }, colorScheme: options.scheme || "light", deviceScaleFactor: 2 });
+    if (options.widget) await context.addInitScript(() => document.addEventListener("DOMContentLoaded", () => document.documentElement.classList.add("widget-host")));
     const page = await context.newPage();
     page.on("pageerror", (error) => { if (/ViewTransition/.test(String(error))) return; console.log("     pageerror: " + error); failures.push("pageerror: " + error); });
     if (process.env.DEBUG) page.on("console", (message) => console.log("     console." + message.type() + ": " + message.text()));
@@ -675,7 +680,30 @@ function startServer(work) {
     await context.close();
   });
 
-  // ---- the renders the brief asks for: 310 px, light and dark ----
+  for (const scheme of ["light", "dark"]) {
+    await flow(`compact widget footer stays in reach and refreshes (${scheme})`, async () => {
+      fs.writeFileSync(info.prefs, JSON.stringify({ refresh: { on_open: false, every_minutes: 0 } }));
+      const { page, context } = await open({ scheme, widget: true });
+      const actions = page.locator(".panel-actions");
+      assert.deepEqual(await actions.locator(":is(a, button):visible").allTextContents(), ["Open console ↗", "Refresh", "Close"]);
+      assert.equal(await actions.getByRole("link", { name: "Close" }).getAttribute("href"), "crossfeed-widget:close");
+      assert.equal(await actions.getByRole("link", { name: "Open console" }).getAttribute("href"), "crossfeed-widget:console");
+      const box = await actions.boundingBox();
+      assert.ok(box.y > 580 && box.y + box.height <= 640);
+      assert.ok(await page.locator(".panel-scroll").evaluate(el => el.scrollWidth <= el.clientWidth));
+      await shot(page, "widget-overview", scheme);
+      await page.click('[data-act="settings"]');
+      await page.locator('#settings [data-sheet="close"]').scrollIntoViewIfNeeded();
+      assert.equal((await actions.boundingBox()).y, box.y);
+      await page.click('#settings [data-sheet="close"]');
+      const posted = page.waitForResponse(r => r.url().endsWith("/panel/refresh") && r.request().method() === "POST");
+      await actions.getByRole("button", { name: "Refresh" }).click();
+      assert.ok((await posted).ok());
+      await context.close();
+    });
+  }
+
+  // ---- standalone panel renders in light and dark ----
   for (const scheme of ["light", "dark"]) {
     await flow(`renders ${scheme}`, async () => {
       resetPrefs();

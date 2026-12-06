@@ -1,0 +1,8 @@
+{
+  // Merge into the Waybar config. Add "custom/crossfeed" to your preferred modules list.
+  "custom/crossfeed": {
+    "format": "Crossfeed",
+    "tooltip": false,
+    "on-click": "crossfeed-panel-widget --toggle"
+  }
+}

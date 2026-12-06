@@ -282,6 +282,31 @@ body.panelpage .panel { box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 10px 30px
 body.panelpage .panel button, body.panelpage .panel a { cursor: pointer; }
 body.panelpage .tabs .tab { cursor: pointer; }
 body.panelpage .grip { cursor: grab; }
+
+.panel-actions {
+  display: flex; align-items: center; gap: 5px; padding: 4px; margin-top: 8px;
+  border: 1px solid #c6c2b9; border-radius: 9px; background: #f3f0e9; color: #39352d;
+  font-size: 12px; font-weight: 600;
+}
+.dark .panel-actions { background: #211f1c; border-color: #3a3731; color: #e6e1d7; }
+.panel-actions a, .panel-actions button {
+  font: inherit; color: inherit; text-decoration: none; white-space: nowrap;
+  border: 0; border-radius: 5px; padding: 6px 8px; background: none; cursor: pointer;
+}
+.panel-actions a:first-of-type, .panel-actions a:first-of-type + a { margin-right: auto; }
+.panel-actions :is(a, button):hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.panel-actions :focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.panel-actions button:disabled { opacity: .5; cursor: default; }
+.overviewpage .panel-actions, .panelpage:not(.overviewpage) .pagebar,
+.widget-only, .widget-host .browser-console, .widget-host .ibtn[data-act="refresh"] { display: none; }
+.widget-host .widget-only { display: block; }
+
+.widget-host body.panelpage:not(.overviewpage) { height: 100vh; box-sizing: border-box; padding: 0; overflow: hidden; }
+.widget-host .frame { width: 100%; max-width: 100%; height: 100%; display: flex; flex-direction: column; }
+.widget-host .panel-scroll { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+.widget-host .panel { width: 100%; }
+.widget-host .panel-actions { flex: none; margin: 0; border-width: 1px 0 0; border-radius: 0; padding: 5px 8px; }
+.widget-host body.dark { color-scheme: dark; }
 .panel .btn.sm { height: 20px; padding: 0 7px; font-size: 11.5px; }
 .panel .lnk:hover { text-decoration: underline; }
 

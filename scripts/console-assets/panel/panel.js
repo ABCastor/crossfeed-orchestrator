@@ -7,6 +7,7 @@
   const host = document.getElementById("host");
   const sheetHost = document.getElementById("sheet");
   const live = document.getElementById("pagelive");
+  const footerRefresh = document.getElementById("panel-refresh");
   const dark = window.matchMedia && matchMedia("(prefers-color-scheme: dark)");
   const STALE_MS = 60 * 1000;
 
@@ -53,6 +54,7 @@
       appearance: prefs().appearance || "system", dashboard: location.pathname === "/overview",
     });
     const panel = host.querySelector(".panel");
+    if (footerRefresh) footerRefresh.disabled = S.refreshing;
     if (S.refreshing) panel.querySelectorAll('[data-act="refresh"]').forEach((b) => b.classList.add("spin"));
     api = window.attachPanel(panel, {
       log: () => {},
@@ -648,13 +650,16 @@
   async function refreshAndReload() {
     if (S.refreshing) return;
     S.refreshing = true;
+    if (footerRefresh) footerRefresh.disabled = true;
     document.querySelectorAll('[data-act="refresh"]').forEach((b) => b.classList.add("spin"));
     try {
       await fetch("/panel/refresh", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ t: TOKEN }).toString() });
     } catch (error) { /* the cached reading stays on screen */ }
     S.refreshing = false;
+    if (footerRefresh) footerRefresh.disabled = false;
     await reload();
   }
+  if (footerRefresh) footerRefresh.addEventListener("click", refreshAndReload);
   const staleNow = () => !S.refreshedAt || Date.now() - S.refreshedAt > STALE_MS;
   function refreshOnOpen() {
     const r = prefs().refresh || {};

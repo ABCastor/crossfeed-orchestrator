@@ -10,8 +10,16 @@
 {{MAST}}
 <main class="frame">
   <div class="pagebar"><span>Crossfeed</span><span class="sp"></span><a class="lnk" href="/">Console ↗</a></div>
-  <div id="host"></div>
-  <div id="sheet"></div>
+  <div class="panel-scroll">
+    <div id="host"></div>
+    <div id="sheet"></div>
+  </div>
+  <footer class="panel-actions" aria-label="Panel actions">
+    <a class="browser-console" href="/">Open console ↗</a>
+    <a class="widget-only" href="crossfeed-widget:console">Open console ↗</a>
+    <button id="panel-refresh" type="button" disabled>Refresh</button>
+    <a class="widget-only" href="crossfeed-widget:close">Close</a>
+  </footer>
   {{FOOTER}}
   <div id="pagelive" class="live" role="status" aria-live="polite">Loading.</div>
 </main>

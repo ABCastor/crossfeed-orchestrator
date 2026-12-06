@@ -292,7 +292,11 @@ func openTarget(ctx context.Context, target string) error {
 	cmd := browserCommand(target)
 	// The browser outlives this call on purpose; its output is not ours to collect.
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 // consoleSession is the console the tray itself starts, so "Open panel" is signed in without the
@@ -305,8 +309,6 @@ type consoleSession struct {
 }
 
 func startConsole(c config) (*consoleSession, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	args := []string{c.fleetctl}
 	if c.overlay != "" {
 		args = append(args, "--overlay", c.overlay)
@@ -315,7 +317,7 @@ func startConsole(c config) (*consoleSession, error) {
 		args = append(args, "--state-dir", c.state)
 	}
 	args = append(args, "console", "--no-open")
-	cmd := exec.CommandContext(ctx, c.python, args...)
+	cmd := exec.Command(c.python, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -324,9 +326,6 @@ func startConsole(c config) (*consoleSession, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	// The command context ends with this function; the process keeps its own lifetime.
-	cmd.Cancel = nil
-	cmd.WaitDelay = 0
 	session := &consoleSession{cmd: cmd, link: make(chan string, 1)}
 	go func() {
 		scanner := bufio.NewScanner(stdout)
@@ -343,19 +342,21 @@ func startConsole(c config) (*consoleSession, error) {
 }
 
 // signed answers with the console's sign-in link, waiting a moment for a cold start.
-func (s *consoleSession) signed() (string, error) {
+func (s *consoleSession) signed(ctx context.Context) (string, error) {
+	if s == nil {
+		return "", errors.New("the console is not running")
+	}
 	s.mu.Lock()
-	cached := s.url
-	s.mu.Unlock()
-	if cached != "" {
-		return cached, nil
+	defer s.mu.Unlock()
+	if s.url != "" {
+		return s.url, nil
 	}
 	select {
 	case link := <-s.link:
-		s.mu.Lock()
 		s.url = link
-		s.mu.Unlock()
 		return link, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
 	case <-time.After(15 * time.Second):
 		return "", errors.New("the console printed no sign-in link")
 	}
@@ -363,7 +364,7 @@ func (s *consoleSession) signed() (string, error) {
 
 // open shows one page signed in, the way the Mac app's deep links do.
 func (s *consoleSession) open(ctx context.Context, page, fragment string) error {
-	link, err := s.signed()
+	link, err := s.signed(ctx)
 	if err != nil {
 		return err
 	}
@@ -377,7 +378,7 @@ func (s *consoleSession) stop() {
 		return
 	}
 	_ = s.cmd.Process.Kill()
-	_, _ = s.cmd.Process.Wait()
+	_ = s.cmd.Wait()
 }
 
 // Draw a tiny three-level gauge. A template image adapts to the macOS menu-bar color.
@@ -432,19 +433,15 @@ func (m *menu) paint(lines []row) {
 	}
 }
 
-func start(ctx context.Context, c config) {
+func start(ctx context.Context, c config, session *consoleSession, panel *panelControl) {
 	systray.SetTemplateIcon(icon(color.Black), icon(color.NRGBA{R: 94, G: 135, B: 255, A: 255}))
 	systray.SetTitle("Crossfeed")
 	systray.SetTooltip("Crossfeed · quotas and subscriptions")
-	session, err := startConsole(c)
-	if err != nil {
-		log.Printf("Cannot start the Crossfeed console: %v", err)
-	}
 	var m menu
 	m.session = session
 	m.paint([]row{{title: "Reading quotas…"}})
 	// D-Bus GetLayout waits for this ready callback to return. Poll separately.
-	go m.run(ctx, c)
+	go m.run(ctx, c, panel)
 }
 
 // setTitle draws the title the operator chose in Settings > Menu bar: the icon (the Crossfeed mark, the
@@ -473,7 +470,7 @@ func blankIcon() []byte {
 	return out.Bytes()
 }
 
-func (menu *menu) run(ctx context.Context, c config) {
+func (menu *menu) run(ctx context.Context, c config, panel *panelControl) {
 	type update struct {
 		data  snapshot
 		prefs panelPrefs
@@ -522,15 +519,13 @@ func (menu *menu) run(ctx context.Context, c config) {
 	for {
 		select {
 		case <-ctx.Done():
-			menu.session.stop()
 			systray.Quit()
 			return
 		case <-menu.quit.ClickedCh:
-			menu.session.stop()
 			systray.Quit()
 			return
 		case <-menu.panel.ClickedCh:
-			open("/panel", prefs.barFragment())
+			queueTap(panel.taps)
 		case <-menu.usage.ClickedCh:
 			open("/usage", "")
 		case <-menu.setup.ClickedCh:
@@ -552,6 +547,7 @@ func (menu *menu) run(ctx context.Context, c config) {
 		case u := <-updates:
 			loading = false
 			prefs = u.prefs
+			panel.fragment.Store(prefs.barFragment())
 			if u.err != nil {
 				systray.SetTitle("Crossfeed")
 				menu.paint([]row{{title: "Quotas unavailable"}})
@@ -566,15 +562,44 @@ func (menu *menu) run(ctx context.Context, c config) {
 
 func main() {
 	var c config
+	toggle := flag.Bool("toggle", false, "toggle the desktop panel of the running Linux tray")
 	flag.StringVar(&c.fleetctl, "fleetctl", "", "absolute path to the installed fleetctl.py")
 	flag.StringVar(&c.python, "python", "python3", "Python interpreter")
 	flag.StringVar(&c.overlay, "overlay", "", "use this access overlay instead of the default")
 	flag.StringVar(&c.state, "state-dir", "", "use this state directory instead of the default")
 	flag.Parse()
+	if *toggle {
+		if err := sendPanelToggle(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if !filepath.IsAbs(c.fleetctl) {
 		log.Fatal("Set -fleetctl to the absolute path to fleetctl.py")
 	}
+	panel := &panelControl{taps: make(chan struct{}, 16)}
+	if stop, err := listenPanel(panel.taps); err != nil {
+		log.Fatal(err)
+	} else {
+		defer stop()
+	}
+	session, err := startConsole(c)
+	if err != nil {
+		log.Printf("Cannot start the Crossfeed console: %v", err)
+	}
+	defer session.stop()
+
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	systray.Run(func() { start(ctx, c) }, cancel)
+	panelDone := make(chan struct{})
+	go func() {
+		defer close(panelDone)
+		panel.run(ctx, session)
+	}()
+	if runtime.GOOS == "linux" {
+		systray.SetOnTapped(func() { queueTap(panel.taps) })
+	}
+	systray.Run(func() { start(ctx, c, session, panel) }, cancel)
+	cancel()
+	<-panelDone
 }
