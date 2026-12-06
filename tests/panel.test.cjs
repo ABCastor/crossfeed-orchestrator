@@ -750,3 +750,15 @@ test("the GPT-6 Pro estimate warns at 90% and never becomes a provider reset win
   assert.match(render(chatWithAllowance(32), "chatgpt-work"), /32 of ~30 this week/);
   assert.doesNotMatch(render(chatWithAllowance(32), "chatgpt-work"), /Used up|no reset clock/);
 });
+
+test("Codex's limit-reset credits are its resets, not funded credits; a billing grant fills the credits tile", () => {
+  const data = glance();
+  const codex = data.pools.find((p) => p.pool === "codex");
+  codex.credits = { balance: 2, unit: "limit resets", expires_at: "2026-12-12T22:44:04Z" };
+  codex.billing = { grants: [{ credits: 11714.65, expires_at: "2027-01-01T00:00:00Z", kind: "promotional_credit" }] };
+  const html = render(build(data), "codex");
+  assert.match(html, /11,714 credits/);
+  assert.doesNotMatch(html, />2 credits</);
+  delete codex.billing;
+  assert.doesNotMatch(render(build(data), "codex"), /data-block="credits"/);
+});

@@ -288,10 +288,16 @@ window.buildModel = function (glance, preferences) {
     const ownPools = pools.filter(p => !p.pool.endsWith("-3p"));
     const main = tightest(windows.filter(r => !r.scope && (!ownPools.length || !r.pool.endsWith("-3p"))));
     const secondary = main && !main.full ? tightest(windows.filter(r => r !== main && r.used >= 90)) : null;
-    const creditsSource = pools.find((p) => p.credits && (p.credits.balance != null || p.credits.amount != null));
+    // Funded credits, as the menu bar reads them: Codex's "limit resets" are the held resets the Resets tile shows,
+    // so they are skipped here, and a billing grant with credits left stands in.
+    const creditsSource = pools.find((p) => p.credits && p.credits.unit !== "limit resets" && (p.credits.balance != null || p.credits.amount != null));
+    const grantSource = creditsSource ? null : pools.map((p) => ((p.billing && p.billing.grants) || []).find((g) => Number(g.credits) > 0)).find(Boolean);
     const credits = creditsSource ? {
       amount: Number(creditsSource.credits.balance != null ? creditsSource.credits.balance : creditsSource.credits.amount).toLocaleString("en-US"),
       until: date(creditsSource.credits.expires_at) || date(creditsSource.credits.expirations && creditsSource.credits.expirations[0]) || "",
+    } : grantSource ? {
+      amount: Math.floor(Number(grantSource.credits)).toLocaleString("en-US"),
+      until: date(grantSource.expires_at) || "",
     } : null;
     const tokens = pools.map(tokenBlock).find(Boolean) || null;
     const series = sumSeries(pools.map(seriesOf));
