@@ -14,6 +14,7 @@ typedef struct {
     GMainLoop *loop;
     GUri *origin;
     gboolean ready;
+    gboolean user_closed;
 } Panel;
 
 static gboolean local_uri(const Panel *panel, GUri *uri)
@@ -38,10 +39,16 @@ static gboolean parent_closed(int fd, GIOCondition condition, gpointer data)
     return dismiss(data);
 }
 
+static void user_close(Panel *panel)
+{
+    panel->user_closed = TRUE;
+    dismiss(panel);
+}
+
 static gboolean close_window(GtkWindow *window, gpointer data)
 {
     (void)window;
-    dismiss(data);
+    user_close(data);
     return TRUE;
 }
 
@@ -50,7 +57,7 @@ static gboolean key_pressed(GtkEventControllerKey *controller, guint key, guint 
 {
     (void)code;
     if (key == GDK_KEY_Escape) {
-        dismiss(data);
+        user_close(data);
         return TRUE;
     }
     WebKitWebView *view = WEBKIT_WEB_VIEW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(controller)));
@@ -89,7 +96,7 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
     if (!local_uri(panel, source))
         return TRUE;
     if (strcmp(target, "crossfeed-widget:close") == 0)
-        dismiss(panel);
+        user_close(panel);
     else if (strcmp(target, "crossfeed-widget:console") == 0)
         notify_parent("console");
     else if (local_uri(panel, uri))
@@ -236,5 +243,5 @@ int main(int argc, char **argv)
     g_source_remove(term);
     g_source_remove(parent);
     gtk_window_destroy(panel.window);
-    return panel.ready ? 0 : 1;
+    return panel.ready || panel.user_closed ? 0 : 1;
 }

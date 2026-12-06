@@ -70,6 +70,16 @@ func TestWidgetStdin(t *testing.T) {
 	}
 }
 
+func TestWidgetDismissDuringStartup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "crossfeed-widget")
+	script(t, path, "IFS= read -r url && exit 0")
+	w, err := startWidget(context.Background(), path, fixtureLink)
+	if err != nil {
+		t.Fatal("a clean dismissal should not request a browser fallback")
+	}
+	<-w.done
+}
+
 func TestWidgetBrowserFallback(t *testing.T) {
 	for _, test := range []struct {
 		name, helper, browser, prefix string

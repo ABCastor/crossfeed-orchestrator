@@ -39,6 +39,7 @@ type widget struct {
 	cmd     *exec.Cmd
 	done    chan struct{}
 	console chan struct{}
+	exitErr error // read after done closes
 }
 
 // The helper acknowledges startup after it loads the panel. Until then a missing display,
@@ -73,7 +74,7 @@ func startWidget(ctx context.Context, path, target string) (*widget, error) {
 		}
 	}()
 	go func() {
-		_ = cmd.Wait()
+		w.exitErr = cmd.Wait()
 		_ = output.Close()
 		close(w.done)
 	}()
@@ -83,6 +84,10 @@ func startWidget(ctx context.Context, path, target string) (*widget, error) {
 	case <-ready:
 		return w, nil
 	case <-w.done:
+		// The user may close the window before the panel finishes loading.
+		if w.exitErr == nil {
+			return w, nil
+		}
 		return nil, errors.New("widget exited before opening")
 	case <-ctx.Done():
 		w.stop()

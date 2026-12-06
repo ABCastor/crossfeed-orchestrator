@@ -122,7 +122,7 @@ loads no font or script from anywhere but the console itself, and writes every c
 to `~/.config/orchestrator/panel.json`, the same file the Mac app reads. `fleetctl.py panel get`
 prints that file with defaults filled; `fleetctl.py panel set --json '<doc>'` validates and writes it.
 
-The header's theme switch (the Castor toggle, beside refresh and Settings) cycles System, Light, Dark and
+The header's theme switch, beside Settings, cycles System, Light, Dark and
 shows the current choice; it writes the same `appearance` value as Settings > General > Appearance.
 Limit resets the account holds show as `🎟️ n held` on their window, and the Overview alert line says
 `Claude 96% · 🎟️ 1 held` with a Use button instead of a run-out.
