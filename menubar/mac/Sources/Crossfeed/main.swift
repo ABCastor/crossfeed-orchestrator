@@ -170,6 +170,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
     var repaintScheduled = false
     /// The one panel height of the next menu: tallest tab or settings, held to the screen. It changes only while the menu is closed.
     var panelHeight: CGFloat?
+    /// True when a reading or preference changed something that can move the panel height.
+    var heightStale = true
 
     init(config: Config) {
         self.config = config
@@ -287,6 +289,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         state.panel = panelStore.load()
         applyPanelChoices()
         scheduleReload()
+        heightStale = true
         remeasureHeights()
     }
 
@@ -296,6 +299,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             state.prefs.icon = icon
             barStore.save(state.prefs)
             gate.forget()
+            paintStatusItem(live: menuIsOpen)
         }
         applyAppearance()
     }
@@ -408,7 +412,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         guard prefs != state.prefs else { return }
         state.prefs = prefs
         barStore.save(prefs)
-        paintStatusItem()
+        paintStatusItem(live: true)
+        heightStale = true
         remeasureHeights()
         syncMenu()
     }
@@ -566,6 +571,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         switch result {
         case .success(let data):
             glance = data
+            heightStale = true
             scheduleReload()
             loadedAt = Date()
             state.failure = nil
@@ -579,6 +585,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
 
     /// Rebuilds the presenter against the clock so countdowns and ages move without a new reading.
     func tick() {
+        reloadPanelIfChanged()
         let first = state.presenter == nil
         if let glance {
             let presenter = Presenter(glance: glance, loadedAt: loadedAt, now: Date(), resetClock: state.prefs.reset == .clock)
@@ -589,21 +596,22 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         if first && state.presenter != nil && !config.selftest { applyStartTab() }
         scheduleReload() // a known deadline can approach between reads
         paintStatusItem()
-        if panelHeight == nil || !menuIsOpen { remeasureHeights() }
+        if panelHeight == nil || (heightStale && !menuIsOpen) { remeasureHeights() }
         syncMenu()
     }
 
     /// The tallest tab (or the settings pane), held to the screen. Measured from the reading, never while a menu is
     /// tracking: the height is applied when the menu is next built, so the panel never moves under the pointer.
     func remeasureHeights() {
-        guard let presenter = state.presenter else { panelHeight = nil; return }
+        guard let presenter = state.presenter else { panelHeight = nil; heightStale = true; return }
+        if menuIsOpen, panelHeight != nil { heightStale = true; return }
         let screen = item?.button?.window?.screen ?? NSScreen.main
         // Room for the menu bar, the footer's three rows and a margin.
         let cap = max(360, (screen?.visibleFrame.height ?? 800) - 150)
         let measured = MainActor.assumeIsolated {
             PanelSizing.measure(presenter: presenter, prefs: state.prefs, panel: state.panel, failure: nil, cap: cap)
         }
-        if menuIsOpen, panelHeight != nil { return }
+        heightStale = false
         panelHeight = measured.panel
     }
 
@@ -685,14 +693,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
 
     // MARK: Status item and menu
 
-    func paintStatusItem() {
+    func paintStatusItem(live: Bool = false) {
         guard let button = item?.button else { return }
         let summary = state.presenter?.barSummary(state.prefs)
             ?? BarSummary(text: "", left: nil, right: nil, deficit: false, tooltip: "Crossfeed · reading quotas")
-        // Not while the menu is open or a click is landing, and not when nothing changed: repainting the item under
-        // the pointer can swallow the click. A refused paint is asked again on the next tick and when the menu closes.
+        // Background polls never repaint while the menu is open or a click is landing (it can swallow the click).
+        // An explicit bar-setting change repaints at once so the operator sees it live in the menu bar.
         let busy = menuIsOpen || NSEvent.pressedMouseButtons != 0
-        guard gate.shouldPaint(summary, busy: busy) else {
+        guard gate.shouldPaint(summary, busy: busy, live: live) else {
             if busy && summary != gate.painted && !repaintScheduled {
                 repaintScheduled = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
@@ -703,6 +711,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             return
         }
         MenuBarIcon.paint(summary, on: button)
+        if live {
+            button.needsDisplay = true
+            button.window?.displayIfNeeded()
+        }
         // No hover tooltip: a tooltip window can outlive the item's repaint and stay on screen after the menu closes.
         // The sentence stays available to VoiceOver.
         button.toolTip = nil
@@ -738,7 +750,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         state.isReloading = false
         state.cancelPointer()
         paintStatusItem()
-        remeasureHeights()
+        if heightStale || panelHeight == nil { remeasureHeights() }
         rebuildMenu()
     }
 

@@ -123,9 +123,10 @@ public struct PaintGate {
 
     public init() {}
 
-    /// True when `summary` should be applied now. A refused paint is simply asked again on the next tick.
-    public mutating func shouldPaint(_ summary: BarSummary, busy: Bool) -> Bool {
-        guard summary != painted, !busy else { return false }
+    /// True when `summary` should be applied now. Background polls defer while `busy`; an explicit `live` setting
+    /// change repaints immediately so the operator sees it in the menu bar without closing Settings.
+    public mutating func shouldPaint(_ summary: BarSummary, busy: Bool, live: Bool = false) -> Bool {
+        guard summary != painted, (!busy || live) else { return false }
         painted = summary
         return true
     }

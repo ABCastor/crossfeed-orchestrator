@@ -277,4 +277,11 @@ final class Round9PaintTests: XCTestCase {
         gate.forget()
         XCTAssertTrue(gate.shouldPaint(summary("Week 37%"), busy: false))
     }
+
+    func testALiveSettingChangeRepaintsWhileTheMenuIsOpen() {
+        var gate = PaintGate()
+        XCTAssertTrue(gate.shouldPaint(summary("Week 36%"), busy: false))
+        XCTAssertTrue(gate.shouldPaint(summary("Week 37%"), busy: true, live: true), "an explicit bar choice repaints at once")
+        XCTAssertFalse(gate.shouldPaint(summary("Week 37%"), busy: true, live: true), "same summary still skips repaint")
+    }
 }
