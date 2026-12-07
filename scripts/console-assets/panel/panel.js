@@ -499,7 +499,8 @@
       const set = new Set(prefs().hidden_tiles?.[key] || []);
       if (set.has(id)) set.delete(id); else set.add(id);
       prefs().hidden_tiles = { ...(prefs().hidden_tiles || {}), [key]: [...set] };
-      persist("Saved.", `[data-toggle="${id}"]`);
+      const saved = persist("Saved.", `[data-toggle="${id}"]`);
+      if (id === "chat-starts" && !set.has(id)) saved.then(ok => { if (ok) reload(); });
     });
     on("[data-move]", (el) => {
       const id = el.dataset.id, list = tilesFor(S.settings.tab).slice();
@@ -577,7 +578,7 @@
     render();
     renderSheet(true);
     if (focus) focusLike(focus);
-    save(note, true);
+    return save(note, true);
   }
 
   function i18nName(id) { return window.tileLabel ? window.tileLabel(id) : id; }

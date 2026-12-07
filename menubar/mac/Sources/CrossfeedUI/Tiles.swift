@@ -478,7 +478,7 @@ struct ChatUsageTile: View {
                         if let hovered, chat.days.indices.contains(hovered) {
                             let count = chat.days[hovered]
                             let daysAgo = chat.days.count - hovered - 1
-                            Text((daysAgo == 0 ? "Today" : "\(daysAgo)d ago") + " · \(count.formatted()) \(count == 1 ? "chat" : "chats")")
+                            Text((daysAgo == 0 ? "Today" : "\(daysAgo)d ago") + " · \(count.formatted()) \(chat.unit(Int(count)))")
                                 .monospacedDigit()
                         }
                     }.font(CF.face(11)).foregroundStyle(CF.quiet)

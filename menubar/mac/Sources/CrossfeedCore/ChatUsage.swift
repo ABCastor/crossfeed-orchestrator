@@ -42,11 +42,16 @@ public struct ChatUsageModel: Equatable {
     public let days: [Int64]
     public let pro: ChatProUsage?
 
-    public var summary: String { "\(today.formatted()) \(today == 1 ? "chat" : "chats") today · \(week.formatted()) this week" }
+    public let hasConversationCounter: Bool
+    public func unit(_ count: Int) -> String {
+        hasConversationCounter ? (count == 1 ? "request" : "requests") : (count == 1 ? "chat" : "chats")
+    }
+    public var summary: String { "\(today.formatted()) \(unit(today)) today · \(week.formatted()) this week" }
 
     // BR-CHAT-USAGE-001
     init?(_ pool: Pool) {
         guard pool.pool == PanelPrefs.relayPool, let runs = pool.runs, let week = runs.last7Days else { return nil }
+        hasConversationCounter = pool.chatActivity != nil
         today = runs.today
         self.week = week
         days = runs.days
