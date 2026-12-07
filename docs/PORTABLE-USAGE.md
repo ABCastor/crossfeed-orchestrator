@@ -60,7 +60,7 @@ Crossfeed reads usage itself. No menu-bar helper, browser cookie or password man
 | Claude, Codex and Copilot windows | The provider's own usage endpoint, with the CLI's existing sign-in | The CLI signed in |
 | Codex plan, renewal date, funded credits and credit use | Codex account billing endpoints, with the Codex CLI's sign-in | `billing` is on by default; set `billing: false` on the pool to turn it off |
 | Antigravity model allowances, including Argon | The desktop app's local language server | `model_quota: ["argon"]` on the pool's `quota_refresh` |
-| Antigravity cost by model | The desktop app's local history | `local_usage_cost: true` on the pool |
+| Antigravity tokens and estimated cost by model | Local Antigravity desktop, CLI and native T3 conversation histories; copied generations count once | `local_usage_cost: true` on the pool |
 | Incident badge | Each provider's public status feed, cached five minutes | Nothing; hidden when all is clear |
 | OpenRouter spend by model | OpenRouter's Activity endpoint | A management key (below) |
 

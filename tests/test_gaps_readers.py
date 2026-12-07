@@ -82,6 +82,18 @@ class AntigravityCost(unittest.TestCase):
     def cost(self, **kwargs):
         return native.local_antigravity_cost(PRICES, [self.root], self.now, **kwargs)
 
+    def test_t3_native_generations_count_even_with_cli_override_without_duplicating_copies(self):
+        cli = self.root / "other-cli-home"
+        desktop = cli / "antigravity-cli/conversations"
+        t3 = self.root / ".t3/userdata/providers/antigravity/profile/antigravity-acp/conversations"
+        for path in (desktop, t3):
+            path.mkdir(parents=True)
+            make_db(path / "shared.db", [turn("gemini-4-neon", ms=int(self.now.timestamp()*1000))])
+        make_db(t3 / "native-only.db", [turn("gemini-4-neon", inp=70, read=30, out=9, ms=int(self.now.timestamp()*1000))])
+        with patch.object(native.Path, "home", return_value=self.root), patch.dict(native.os.environ, GEMINI_CLI_HOME=str(cli)):
+            result = native.local_antigravity_cost(PRICES, now=self.now)
+        self.assertEqual((result["today_tokens"], result["today_requests"], result["partial"]), (219, 2, False))
+
     def test_prices_tokens_dedupes_copies_and_falls_back_to_the_base_model_price(self):
         rows = [
             turn("gemini-4-neon-tiered", inp=1000, new=500, read=2000, out=100, reasoning=50, response="r1", ms=self.ms),

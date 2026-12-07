@@ -2583,9 +2583,13 @@ def _pb_step_metadata(blob: bytes) -> tuple[str | None, int | None, str | None]:
 
 
 def _agy_cost_roots(home: Path | None = None) -> list[Path]:
-    base = Path(os.environ.get("GEMINI_CLI_HOME") or (home or Path.home()) / ".gemini")
+    home = home or Path.home()
+    base = Path(os.environ.get("GEMINI_CLI_HOME") or home / ".gemini")
     app = base / "antigravity"
-    return [base / "antigravity-cli" / "conversations", app, app / "conversations"]
+    # Native T3 keeps the same generation metadata under each ACP profile, outside GEMINI_CLI_HOME.
+    profiles = home / ".t3" / "userdata" / "providers" / "antigravity"
+    return [base / "antigravity-cli" / "conversations", app, app / "conversations",
+            *sorted(profiles.glob("*/antigravity-acp/conversations"))]
 
 
 def _agy_databases(roots: list[Path]) -> list[Path]:
