@@ -15,8 +15,11 @@ public enum ProviderAssets {
         func read(_ name: String) -> NSImage? {
             NSImage(contentsOf: directory.appendingPathComponent(name + ".svg")).flatMap { $0.isValid ? $0 : nil }
         }
+        // AppKit's small SVG raster drops the soft gradients in Antigravity's filtered mark.
+        // Use the full-size transparent render of that same vector wherever the mark is drawn.
+        let antigravity = NSImage(contentsOf: directory.appendingPathComponent("antigravity-color.png"))
         images = Dictionary(uniqueKeysWithValues: ProviderLogo.allCases.compactMap { logo in
-            guard let image = read(logo.rawValue) else { return nil }
+            guard let image = (logo == .antigravity ? antigravity : nil) ?? read(logo.rawValue) else { return nil }
             switch logo {
             case .openai, .copilot, .opencode, .openrouter: image.isTemplate = true
             case .claude, .gemini, .antigravity, .chat: image.isTemplate = false

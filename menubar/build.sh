@@ -35,9 +35,9 @@ case "$platform" in
     cp -- "$bin" "$staged/Contents/MacOS/Crossfeed"
     cp -- "$here/Info.plist" "$staged/Contents/Info.plist"
     cp -- Resources/Fonts/*.ttf Resources/Fonts/OFL-*.txt "$staged/Contents/Resources/Fonts/"
-    cp -- Resources/ProviderLogos/*.svg Resources/ProviderLogos/LICENSE-lobe-icons.txt "$staged/Contents/Resources/ProviderLogos/"
+    cp -- Resources/ProviderLogos/*.svg Resources/ProviderLogos/antigravity-color.png Resources/ProviderLogos/LICENSE-lobe-icons.txt "$staged/Contents/Resources/ProviderLogos/"
     cp -- THIRD_PARTY_NOTICES.md "$staged/Contents/Resources/"
-    cp -- Resources/AppIcon.icns "$staged/Contents/Resources/AppIcon.icns"
+    cp -- Resources/AppIcon.icns "$staged/Contents/Resources/CrossfeedGauge.icns"
     /usr/bin/plutil -lint "$staged/Contents/Info.plist" >&2
     /usr/bin/codesign --force --sign - --identifier org.crossfeed.tray "$staged" >&2
     /usr/bin/codesign --verify --strict "$staged" >&2

@@ -19,6 +19,15 @@ final class NotificationLogoImageTests: XCTestCase {
                 inked += 1
             } }
             XCTAssertGreaterThan(inked, 20, "\(logo) left no mark")
+            if logo == .antigravity {
+                // The SVG-only AppKit render turns the original gradients into flat colour bands.
+                let reds = Set((24..<232).compactMap { y -> Int? in
+                    // The filtered source is translucent even at the centre. Sample visible ink, not just fully opaque pixels.
+                    guard let c = rep.colorAt(x: 128, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.5 else { return nil }
+                    return Int((255 * c.redComponent).rounded())
+                })
+                XCTAssertGreaterThan(reds.count, 30, "Antigravity lost its colour gradient")
+            }
             // A one-colour mark is light on a dark notification and dark on a light one.
             if let dark = NotificationLogo.png(logo, dark: true), let darkRep = NSBitmapImageRep(data: dark), logo == .openai {
                 func luminance(_ r: NSBitmapImageRep) -> CGFloat {

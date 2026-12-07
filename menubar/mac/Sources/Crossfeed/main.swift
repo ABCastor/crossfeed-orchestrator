@@ -472,7 +472,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
 
     static func notificationContent(_ event: AlertEvent) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
-        content.title = event.bannerTitle
+        content.title = "Crossfeed"
+        content.subtitle = event.bannerTitle
         content.body = event.bannerBody
         // A notice about one provider carries its logo; Crossfeed's own notices show only the app's mark.
         if let logo = event.logo,
