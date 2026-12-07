@@ -6,6 +6,15 @@
   const TOKEN = document.body.dataset.formToken || "";
   const host = document.getElementById("host");
   const sheetHost = document.getElementById("sheet");
+  const phoneOverview = matchMedia("(max-width:680px)");
+  function placeSettings() {
+    const gear = host.querySelector('[data-act="settings"]');
+    const heading = gear?.closest('.hd');
+    if (S.settings && heading && location.pathname === '/overview' && phoneOverview.matches) heading.after(sheetHost);
+    else host.after(sheetHost);
+    if (gear) { gear.setAttribute('aria-controls', 'sheet'); gear.setAttribute('aria-expanded', String(!!S.settings)); }
+  }
+  phoneOverview.addEventListener('change', placeSettings);
   const live = document.getElementById("pagelive");
   const footerRefresh = document.getElementById("panel-refresh");
   const dark = window.matchMedia && matchMedia("(prefers-color-scheme: dark)");
@@ -170,7 +179,7 @@
       const act = el.dataset.act, key = el.dataset.key;
       if (act === "refresh") { event.preventDefault(); await refreshAndReload(); return; }
       if (act === "arrange") { openSettings("tiles"); return; }
-      if (act === "settings") { event.preventDefault(); openSettings(); return; }
+      if (act === "settings") { event.preventDefault(); if (S.settings) closeSettings(); else openSettings(); return; }
       if (act === "theme") {
         // System, Light, Dark, in turn: the same value Settings > Appearance writes, saved and applied at once.
         event.preventDefault();
@@ -336,10 +345,12 @@
   function openSettings(page) {
     const tab = S.tab === "other" || S.tab === "more" ? "overview" : S.tab;
     S.settings = { tab, page: page || (S.settings && S.settings.page) || "general", note: null, error: false };
-    location.hash = "#settings";
+    if (location.hash !== '#settings') history.pushState(null, '', '#settings');
     renderSheet(true);
     const first = sheetHost.querySelector("button");
-    if (first) first.focus();
+    if (first) first.focus({ preventScroll: true });
+    const heading = sheetHost.querySelector('h2');
+    if (heading) heading.scrollIntoView({ block: 'nearest' });
   }
 
   function settingTabs() {
@@ -416,7 +427,7 @@
     const addable = candidateTiles(tab).filter((id) => !listed.includes(id));
     const add = addable.length ? `<div class="add">${addable.map((id) => `<button type="button" data-add="${escAttr(id)}">Add ${esc(window.tileLabel ? window.tileLabel(id) : id)}</button>`).join("")}</div>` : "";
     const picker = settingTabs().map((id) => `<button type="button" data-settings-tab="${escAttr(id)}" aria-pressed="${id === tab}">${esc(window.VM.tabTitle ? window.VM.tabTitle(id) : id)}</button>`).join("");
-    return field("Tiles on this tab", `<div class="tabs2" role="group" aria-label="Tab to edit">${picker}</div>${rows}${add}`);
+    return field("Tiles on this tab", `<div class="tabs2" role="group" aria-label="Tab to edit">${picker}</div><p class="fhint">Switch a tile off to hide it, or on to show it again. Changes save immediately.</p>${rows}${add}`);
   }
 
   // Every tab is Shown on the strip, In More behind its last tab, or Off.
@@ -450,6 +461,7 @@
   }
 
   function renderSheet(force) {
+    placeSettings();
     if (!S.settings && !force) { sheetHost.innerHTML = ""; return; }
     if (!S.settings) { sheetHost.innerHTML = ""; return; }
     const page = S.settings.page;
@@ -583,7 +595,7 @@
     S.settings = null;
     instanceHash();
     renderSheet(true);
-    host.querySelector(".panel button") ? host.querySelector(".panel button").focus() : null;
+    host.querySelector('[data-act="settings"]')?.focus();
   }
 
   function instanceHash() {

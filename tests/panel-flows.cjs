@@ -83,6 +83,31 @@ function startServer(work) {
   const text = (page, selector) => page.locator(selector).first().innerText();
   const shot = async (page, name, scheme) => { if (RENDERS) await page.screenshot({ path: path.join(RENDERS, `${name}-${scheme}.png`), fullPage: true }); };
 
+  await flow("phone settings open at the gear and Overview tiles can be hidden and restored", async () => {
+    resetPrefs();
+    const { page, context } = await open();
+    try {
+      await page.goto(base + '/overview'); await page.waitForFunction(() => window.__ready === true);
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        const gear = page.locator('[data-act="settings"]');
+        await gear.click();
+        const placement = await page.evaluate(() => {
+          const box = s => document.querySelector(s).getBoundingClientRect();
+          return [box('#settings').top - box('[data-act="settings"]').bottom, box('#settings h2').bottom, window.innerHeight];
+        });
+        assert.ok(placement[0] >= 0 && placement[0] <= 48 && placement[1] < placement[2], JSON.stringify(placement));
+        await page.click('[data-page="tiles"]');
+        const toggle = page.locator('[data-toggle="links"]');
+        await toggle.click(); await page.waitForFunction(() => !document.querySelector('[data-block="links"]'));
+        await toggle.click(); await page.waitForSelector('[data-block="links"]', { state:'attached' });
+        await gear.click(); assert.equal(await page.locator('#settings').count(), 0);
+      }
+      await page.setViewportSize({ width: 1440, height: 900 }); await page.click('[data-act="settings"]');
+      assert.equal(await page.locator('#host + #sheet > #settings').count(), 1, 'desktop placement unchanged');
+    } finally { await context.close(); }
+  });
+
   await flow("phone reset actions stay compact without shrinking their tap targets", async () => {
     resetPrefs();
     const { page, context } = await open();
