@@ -472,6 +472,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
 
     static func notificationContent(_ event: AlertEvent) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
+        content.sound = .default
         content.title = "Crossfeed"
         content.subtitle = event.bannerTitle
         content.body = event.bannerBody
@@ -522,7 +523,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner])
+        completionHandler([.banner, .sound])
     }
 
     // MARK: Data
@@ -1241,9 +1242,18 @@ if CommandLine.arguments.dropFirst() == ["--preview-notification"] {
     let center = UNUserNotificationCenter.current()
     let content = App.notificationContent(.previewReset)
     content.body += " (Preview)"
-    center.add(UNNotificationRequest(identifier: "crossfeed.preview.reset", content: content, trigger: nil)) { error in
-        if let error { FileHandle.standardError.write(Data(error.localizedDescription.utf8)); exit(1) }
-        print("Notification accepted"); exit(0)
+    center.getNotificationSettings { settings in
+        center.getDeliveredNotifications { delivered in
+            let prefix = "crossfeed.preview.reset"
+            let old = delivered.map(\.request.identifier).filter { $0 == prefix || $0.hasPrefix(prefix + ".") }
+            center.removeDeliveredNotifications(withIdentifiers: old)
+            // Reusing a delivered id can silently update the old preview instead of alerting again.
+            let request = UNNotificationRequest(identifier: prefix + "." + UUID().uuidString, content: content, trigger: nil)
+            center.add(request) { error in
+                if let error { FileHandle.standardError.write(Data(error.localizedDescription.utf8)); exit(1) }
+                print("Notification accepted; app sounds: \(settings.soundSetting == .enabled ? "enabled" : "not enabled"). Focus and system audio still apply."); exit(0)
+            }
+        }
     }
     RunLoop.main.run(until: Date().addingTimeInterval(8))
     exit(2)
