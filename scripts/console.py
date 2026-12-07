@@ -2858,8 +2858,10 @@ def render_panel_page(token: str, *, overview: bool = False) -> str:
                 .replace("{{DASH_ASSETS}}", (f'<link rel="stylesheet" href="/static/console.css?v={_asset_version("console.css")}">'
                                              f'<script defer src="/static/console.js?v={_asset_version("console.js")}"></script>')
                          if overview else ""))
-    version = _asset_version("panel/panel.css")
-    return (template.replace("{{TOKEN}}", html.escape(token, quote=True)).replace("{{VERSION}}", version))
+    # Every JS/CSS response is immutable. A JS-only release must change the phone's URL, too.
+    template = re.sub(r'(/static/(panel/[\w.-]+)\?v=)\{\{VERSION\}\}',
+                      lambda match: match[1] + _asset_version(match[2]), template)
+    return template.replace("{{TOKEN}}", html.escape(token, quote=True))
 
 
 # ---- the server -----------------------------------------------------------------------------
