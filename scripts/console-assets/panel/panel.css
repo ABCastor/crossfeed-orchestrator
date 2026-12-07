@@ -522,6 +522,13 @@ body.overviewpage .panel{box-shadow:none}
   .overviewpage .panel .grip{display:none} /* Settings offers the same reorder controls without dragging. */
   .overviewpage :is(.panel,.sheet) :is(button,a,[role=link],select,input):not(.grip){
     min-height:44px;min-width:44px}
+  /* The reset action is a compact labelled chip inside a full-size touch target. */
+  .overviewpage .panel .btn:is([data-act=ask],[data-act=askgo],[data-act=use],[data-act=cancel]){
+    position:relative;isolation:isolate;justify-content:center;background:transparent;padding-inline:9px;width:max-content;flex:none}
+  .overviewpage .panel .btn:is([data-act=ask],[data-act=askgo],[data-act=use],[data-act=cancel])::before{
+    content:"";position:absolute;z-index:-1;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+    width:calc(100% - 6px);height:26px;border-radius:6px;background:var(--button);pointer-events:none}
+  .overviewpage .panel .btn[data-act=use]::before{background:var(--primary)}
   .overviewpage .panel .segc{height:auto}
   .overviewpage .panel .links a,.overviewpage .panel .addp{display:flex;align-items:center}
   .overviewpage .panel .tokline{flex-wrap:wrap}

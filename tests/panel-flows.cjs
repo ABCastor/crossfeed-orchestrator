@@ -83,6 +83,30 @@ function startServer(work) {
   const text = (page, selector) => page.locator(selector).first().innerText();
   const shot = async (page, name, scheme) => { if (RENDERS) await page.screenshot({ path: path.join(RENDERS, `${name}-${scheme}.png`), fullPage: true }); };
 
+  await flow("phone reset actions stay compact without shrinking their tap targets", async () => {
+    resetPrefs();
+    const { page, context } = await open();
+    try {
+      await page.goto(base + "/overview");
+      await page.waitForFunction(() => window.__ready === true);
+      await tab(page, "claude");
+      for (const width of [320, 390, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        const ask = page.locator('.rrow [data-act="ask"]').first();
+        const check = async (control) => {
+          const box = await control.evaluate(e => { const r = e.getBoundingClientRect(), chip = getComputedStyle(e, "::before");
+            return { width:r.width, height:r.height, chip:chip.content !== "none", inkW:parseFloat(chip.width), inkH:parseFloat(chip.height) }; });
+          if (width <= 390) {
+            assert.ok(box.width >= 44 && box.height >= 44, "finger target");
+            assert.ok(box.chip && box.inkW < box.width && box.inkW < 52 && box.inkH <= 28, "compact visible chip");
+          } else assert.equal(box.chip, false, "desktop style unchanged");
+        };
+        await check(ask); await ask.click(); await check(page.locator('.confirm [data-act="use"]'));
+        await page.locator('.confirm [data-act="cancel"]').click();
+      }
+    } finally { await context.close(); }
+  });
+
   await flow("the panel opens with the new tabs and Status, with no Console link in Links", async () => {
     resetPrefs();
     const { page, context } = await open();
