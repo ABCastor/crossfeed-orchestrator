@@ -457,23 +457,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         let center = UNUserNotificationCenter.current()
         func post() {
             for event in events {
-                let content = UNMutableNotificationContent()
-                content.title = event.title
-                content.body = event.body
-                // A notice about one provider carries its logo; Crossfeed's own notices show only the app's mark.
-                if let logo = event.logo,
-                   let url = NotificationLogo.file(logo, dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua),
-                   let attachment = try? UNNotificationAttachment(identifier: "logo", url: url, options: nil) {
-                    content.attachments = [attachment]
-                }
-                // "Use" opens the confirm on the provider's reset; the credits action opens the provider's tab. The reset still asks first.
-                if event.offersUse || event.offersCredits {
-                    content.categoryIdentifier = event.offersUse && event.offersCredits ? Self.bothCategory
-                        : (event.offersUse ? Self.useCategory : Self.creditsCategory)
-                    content.userInfo = ["tab": event.tab ?? ""]
-                } else if event.kind == .apiSpend {
-                    content.userInfo = ["tab": event.tab ?? "", "metered_api": true]
-                }
+                let content = Self.notificationContent(event)
                 center.add(UNNotificationRequest(identifier: event.id, content: content, trigger: nil))
             }
         }
@@ -484,6 +468,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             default: break
             }
         }
+    }
+
+    static func notificationContent(_ event: AlertEvent) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = event.bannerTitle
+        content.body = event.bannerBody
+        // A notice about one provider carries its logo; Crossfeed's own notices show only the app's mark.
+        if let logo = event.logo,
+           let url = NotificationLogo.file(logo, dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua),
+           let attachment = try? UNNotificationAttachment(identifier: "logo", url: url, options: nil) {
+            content.attachments = [attachment]
+        }
+        // "Use" opens the confirm on the provider's reset; the credits action opens the provider's tab. The reset still asks first.
+        if event.offersUse || event.offersCredits {
+            content.categoryIdentifier = event.offersUse && event.offersCredits ? Self.bothCategory
+                : (event.offersUse ? Self.useCategory : Self.creditsCategory)
+            content.userInfo = ["tab": event.tab ?? ""]
+        } else if event.kind == .apiSpend {
+            content.userInfo = ["tab": event.tab ?? "", "metered_api": true]
+        }
+        return content
     }
 
     static let useCategory = "crossfeed.reset-held"
@@ -1228,6 +1233,20 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
     }
 }
 
+// Post one clearly marked sample through the normal content builder without touching live quotas or preferences.
+if CommandLine.arguments.dropFirst() == ["--preview-notification"] {
+    _ = NSApplication.shared
+    if let resources = Bundle.main.resourceURL { _ = ProviderAssets.load(from: resources.appendingPathComponent("ProviderLogos")) }
+    let center = UNUserNotificationCenter.current()
+    let content = App.notificationContent(.previewReset)
+    content.body += " (Preview)"
+    center.add(UNNotificationRequest(identifier: "crossfeed.preview.reset", content: content, trigger: nil)) { error in
+        if let error { FileHandle.standardError.write(Data(error.localizedDescription.utf8)); exit(1) }
+        print("Notification accepted"); exit(0)
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(8))
+    exit(2)
+}
 let config = parse(CommandLine.arguments)
 if !config.selftest && config.fixture.isEmpty && !config.fleetctl.hasPrefix("/") {
     FileHandle.standardError.write(Data("Set -fleetctl to the absolute path to fleetctl.py\n".utf8))

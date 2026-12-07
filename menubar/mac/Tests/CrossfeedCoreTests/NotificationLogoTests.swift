@@ -10,6 +10,19 @@ private func fixture(_ name: String) throws -> Data {
 
 /// A notice about one provider names it, so it can carry that provider's logo; Crossfeed's own notices name none.
 final class NotificationProviderTests: XCTestCase {
+    func testResetBannerDescribesRemainingAllowance() {
+        var event = AlertEvent.previewReset
+        XCTAssertEqual(event.bannerTitle, "Gemini 5-hour limit reset")
+        XCTAssertEqual(event.bannerBody, "100% available.")
+        event.body = "17% used"
+        XCTAssertEqual(event.bannerBody, "83% available.")
+        event.body = "Unknown"
+        XCTAssertEqual(event.bannerBody, "Unknown")
+        event.body = "17% used"; event.kind = .low
+        XCTAssertEqual(event.bannerBody, event.body)
+        XCTAssertEqual(event.bannerTitle, event.title)
+    }
+
     func testWindowNoticesNameTheirProviderAndItsLogo() throws {
         let presenter = Presenter(glance: try Glance.decode(fixture("glance-today.json")), loadedAt: fixtureNow, now: fixtureNow)
         let windows = AlertEngine.windows(of: presenter)

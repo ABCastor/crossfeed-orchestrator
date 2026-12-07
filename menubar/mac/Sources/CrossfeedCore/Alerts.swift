@@ -76,6 +76,16 @@ public struct AlertEvent: Equatable {
     /// The provider the notice is about (its pool id); nil for Crossfeed's own notices, which carry no provider logo.
     public var pool: String?
 
+    public static let previewReset = AlertEvent(kind: .planReset, id: "preview", title: "Gemini 5-hour reset", body: "0% used", pool: "antigravity")
+    public var bannerTitle: String {
+        guard (kind == .planReset || kind == .reset), title.hasSuffix(" reset") else { return title }
+        return String(title.dropLast(6)) + " limit reset"
+    }
+    public var bannerBody: String {
+        guard kind == .planReset, body.hasSuffix("% used"), let used = Double(body.dropLast(6)), (0...100).contains(used) else { return body }
+        return (100 - used).formatted(.number.precision(.fractionLength(0...2))) + "% available."
+    }
+
     /// The provider logo the notice shows beside its text, if it is about one provider.
     public var logo: ProviderLogo? { pool.flatMap(ProviderLogo.forPool) }
 }
