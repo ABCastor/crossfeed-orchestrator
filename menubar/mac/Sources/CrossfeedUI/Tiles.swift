@@ -488,7 +488,7 @@ struct ChatUsageTile: View {
                             Spacer(minLength: 0)
                             Text("0")
                         }.font(CF.face(10)).foregroundStyle(CF.quiet).frame(height: 32)
-                        Sparkline(days: chat.days, width: nil, height: 32, label: "Chats started per day, last \(chat.days.count) days")
+                        Sparkline(days: chat.days, width: nil, height: 32, label: chat.chartLabel)
                             .overlay {
                                 HStack(spacing: 0) {
                                     ForEach(chat.days.indices, id: \.self) { index in

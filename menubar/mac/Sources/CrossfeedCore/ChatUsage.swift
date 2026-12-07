@@ -46,6 +46,9 @@ public struct ChatUsageModel: Equatable {
     public func unit(_ count: Int) -> String {
         hasConversationCounter ? (count == 1 ? "request" : "requests") : (count == 1 ? "chat" : "chats")
     }
+    public var chartLabel: String {
+        "\(hasConversationCounter ? "Requests" : "Chats started") per day, last \(days.count) days"
+    }
     public var summary: String { "\(today.formatted()) \(unit(today)) today · \(week.formatted()) this week" }
 
     // BR-CHAT-USAGE-001

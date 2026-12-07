@@ -16,6 +16,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import api_usage
+import chat_activity
 import chatgpt_catalog
 import fleetctl
 import panel_prefs
@@ -207,12 +208,30 @@ class GlanceChatUsageTests(unittest.TestCase):
                        "worker_level": "pro"}], "chatgpt_gateway": {"lane_template": {"transport": {
                            "api_base": "http://127.0.0.1:4319/v1"}}}}
 
-    def glance(self):
+    def glance(self, prefs=None):
         with (mock.patch.dict("os.environ", {"CROSSFEED_HOME": str(self.state)}),
               mock.patch.object(fleetctl.time, "time", return_value=NOW.timestamp())):
             overview = fleetctl.fleet_overview(self.roster, {}, self.state, NOW, refresh_extras=False)
-            result = fleetctl.glance_payload(self.state / "overlay.json", self.roster, overview, None, self.state, prefs={})
+            result = fleetctl.glance_payload(self.state / "overlay.json", self.roster, overview, None, self.state, prefs=prefs or {})
         return result, next(row for row in result["pools"] if row["pool"] == self.pool)
+
+    # BR-CHAT-STARTS-001: the row consumed by both clients, not the internal reader alone.
+    def test_chat_tile_skips_hidden_read_and_restores_two_counts(self):
+        now = dt.datetime.now().astimezone()
+        (self.state / "chat-starts.json").write_text(json.dumps({
+            "version": 1, "since": int(now.timestamp()*1000), "days": {now.date().isoformat(): 3}}))
+        (self.state / "studio").mkdir()
+        (self.state / "studio/studio-ledger.json").write_text(json.dumps({
+            "sources": {}, "finalSeen": {"drive:abcdefghijk": now.isoformat()}}))
+        with mock.patch.object(chat_activity, "view", wraps=chat_activity.view) as read:
+            _, hidden = self.glance({"hidden_tiles": {self.pool: ["chat-starts"]}})
+            read.assert_not_called()
+            self.assertEqual(hidden["chat_activity"], {})
+            _, visible = self.glance()
+            read.assert_called_once()
+            self.assertEqual(visible["chat_activity"], {
+                "gpt": {"today": 3, "seven_days": 3, "since": now.isoformat(timespec="minutes")},
+                "gemini": {"today": 1, "seven_days": 1}})
 
     # BR-CHAT-USAGE-001
     def test_estimate_reuses_the_local_job_counts_but_never_becomes_a_measured_limit(self):

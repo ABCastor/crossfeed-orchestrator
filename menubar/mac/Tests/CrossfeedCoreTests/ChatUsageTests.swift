@@ -15,6 +15,20 @@ final class ChatUsageTests: XCTestCase {
         return Presenter(glance: try Glance.decode(data), loadedAt: now, now: now)
     }
 
+    // BR-CHAT-STARTS-001: a hidden tile and a measured one both keep the request chart distinct.
+    func testGlanceDecodesConversationCountsWithoutAnnouncingRequestsAsChats() throws {
+        for counts in [#"{}"#, #"{"gpt":{"today":3,"seven_days":5,"since":"2026-12-01"},"gemini":{"today":0,"seven_days":2}}"#] {
+            let json = #"{"schema":1,"title":"Crossfeed","pools":[{"pool":"chatgpt-work","limits":[],"runs":{"today":8,"last_7d":12,"days":[4,8]},"chat_activity":\#(counts)}]}"#
+            let pool = try XCTUnwrap(try Glance.decode(Data(json.utf8)).pools.first)
+            let activity = try XCTUnwrap(pool.chatActivity)
+            XCTAssertEqual(activity.gpt?.sevenDays, counts == "{}" ? nil : 5)
+            XCTAssertEqual(activity.gemini?.sevenDays, counts == "{}" ? nil : 2)
+            let chart = try XCTUnwrap(ChatUsageModel(pool))
+            XCTAssertEqual(chart.chartLabel, "Requests per day, last 2 days")
+            XCTAssertEqual(chart.summary, "8 requests today · 12 this week")
+        }
+    }
+
     // BR-CHAT-USAGE-001
     func testPlanUsesGlanceCountsAndAnEstimatedLimitWithoutSpendOrReset() throws {
         let p = try presenter()
