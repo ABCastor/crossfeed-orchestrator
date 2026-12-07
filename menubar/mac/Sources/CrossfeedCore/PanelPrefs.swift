@@ -184,7 +184,7 @@ public struct PanelPrefs: Equatable {
     public init() {}
 
     public static func defaultTiles(for tab: String) -> [String] {
-        if tab == relayPool { return [TileID.limits] + apiTiles }
+        if tab == relayPool { return ["chat-starts", TileID.limits] + apiTiles }
         return tab == "overview" ? overviewTiles : (tab == "other" ? ["limits"] : (apiTabs.contains(tab) ? apiTiles : providerTiles))
     }
 

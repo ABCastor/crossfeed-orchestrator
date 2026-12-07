@@ -157,6 +157,7 @@ public struct Pool: Decodable, Equatable {
     /// Spend, balance, models and daily activity of a pool billed per token, by prepaid credit or through a relay.
     public var api: ApiBlock?
     public var runs: ChatRuns?
+    public var chatActivity: ConversationCounts?
 
     /// A pool whose every model is archived or withdrawn is on its way out: the bar never leads with it.
     public var isRetired: Bool {
@@ -170,7 +171,7 @@ public struct Pool: Decodable, Equatable {
         case levelControl = "level_control", models, archivedModels = "archived"
         case credits, statusURL = "status_url", usageCost = "usage_cost", perModel = "per_model"
         case incident, billing, modelQuota = "model_quota", tokens, limitResets = "limit_resets", api, runs
-        case resetCapacityPercent = "reset_capacity_percent", readingSource = "reading_source", watchPlanResets = "watch_plan_resets"
+        case chatActivity = "chat_activity", resetCapacityPercent = "reset_capacity_percent", readingSource = "reading_source", watchPlanResets = "watch_plan_resets"
     }
 
     public init(from decoder: Decoder) throws {
@@ -205,6 +206,7 @@ public struct Pool: Decodable, Equatable {
         limitResets = (try? c.decodeIfPresent([LimitReset].self, forKey: .limitResets)) ?? []
         api = try? c.decodeIfPresent(ApiBlock.self, forKey: .api)
         runs = try? c.decodeIfPresent(ChatRuns.self, forKey: .runs)
+        chatActivity = try? c.decodeIfPresent(ConversationCounts.self, forKey: .chatActivity)
         resetCapacityPercent = try? c.decodeIfPresent(Double.self, forKey: .resetCapacityPercent)
         if let text = try? c.decodeIfPresent(String.self, forKey: .gaugeError) {
             gaugeError = text

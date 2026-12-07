@@ -7799,6 +7799,18 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
     api_usage.attach(payload["pools"], state_dir, prefs.get("budgets"), now=token_now)
     pi_observations.attach_tokens(payload["pools"], state_dir, token_now, native_usage._local_cost_roots("claude"))
     mac_readings.attach_shared_tokens(payload["pools"], state_dir, token_now)
+    for row in payload["pools"]:
+        if row["pool"] == "chatgpt-work" and state_dir:
+            if "chat-starts" in prefs.get("hidden_tiles", {}).get("chatgpt-work", []):
+                row["chat_activity"] = {}  # no metrics read while the tile is off
+            else:
+                try:
+                    from . import chat_activity
+                except ImportError:
+                    import chat_activity
+                counts = chat_activity.view(roster, token_now)
+                if counts is not None:
+                    row["chat_activity"] = counts
     payload["notices"] += api_spend_notices(payload["pools"], token_now)
     # BR-QUOTA-007: used-up windows with what can help, for the clients that announce them; the policy decides who is told.
     payload["notices"] += used_up_notices(payload["pools"], state_dir, prefs=prefs)

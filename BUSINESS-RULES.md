@@ -466,6 +466,10 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - implemented-by: `scripts/route_usage.py:project` · `scripts/fleetctl.py:glance_payload` · `scripts/usage_page.py:route_table`.
 - tested-by: `tests/test_route_usage.py:Routes`.
 
+## BR-CHAT-STARTS-001 — Switchable conversation counts, without limits [OPERATOR-DIRECTED 2026-12-07]
+- The Chat tab counts GPT browser conversations created by the relay and distinct saved Gemini Studio conversations first used through Crossfeed. A request, wake attempt, message, follow-up, or model generation is not a new conversation. These figures never imply spend, capacity or a routing limit. Hiding this tile skips its dashboard data read; hiding Chat on Overview does not disable Chat.
+- Implementation: `scripts/chat_activity.py`, `scripts/fleetctl.py:glance_payload`; tests: `tests/test_chat_activity.py`, `tests/panel.test.cjs`.
+
 ## BR-CHAT-USAGE-001 — Crossfeed Chat shows a weekly GPT-6 Pro estimate, not the account limit [OPERATOR-DIRECTED 2026-12-05]
 
 - RULE: The dashboard counts distinct jobs started on this Crossfeed Chat gateway (by request ID and worker claim time). Today and the 14-day chart use local calendar days; “this week” means the preceding 168 hours. Only saved GPT-6 Pro routes count against the estimate. Manual ChatGPT messages draw down the same provider allowance but are not visible to Crossfeed; the provider shows its own reset time when the limit is hit and falls back to a less capable model. This estimate is display only: it is not measured quota, is not a reset notification and does not change routing or dispatch.

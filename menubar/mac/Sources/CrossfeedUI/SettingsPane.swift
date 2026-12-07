@@ -326,7 +326,7 @@ struct TilesEditor: View {
     private static let names = ["limits": "Limits", "resets": "Resets", "tokens": "Tokens", "policy": "Spend policy",
                                 "credits": "Credits", "links": "Links", "alert": "Alert", "providers": "Providers",
                                 "subscriptions": "Subscriptions", "status": "Status", "spend": "Spend", "balance": "Balance",
-                                "models": "Models", "activity": "Activity", "metered-api": "Metered API today"]
+                                "models": "Models", "activity": "Activity", "chat-starts": "Chats started", "metered-api": "Metered API today"]
 
     private func name(_ id: String, plugins: [PluginEntry]) -> String {
         Self.names[id] ?? plugins.first { $0.id == id }?.doc.title ?? String(id.split(separator: "/").last ?? Substring(id))

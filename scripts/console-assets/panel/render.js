@@ -36,7 +36,7 @@
   const logo = (name, size) => name && L[name] ? `<span class="logo" style="width:${size}px;height:${size}px">${L[themed(name)]}</span>` : "";
   const NAMES = { limits: "Limits", resets: "Resets", credits: "Credits", tokens: "Tokens", policy: "Spend policy",
     links: "Links", alert: "Alert", providers: "Providers", subscriptions: "Subscriptions", other: "Other",
-    status: "Status", spend: "Spend", balance: "Balance", models: "Models", activity: "Activity", morelist: "More", "metered-api": "Metered API today" };
+    status: "Status", spend: "Spend", balance: "Balance", models: "Models", activity: "Activity", morelist: "More", "metered-api": "Metered API today", "chat-starts": "Chats started" };
   const ADD_PROVIDER_HREF = "/#provider-setup";
   // Everything clickable carries its address and is a link to the keyboard: one delegated handler (panel.js) follows it.
   const hit = (href) => `data-href="${esc(href)}" role="link" tabindex="0"`;
@@ -213,7 +213,8 @@
       <span class="chat-pro-line"><b>${esc(pro.title)}</b><span class="num${pro.hot ? " hot" : ""}">${esc(count)}</span></span>
       ${bar(pro, 5, `${pro.title}: ${count}, estimated allowance`)}<span class="chat-estimate q">Estimated allowance ${ICON.info}</span>
       </summary><p>${esc(pro.note)}</p></details>` : "";
-    return `<section class="chat-usage">${title}${gauge}<p class="chat-count q num">${chatCount(today)} ${today === 1 ? "chat" : "chats"} today · ${chatCount(week)} this week</p></section>`;
+    const unit = t.chatActivity ? (today === 1 ? "request" : "requests") : (today === 1 ? "chat" : "chats");
+    return `<section class="chat-usage">${title}${gauge}<p class="chat-count q num">${chatCount(today)} ${unit} today · ${chatCount(week)} this week</p></section>`;
   }
   function upcomingResets() {
     if (!VM.upcoming.length) return "";
@@ -305,6 +306,7 @@
     if (tabId === "more") return id === "morelist";
     const t = VM.tabs[tabId];
     if (!t) return false;
+    if (id === "chat-starts") return !!t.chatActivity;
     if (id === "limits") return !!t.chat || t.sections.some((s) => s.rows.length || s.note);
     if (id === "resets") return !!t.resets;
     if (id === "credits") return !!t.credits;
@@ -337,6 +339,7 @@
   window.tileList = (tabId, defaults = false) => {
     const tiles = defaults ? {} : VM.prefs.tiles || {}, key = window.layoutKey(tabId);
     let listed = (tiles[tabId] || window.defaultTiles(tabId)).slice();
+    if (tabId === "chatgpt-work" && VM.tabs[tabId]?.chatActivity && !listed.includes("chat-starts")) listed.unshift("chat-starts");
     if (key !== tabId) {
       const providers = VM.stripOrder.filter(id => VM.overview[id]).map(id => "provider:" + id);
       const showProviders = !(VM.prefs.hidden_tiles?.overview || []).includes("providers");
@@ -392,7 +395,14 @@
       inner = moreBlock();
     } else {
       const t = VM.tabs[tabId];
-      if (id === "limits") inner = t.chat ? chatUsageBlock(t, false) : limitsBlock(t);
+      if (id === "chat-starts") {
+        const counts = t.chatActivity;
+        const stat = (name, row) => '<div class="srow"><strong class="sn">' + name + '</strong><span class="num">' +
+          (Number.isInteger(row?.today) && Number.isInteger(row?.seven_days) ? esc(row.today + ' today · ' + row.seven_days + ' in 7 days') : 'Not measured') + '</span></div>';
+        const since = counts.gpt?.since ? new Date(counts.gpt.since).toLocaleString(undefined, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : null;
+        inner = '<b>Chats started</b>' + stat('GPT', counts.gpt) + stat('Gemini Studio', counts.gemini) + '<small class="q">' +
+          (since ? 'GPT counted since ' + esc(since) + '. ' : '') + 'Gemini counts saved chats first used by Crossfeed. No limit.</small>';
+      } else if (id === "limits") inner = t.chat ? chatUsageBlock(t, false) : limitsBlock(t);
       else if (id === "resets") inner = resetsBlock(t, o);
       else if (id === "credits") inner = creditsBlock(t);
       else if (id === "tokens") inner = sparkTile(t.series, tabId, "tokens", usageHref(t));

@@ -163,7 +163,7 @@ window.buildModel = function (glance, preferences) {
     if (!series) return null;
     if (tab === "chatgpt-work" && tabs[tab]?.chat) {
       const { days: values, day } = tabs[tab].chat;
-      return { values, day, days: 14, metric: "requests", label: "Chats started", chats: true };
+      return { values, day, days: 14, metric: "requests", label: tabs[tab].chatActivity ? "Requests claimed" : "Chats started", chats: true };
     }
     const offered = METRICS.filter((m) => series[m]);
     if (!offered.length) return null;
@@ -342,6 +342,7 @@ window.buildModel = function (glance, preferences) {
       updated: chat ? updated({ reading_observed_at: lead.runs.observed_at || G.generated_at }) : updated(lead),
       main, secondary, windows,
       badge: main?.full ? { word: "Used up", tone: "hot" } : main?.used >= 90 ? { word: "Low", tone: "hot" } : null,
+      chatActivity: id === "chatgpt-work" ? lead.chat_activity : null,
       chat, sections: sections.filter(s => s.rows.length || s.note), resets, credits, tokens, series, api, isApi: isApi(id),
       // The models a plan runs now, by the names the operator knows (GPT-6 Pro first on Crossfeed Chat).
       modelRows: pools.flatMap((p) => p.models || []).filter((m) => m && m.name && !m.archived && !m.retired_on),

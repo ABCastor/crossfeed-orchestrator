@@ -67,7 +67,7 @@ DEFAULT_API_TILES = ["limits", "spend", "balance", "models", "activity", "status
 DEFAULT_RELAY_TILES = ["limits", "activity", "models", "status", "links"]
 BUILTIN_TILES = ("alert", "providers", "subscriptions", "tokens", "links", "status",
                  "limits", "resets", "credits", "policy", "other",
-                 "spend", "balance", "models", "activity", "metered-api")
+                 "spend", "balance", "models", "activity", "metered-api", "chat-starts")
 APPEARANCES = ("system", "light", "dark")
 DEFAULT_APPEARANCE = "system"
 LIMIT_MODES = ("notify", "quiet", "auto")

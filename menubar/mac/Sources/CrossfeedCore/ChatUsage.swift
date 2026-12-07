@@ -1,5 +1,14 @@
 import Foundation
 
+public struct ConversationCounts: Decodable, Equatable {
+    public struct Row: Decodable, Equatable {
+        public let today, sevenDays: Int
+        public let since: String?
+        enum CodingKeys: String, CodingKey { case today, sevenDays = "seven_days", since }
+    }
+    public let gpt, gemini: Row?
+}
+
 /// The Crossfeed Chat jobs counted by the glance, with calendar days oldest first.
 public struct ChatRuns: Decodable, Equatable {
     public let today: Int

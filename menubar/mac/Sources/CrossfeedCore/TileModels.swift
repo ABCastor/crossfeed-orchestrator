@@ -177,10 +177,11 @@ public struct ProviderPage: Equatable {
     public var activity: TokensModel?
     public var balanceURL: URL?
     public var chat: ChatUsageModel?
+    public var chatActivity: ConversationCounts?
 
     /// The built-in tiles that have something to show now.
     public var available: [String] {
-        var ids: [String] = []
+        var ids: [String] = chatActivity == nil ? [] : ["chat-starts"]
         if chat != nil {
             ids.append(TileID.limits)
         } else if isAPI {
@@ -498,7 +499,7 @@ extension Presenter {
                             policy: api ? nil : policy, credits: creditsModel(pools), links: links,
                             status: tab == "other" ? nil : statusModel(pools), usagePool: usagePool, isAPI: api,
                             spend: apiPool.map { apiSpend($0, show: show) ?? Self.unreadSpend }, balance: apiPool.flatMap { apiBalance($0, show: show) },
-                            models: apiPool.map(apiModels) ?? [], activity: activity, balanceURL: billing, chat: chat)
+                            models: apiPool.map(apiModels) ?? [], activity: activity, balanceURL: billing, chat: chat, chatActivity: head?.chatActivity)
     }
 
     static let unreadSpend = ApiSpendModel(basis: .none, figure: "Not read", caption: "no spend reported", detail: nil, bar: nil, pace: nil,

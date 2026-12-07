@@ -496,6 +496,17 @@ struct ProviderPageView: View {
         let usage = LinkTarget.usage(page.usagePool)
         return ids.compactMap { id -> TileItem? in
             switch id {
+            case "chat-starts":
+                return page.chatActivity.map { counts in TileItem(id: id, content: AnyView(TileChrome {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Chats started").font(CF.face(13,.semibold))
+                        ForEach(["GPT", "Gemini Studio"], id: \.self) { name in
+                            HStack { Text(name); Spacer(); let row = name == "GPT" ? counts.gpt : counts.gemini
+                                Text(row.map { "\($0.today) today · \($0.sevenDays) in 7 days" } ?? "Not measured").monospacedDigit() }
+                        }
+                        if let since = counts.gpt?.since { Text("GPT counted since " + String(since.prefix(10))).foregroundStyle(CF.quiet) }
+                    }.font(CF.face(12))
+                })) }
             case TileID.limits:
                 if let chat = page.chat {
                     return TileItem(id: id, content: AnyView(ChatUsageTile(chat: chat, show: state.panel.show)))

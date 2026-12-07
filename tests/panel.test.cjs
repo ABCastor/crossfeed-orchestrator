@@ -787,6 +787,16 @@ test("Crossfeed Chat has its own arrangable Overview tile and a 14-day chats cha
   assert.match(render(hidden, "chatgpt-work"), /26 of ~30 this week/);
 });
 
+test("confirmed conversations are two uncapped counts on Chat, not jobs or Overview", () => {
+  const ctx = chatWithAllowance(26, {hidden_tiles:{"web-overview":["provider:chatgpt-work"]}});
+  ctx.window.VM.tabs["chatgpt-work"].chatActivity = {gpt:{today:2,seven_days:5,since:"2026-12-01T10:00:00+01:00"},gemini:null};
+  const html = render(ctx,"chatgpt-work");
+  assert.match(html,/data-block="chat-starts"[\s\S]*GPT[\s\S]*2 today · 5 in 7 days[\s\S]*Gemini Studio[\s\S]*Not measured/);
+  assert.doesNotMatch(render(ctx,"overview"),/data-block="(?:chat-starts|provider:chatgpt-work)"/);
+  ctx.window.VM.prefs.hidden_tiles["chatgpt-work"]=["chat-starts"];
+  assert.doesNotMatch(render(ctx,"chatgpt-work"),/data-block="chat-starts"/);
+});
+
 test("the GPT-6 Pro estimate warns at 90% and never becomes a provider reset window", () => {
   const ctx = chatWithAllowance(27);
   const t = ctx.window.VM.tabs["chatgpt-work"];
