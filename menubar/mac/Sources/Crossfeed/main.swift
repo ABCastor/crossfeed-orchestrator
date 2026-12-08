@@ -22,6 +22,9 @@ struct Config {
     var selftestTab: String?
     /// With -selftest: drive a real drag through the host view's mouse events and save frames here.
     var dragFrames: String?
+    /// With -selftest: open the real NSMenu for this many seconds, writing its window number to <state>/menu-window,
+    /// so the system chrome (its top and bottom edges) can be captured; no status item.
+    var menuProbe: Double?
 }
 
 /// Accepts the LaunchAgent's Go-style flags (-python ...) and their double-dash forms.
@@ -42,6 +45,7 @@ func parse(_ args: [String]) -> Config {
         case "selftest": c.selftest = true
         case "tab": c.selftestTab = next; i += 1
         case "dragframes": c.dragFrames = next; i += 1
+        case "menuprobe": c.menuProbe = Double(next); i += 1
         default: break
         }
         i += 1
@@ -118,6 +122,33 @@ final class MenuHostingView: NSHostingView<CrossfeedMenuView> {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// NSMenu keeps a few points of its own material above and below its one item, which showed as a lighter band at the
+    /// top and bottom edges (8 Dec 2026). The menu's backdrop is painted with the panel's own colour, edge to edge.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        paintMenuBackdrop()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        paintMenuBackdrop()
+    }
+
+    func paintMenuBackdrop() {
+        guard let root = window?.contentView else { return }
+        var colour: CGColor = CF.sunkNS.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance { colour = CF.sunkNS.cgColor }
+        let backdrop = root.subviews.first { $0 is MenuBackdropView } as? MenuBackdropView ?? {
+            let view = MenuBackdropView(frame: root.bounds)
+            view.autoresizingMask = [.width, .height]
+            root.addSubview(view, positioned: .below, relativeTo: nil)
+            return view
+        }()
+        backdrop.frame = root.bounds
+        backdrop.layer?.backgroundColor = colour
+        backdrop.layer?.cornerRadius = MenuBackdropView.cornerRadius(of: root)
+    }
+
     private func menuPoint(_ local: CGPoint) -> CGPoint {
         CGPoint(x: local.x, y: isFlipped ? local.y : bounds.height - local.y)
     }
@@ -144,6 +175,28 @@ final class MenuHostingView: NSHostingView<CrossfeedMenuView> {
         if !model.endPointer(at: menuPoint(convert(event.locationInWindow, from: nil))) {
             super.mouseUp(with: event)
         }
+    }
+}
+
+/// The panel colour under the whole menu window, below the hosted panel; clipped to the menu's own rounded corners.
+final class MenuBackdropView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.cornerCurve = .continuous
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// The radius the system gives the menu: its own layer's, else the effect view's, else the window's.
+    static func cornerRadius(of root: NSView) -> CGFloat {
+        var views: [NSView] = [root] + root.subviews
+        if let frame = root.superview { views.append(frame) }
+        let radius = views.compactMap { $0.layer?.cornerRadius }.filter { $0 > 0 }.max()
+        return radius ?? 10
     }
 }
 
@@ -230,6 +283,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
                 UNNotificationCategory(identifier: Self.bothCategory, actions: [use, credits], intentIdentifiers: [])])
         }
         rebuildMenu()
+        if config.selftest, let seconds = config.menuProbe { probeMenu(seconds); return }
         if config.selftest { selftest(); return }
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         // A stable name lets macOS (and bar managers) remember where the operator put the item across restarts.
@@ -632,7 +686,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         if host == nil || (panelHeight ?? 0) != (state.panelHeight ?? 0) { rebuildMenu() }
     }
 
-    func select(_ id: String) { state.choose(id) }
+    func select(_ id: String) {
+        state.choose(id)
+        // "Show: Last opened" follows the provider tab opened last; Overview, More and Other are not providers.
+        let tab = state.selected ?? id
+        guard ![Presenter.overviewID, PanelPrefs.moreID, "other"].contains(tab),
+              state.presenter?.tabs.contains(where: { $0.id == tab }) == true, state.prefs.lastProvider != tab else { return }
+        state.prefs.lastProvider = tab
+        barStore.save(state.prefs)
+        if state.prefs.show == BarPrefs.lastOpened { paintStatusItem() }
+    }
 
     /// A tab Shown, In More or Off (Settings, Tabs). Overview is not a provider and stays first.
     func placeTab(_ id: String, _ place: PanelPrefs.Placement) {
@@ -802,6 +865,32 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
     func applicationWillTerminate(_ notification: Notification) { console.stop() }
 
     // MARK: Self test (builds the menu without a status item, shows nothing)
+
+    /// The real menu, popped up once: the system adds its own edges around the hosted panel, which only a live menu shows.
+    func probeMenu(_ seconds: Double) {
+        guard case .success(let data) = Reader.load(config) else { print("menuprobe: cannot read the fixture"); exit(1) }
+        glance = data
+        tick()
+        rebuildMenu()
+        let out = URL(fileURLWithPath: config.state.isEmpty ? NSTemporaryDirectory() : config.state).appendingPathComponent("menu-window")
+        let note = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let window = self?.host?.window else { return }
+            func tree(_ view: NSView, _ depth: Int) -> String {
+                let me = String(repeating: "  ", count: depth) + "\(type(of: view)) \(view.frame) radius=\(view.layer?.cornerRadius ?? -1) opaque=\(view.isOpaque)\n"
+                return depth > 4 ? me : me + view.subviews.map { tree($0, depth + 1) }.joined()
+            }
+            let root = window.contentView?.superview ?? window.contentView
+            try? ("\(getpid()) \(window.windowNumber)\n" + "window \(type(of: window)) bg=\(window.backgroundColor.description) opaque=\(window.isOpaque)\n"
+                  + (root.map { tree($0, 0) } ?? "")).write(to: out, atomically: true, encoding: .utf8)
+        }
+        let end = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in self?.menu.cancelTracking() }
+        RunLoop.main.add(note, forMode: .eventTracking)
+        RunLoop.main.add(end, forMode: .eventTracking)
+        DispatchQueue.main.async {
+            self.menu.popUp(positioning: nil, at: NSPoint(x: 40, y: (NSScreen.main?.visibleFrame.maxY ?? 900) - 10), in: nil)
+            exit(0)
+        }
+    }
 
     /// Steps run one after another, each on its own turn of the run loop, so every view has laid out before the next click.
     func selftest() {
@@ -1063,7 +1152,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         step { settle() }
         step {
             var wanted: [MenuControl] = [.back, .reset, .settingsPage(0), .settingsPage(1), .settingsPage(2)] + BarPrefs.windowChoices.map { .window($0) }
-            wanted += [.show(BarPrefs.pressed)] + (self.state.presenter?.barChoices.map { .show($0.id) } ?? [])
+            wanted += [.show(BarPrefs.pressed), .show(BarPrefs.lastOpened)] + (self.state.presenter?.barChoices.map { .show($0.id) } ?? [])
             wanted += BarPrefs.Count.allCases.map { .count($0) } + BarPrefs.Icon.allCases.map { .icon($0) }
             wanted += BarPrefs.Text.allCases.map { .text($0) } + BarPrefs.Extra.allCases.map { .extra($0) }
             let missing = wanted.filter { self.state.controlFrames[$0] == nil }
@@ -1082,6 +1171,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
             var expected = BarPrefs()
             expected.show = "codex"; expected.window = "Week"; expected.count = .left; expected.icon = .logo
             expected.text = .window; expected.extra = .reset; expected.reset = .clock
+            expected.lastProvider = self.state.prefs.lastProvider   // remembered from the tabs opened above
+            check("last opened provider remembered", expected.lastProvider != nil)
             check("bar prefs saved", self.state.prefs == expected && self.barStore.load() == expected)
             _ = click(.reset, real: true)
             check("bar prefs reset", self.state.prefs == BarPrefs() && self.barStore.load() == BarPrefs() && restarted().menubarIcon == nil)

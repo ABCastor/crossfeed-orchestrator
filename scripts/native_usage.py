@@ -11,7 +11,7 @@ quota source produces (`windows.<name> = {used_percent, reset_at, window_minutes
   asked with a `claude-cli/<version>` User-Agent: the limit-reset grants come back only for that
   client) with the default subscription sign-in Claude Code keeps (macOS Keychain item
   `Claude Code-credentials`, else `~/.claude/.credentials.json`), never a bridge token. An expired
-  sign-in is not renewed here.
+  sign-in is renewed only by Claude Code itself (`claude doctor`, no model request), at most every 10 minutes.
 - antigravity: an operator export, a running local language server, or an explicitly selected
   existing ACP/CLI OAuth profile. Never starts the CLI or an interactive login.
 - copilot: GitHub's Copilot entitlement endpoint (`GET https://api.github.com/copilot_internal/user`)
@@ -1059,9 +1059,49 @@ def _claude_usage_fetch(config: dict[str, Any], timeout: int, opener: Callable[.
     return status, body, plan, None
 
 
+CLAUDE_RENEW_EVERY_S = 600
+
+
+def _renew_claude_sign_in(stamp: Path | None = None, run: Callable[..., Any] = subprocess.run) -> bool:
+    """Let Claude Code itself renew its default sign-in; True when it ran.
+
+    The default sign-in's access token lasts hours and only Claude Code renews it, when it runs in the
+    default profile. Someone who uses Claude only through bridges (their own CLAUDE_CONFIG_DIR) never
+    runs that profile, so the reading went dark after the token lapsed (7-8 Dec 2026). `claude doctor`
+    renews it with the stored refresh token and sends no model request; Crossfeed never touches the
+    token itself. At most once per CLAUDE_RENEW_EVERY_S, in an empty folder (no project settings).
+    """
+    binary = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude")
+    if not os.access(binary, os.X_OK):
+        return False
+    stamp = stamp or Path.home() / ".local" / "state" / "orchestrator" / "claude-sign-in-renewed"
+    try:
+        if time.time() - stamp.stat().st_mtime < CLAUDE_RENEW_EVERY_S:
+            return False
+    except OSError:
+        pass
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+    except OSError:
+        return False
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
+                          "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")}
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            run([binary, "doctor"], cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
 def observe_claude(config: dict[str, Any], timeout: int = 5, opener: Callable[..., Any] | None = None,
                    records: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     status, body, plan, failure = _claude_usage_fetch(config, timeout, opener, records)
+    if failure and failure.get("kind") == "expired" and records is None and opener is None and _renew_claude_sign_in():
+        status, body, plan, failure = _claude_usage_fetch(config, timeout, opener, records)
     if failure:
         return failure
     if status in (401, 403):

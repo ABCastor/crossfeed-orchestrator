@@ -29,12 +29,16 @@ public struct BarPrefs: Equatable {
     public enum Reset: String, CaseIterable { case countdown, clock }
 
     public static let pressed = "pressed"
+    /// The provider tab opened last in the menu; Most pressed until one has been opened (operator's ask, 8 Dec 2026).
+    public static let lastOpened = "last"
     /// "tightest" (whichever window of the allowance is closest to its limit) or one window by its short name.
     public static let tightest = "tightest"
     public static let windowChoices = [tightest, "5h", "Week", "Month"]
 
-    /// "pressed" (whatever is closest to its limit) or a provider tab id such as "claude".
+    /// "pressed" (whatever is closest to its limit), "last" (the provider tab opened last) or a provider tab id such as "claude".
     public var show = BarPrefs.pressed
+    /// The provider tab last opened in the menu (never Overview, More or Other): what "last" shows.
+    public var lastProvider: String?
     public var window = BarPrefs.tightest
     public var count = Count.used
     public var icon = Icon.logo
@@ -80,6 +84,7 @@ public struct BarPrefsStore {
     public func load() -> BarPrefs {
         var prefs = BarPrefs()
         if let show = defaults.string(forKey: Self.prefix + "show"), !show.isEmpty, show.count <= 40 { prefs.show = show }
+        if let last = defaults.string(forKey: Self.prefix + "lastProvider"), !last.isEmpty, last.count <= 80 { prefs.lastProvider = last }
         if let window = defaults.string(forKey: Self.prefix + "window"), BarPrefs.windowChoices.contains(window) { prefs.window = window }
         prefs.count = defaults.string(forKey: Self.prefix + "count").flatMap(BarPrefs.Count.init) ?? prefs.count
         prefs.icon = defaults.string(forKey: Self.prefix + "icon").flatMap(BarPrefs.Icon.init(rawValue:)) ?? prefs.icon
@@ -100,6 +105,7 @@ public struct BarPrefsStore {
 
     public func save(_ prefs: BarPrefs) {
         defaults.set(prefs.show, forKey: Self.prefix + "show")
+        if let last = prefs.lastProvider { defaults.set(last, forKey: Self.prefix + "lastProvider") }
         defaults.set(prefs.window, forKey: Self.prefix + "window")
         defaults.set(prefs.count.rawValue, forKey: Self.prefix + "count")
         defaults.set(prefs.icon.rawValue, forKey: Self.prefix + "icon")
@@ -112,7 +118,7 @@ public struct BarPrefsStore {
     }
 
     public func reset() {
-        for key in ["show", "window", "count", "icon", "text", "extra", "reset", "notifyLow", "notifyReset"] { defaults.removeObject(forKey: Self.prefix + key) }
+        for key in ["show", "lastProvider", "window", "count", "icon", "text", "extra", "reset", "notifyLow", "notifyReset"] { defaults.removeObject(forKey: Self.prefix + key) }
     }
 }
 

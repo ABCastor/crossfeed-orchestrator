@@ -590,6 +590,10 @@ extension Presenter {
                 let name = tight?.section ?? tab.title
                 heldWindow = ("\(name) " + (l.full ? "used up" : "\(Int(l.used.rounded()))%") + " · " + (l.heldText ?? ""), l.used, l.full, id)
             }
+            // A card with no number says why, so a failed read never looks like a provider gone quiet.
+            if line == nil, also == nil, let error = pools.compactMap(\.gaugeError).first {
+                also = Self.sentence(error, limit: 60)
+            }
             let tickets = pools.flatMap(\.limitResets).filter { $0.left > 0 }.count
             cards.append(ProviderCard(id: id, title: tab.title, logo: tab.logo, tickets: tickets, line: line, window: window, also: also))
         }

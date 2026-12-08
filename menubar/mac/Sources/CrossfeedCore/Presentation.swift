@@ -686,9 +686,24 @@ public struct Presenter {
     }
 
     public func barSummary(_ chosen: BarPrefs) -> BarSummary {
-        let prefs = chosen.effective
+        var prefs = chosen.effective
+        if prefs.show == BarPrefs.lastOpened {
+            // Overview, More and Other are not providers: the bar keeps the provider opened before them.
+            let opened = prefs.lastProvider.flatMap { id in tabs.contains { $0.id == id } && id != "other" ? id : nil }
+            prefs.show = opened ?? BarPrefs.pressed
+        }
         let ranked = pressedPools(window: prefs.window)
-        // A provider that has no reading right now falls back to the most pressed allowance; the text names it.
+        // The provider the operator chose keeps the bar while it cannot be read: its mark and "?", the reason in the
+        // tooltip. Swapping silently to another provider hid a lapsed Claude sign-in for a day (8 Dec 2026).
+        if prefs.show != BarPrefs.pressed, !ranked.contains(where: { Self.groupID($0.pool) == prefs.show }),
+           let chosen = glance.pools.first(where: { Self.groupID($0) == prefs.show && $0.measured }) {
+            let name = Self.barName(chosen)
+            let logo = ProviderLogo.forPool(chosen.pool)
+            let reason = chosen.gaugeError.map { " · " + Self.sentence($0, limit: 80) } ?? ""
+            let text: String = switch prefs.text { case .none: ""; case .number: "?"; default: "\(name) ?" }
+            return BarSummary(text: text, left: nil, right: nil, deficit: false, tooltip: "\(name): not read" + reason,
+                              logo: logo, icon: prefs.icon == .logo && logo == nil ? .tanks : prefs.icon, name: name)
+        }
         let focal = (prefs.show == BarPrefs.pressed ? nil : ranked.first { Self.groupID($0.pool) == prefs.show }) ?? ranked.first
         guard let focal else {
             let metered = prefs.extra == .apiSpend && prefs.text != .none ? meteredBarExtra : nil

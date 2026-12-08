@@ -366,6 +366,35 @@ class ClaudeTests(unittest.TestCase):
         got = native.observe_claude({}, opener=opener, records=[])
         self.assertEqual(got["kind"], "no-key")
 
+    def test_lapsed_default_sign_in_is_renewed_by_claude_code_then_read(self):
+        # 7-8 Dec 2026: Claude was used only through bridges, so the default sign-in lapsed and the reading went dark.
+        keychain = [[claude_record(-60)], [claude_record(3600)]]
+        with (patch.object(native, "_claude_credential_records", side_effect=lambda: keychain.pop(0)),
+              patch.object(native, "_renew_claude_sign_in", return_value=True) as renew,
+              patch.object(native, "_http_get", return_value=(200, fixture("claude-usage.json")))):
+            got = native.observe_claude({})
+        renew.assert_called_once()
+        self.assertTrue(got["available"])
+        with (patch.object(native, "_claude_credential_records", return_value=[claude_record(-60)]),
+              patch.object(native, "_renew_claude_sign_in", return_value=False)):
+            self.assertEqual(native.observe_claude({})["kind"], "expired")
+
+    def test_renewal_runs_claude_doctor_without_bridge_or_key_settings_at_most_every_ten_minutes(self):
+        calls = []
+        def run(argv, **kw):
+            calls.append((argv, kw))
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder, \
+             patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": "/x", "CLAUDE_CODE_OAUTH_TOKEN": "t", "ANTHROPIC_API_KEY": "k"}), \
+             patch.object(native.shutil, "which", return_value="/bin/echo"):
+            stamp = Path(folder) / "renewed"
+            self.assertTrue(native._renew_claude_sign_in(stamp, run=run))
+            self.assertFalse(native._renew_claude_sign_in(stamp, run=run))
+        self.assertEqual(len(calls), 1)
+        argv, kw = calls[0]
+        self.assertEqual(argv, ["/bin/echo", "doctor"])
+        self.assertFalse({"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"} & set(kw["env"]))
+        self.assertNotEqual(kw["cwd"], os.getcwd())
+
     def test_http_failures_are_distinct(self):
         for status, kind in [(401, "unauthorized"), (403, "unauthorized"), (429, "rate-limited"), (500, "failed")]:
             got = native.observe_claude({}, opener=answering('{"error":{"message":"x"}}', status=status),

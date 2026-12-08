@@ -68,6 +68,7 @@ struct SettingsPane: View {
             VStack(alignment: .leading, spacing: 10) {
                 SettingRow("Show") {
                     Chip("Most pressed", selected: prefs.show == BarPrefs.pressed, control: .show(BarPrefs.pressed), state: state)
+                    Chip("Last opened", selected: prefs.show == BarPrefs.lastOpened, control: .show(BarPrefs.lastOpened), state: state)
                     ForEach(state.presenter?.barChoices ?? [], id: \.id) { choice in
                         Chip(choice.title, selected: prefs.show == choice.id, control: .show(choice.id), state: state)
                     }
