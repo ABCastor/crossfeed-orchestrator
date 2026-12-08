@@ -3315,7 +3315,7 @@ def quota_reserve(roster: dict[str, Any], runtime: dict[str, Any], pool: str, mo
     ceiling = 100.0 - QUOTA_RESERVE_PERCENT
     cheaper: list[str] = []
     for name, window in windows.items():
-        # The provider's own figure: a held reset is the owner's to use, not allowance to spend (BR-QUOTA-005).
+        # The provider's own figure: a held reset is a deliberate choice, not allowance to spend (BR-QUOTA-005).
         used = float(raw_used_percent(window) or 0)
         draw = helper_draw_percent(roster, pool, model, window) or 0.0
         if used + draw > ceiling:
