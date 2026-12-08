@@ -108,6 +108,31 @@ def cost_table(rows: list[dict[str, Any]]) -> str:
             f'<tbody>{"".join(body)}</tbody>{foot}</table>')
 
 
+def token_table(rows: list[dict[str, Any]]) -> str:
+    """Tokens read from the same local logs as the cost table: today, the last 7 days and 30 days, with a total."""
+    keys = ("today_tokens", "last_7d_tokens", "last_30d_tokens")
+    rows = [row for row in rows if any(_num(row["cost"].get(key)) is not None for key in keys)]
+    if not rows:
+        return ""
+    classes = brand_classes([row.get("pool") or row["name"] for row in rows])
+    def cell(value: Any) -> str:
+        text = tokens(value)
+        return f'<td><span class="num">{text}</span></td>' if text else '<td><span class="us-none">—</span></td>'
+    body = [f'<tr><th scope="row"><i class="key {classes[index]}" aria-hidden="true"></i>{html.escape(row["name"])}</th>'
+            + "".join(cell(row["cost"].get(key)) for key in keys) + "</tr>" for index, row in enumerate(rows)]
+    def total(key: str) -> str:
+        known = [_num(row["cost"].get(key)) for row in rows]
+        text = tokens(sum(v for v in known if v is not None)) or "0"
+        return f'<td><span class="num">{"≥" if any(v is None for v in known) else ""}{text}</span></td>'
+    foot = ('<tfoot><tr><th scope="row">Total</th>' + "".join(total(key) for key in keys) + '</tr></tfoot>'
+            ) if len(rows) > 1 else ""
+    return ('<h3 id="us-tokens">Tokens</h3><p class="us-basis">Input, output and cache tokens in the local logs. '
+            '7 days is a rolling week, not a plan\'s weekly window.</p>'
+            '<table class="us-table us-tokens"><thead><tr><th scope="col">Provider</th><th scope="col">Today</th>'
+            '<th scope="col">7 days</th><th scope="col">30 days</th></tr></thead>'
+            f'<tbody>{"".join(body)}</tbody>{foot}</table>')
+
+
 def daily_chart(rows: list[dict[str, Any]]) -> str:
     """Stacked bars: one per day for 30 days, one colour per provider."""
     series = [(index, row) for index, row in enumerate(rows) if row["cost"].get("daily")]
@@ -366,7 +391,7 @@ def render_usage(overview: dict[str, Any], series: dict[str, dict[str, dict[str,
     link = ('<a class="us-action" href="/share">Share costs</a>' if people else
             '<a class="us-action" href="/settings#subscriptions">Set prices to share costs</a>')
     cost = (f'<section class="us-cost" aria-labelledby="us-cost-h"><h2 id="us-cost-h">Cost</h2>'
-            f'<p class="us-basis">{html.escape(BASIS)}</p>{cost_table(rows)}'
+            f'<p class="us-basis">{html.escape(BASIS)}</p>{cost_table(rows)}{token_table(rows)}'
             + (f'<h3>By model</h3>{model_table(rows, pretty)}' if any(r["cost"].get("by_model") for r in rows) else '')
             + '</section>') if rows else (
         '<section class="us-cost"><h2>Cost</h2><p class="us-empty">No usage logs are read yet. Turn on '

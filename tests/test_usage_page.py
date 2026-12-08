@@ -84,6 +84,15 @@ class Pure(unittest.TestCase):
         self.assertIn('class="us-none"', page)       # and its own 7-day cell is a dash, not $0
         self.assertNotIn("Go</th>", page.split("Allowances")[0])  # no cost logs, no cost row
 
+    def test_tokens_have_their_own_table_today_week_month_and_a_total(self):
+        """Owner, 8 Dec 2026: the menu shows tokens, the Usage page had no weekly token count."""
+        page = render()
+        section = page[page.index('id="us-tokens"'):]
+        section = section[:section.index('</table>')]
+        for figure in ("30k", "90k", "465k", "60k", "180k", "930k"):   # each provider, then the total
+            self.assertIn(f'<span class="num">{figure}</span>', section)
+        self.assertIn("rolling week", section)
+
     def test_graphs_precede_the_detail_tables(self):
         page = render()
         self.assertLess(page.index('Allowance history'), page.index('Cost per day'))
