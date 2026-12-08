@@ -517,8 +517,8 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - implemented-by: `scripts/fleetctl.py:quota_reserve,helper_draw_percent,choose_lane,main(model-gate --quota)`, `scripts/selector.py:enumerate_options`, Pi `extensions/pi-guard/policy.ts:crossfeedQuotaGate`.
 - tested-by: `tests/test_quota_reserve.py`, `tests/test_business_priority.py:test_priority_uses_high_quota_bands_and_stops_at_provider_refusals`, Pi `extensions/pi-guard/pi-guard.test.mjs` (quota reserve tests).
 
-## BR-RESERVE-002 — Models the owner lists run only when named [OPERATOR-DIRECTED 2026-12-08]
-- RULE: Routing and selection never pick a model whose name contains an entry of the roster's `policy.selector.named_only_models`; an explicit `--allow` of its pool, or naming the model, still runs it. Pi helpers on such a model start only when the owner's own messages in that chat name it (pi-guard).
+## BR-RESERVE-002 — Listed models run only when named [OPERATOR-DIRECTED 2026-12-08]
+- RULE: Routing and selection never pick a model whose name contains an entry of the roster's `policy.selector.named_only_models`; an explicit `--allow` of its pool, or naming the model, still runs it. Pi helpers on such a model start only when the operator's own messages in that chat name it (pi-guard).
 - Authority: operator, 8 December: Fable chosen for a design pass, Astra for shampoo sourcing, Kimi for supplements: "I don't want to exclude Fable altogether ... sometimes we really need it ... I would refuse Astra unless I said to."
 - implemented-by: `scripts/fleetctl.py:named_only_model,choose_lane`, `scripts/selector.py:enumerate_options`, Pi `extensions/pi-guard/policy.ts:NAMED_ONLY`, `extensions/pi-guard/index.ts:ownerText`.
 - tested-by: `tests/test_quota_reserve.py:NamedOnlyTests`, Pi `extensions/pi-guard/pi-guard.test.mjs` (named-only test).

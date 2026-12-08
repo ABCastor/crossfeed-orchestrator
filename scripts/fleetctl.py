@@ -3259,7 +3259,7 @@ def start_verdict(roster: dict[str, Any], runtime: dict[str, Any], name: str, *,
             "message": message}
 
 
-# BR-RESERVE-002: models the owner lists here are never picked by routing; they run only when named.
+# BR-RESERVE-002: models listed in the roster are never picked by routing; they run only when named.
 def named_only_model(roster: dict[str, Any], model: str | None) -> str | None:
     """The roster entry that keeps this model to explicit requests, or None."""
     names = ((roster.get("policy") or {}).get("selector") or {}).get("named_only_models") or []
