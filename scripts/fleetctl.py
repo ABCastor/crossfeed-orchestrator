@@ -46,6 +46,13 @@ except ImportError:
     _funding_spec.loader.exec_module(funding)
 
 try:
+    import go_quota_tariffs
+except ImportError:
+    _tariff_spec = importlib.util.spec_from_file_location("fleet_go_quota_tariffs", Path(__file__).with_name("go_quota_tariffs.py"))
+    go_quota_tariffs = importlib.util.module_from_spec(_tariff_spec)
+    _tariff_spec.loader.exec_module(go_quota_tariffs)
+
+try:
     import chatgpt_pro
 except ImportError:
     # Hooks also load this controller by file path from a different directory.
@@ -3252,6 +3259,97 @@ def start_verdict(roster: dict[str, Any], runtime: dict[str, Any], name: str, *,
             "message": message}
 
 
+# BR-RESERVE-001: below Priority, the last 2% of every allowance is kept; a pool's dearest model waits at 90%.
+QUOTA_RESERVE_PERCENT = 2.0
+# Requests one delegated helper makes. Pi helpers on 8 Dec 2026 made 10 to 55; a run is many requests, never one.
+HELPER_REQUESTS_ESTIMATE = 40
+
+
+def helper_draw_percent(roster: dict[str, Any], pool: str, model: str, window: dict[str, Any]) -> float | None:
+    """Share of this window one helper on this model is expected to use, where the tariff is published (Go)."""
+    if pool != "opencode-go":
+        return None
+    minutes = window.get("window_minutes") or window.get("minutes") or 0
+    column = 0 if minutes and minutes <= 300 else 1 if not minutes or minutes <= 10080 else 2
+    plan = ((roster.get("quota_pools") or {}).get(pool) or {}).get("plan")
+    try:
+        count = go_quota_tariffs.typical_requests(plan, model, column)
+    except Exception:  # noqa: BLE001 - an unknown tariff is no estimate, never a refusal
+        return None
+    return 100.0 * HELPER_REQUESTS_ESTIMATE / count if count else None
+
+
+def _list_price(state_dir: Path | None, pool: str, model: str) -> float | None:
+    """Output price per 1M tokens from the provider list cached by the cost reader; None when unknown."""
+    name = {"codex": "codex-cli-list-prices.json", "claude": "claude-cli-list-prices.json"}.get(pool)
+    if not name:
+        return None
+    prices = load_json((state_dir or DEFAULT_STATE_DIR) / name, {}) or {}
+    cost = (prices.get(model) or {}).get("cost") or {}
+    value = cost.get("output")
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+# BR-RESERVE-001
+def quota_reserve(roster: dict[str, Any], runtime: dict[str, Any], pool: str, model: str,
+                  *, state_dir: Path | None = None) -> dict[str, Any] | None:
+    """Why this model may not start on this pool at its spend policy, and what to name instead; None when it may.
+
+    Off, Low, Normal and High keep the last QUOTA_RESERVE_PERCENT of every applicable window: a model starts
+    only while its expected helper draw (Go tariff; otherwise nothing is assumed) leaves that much. At 90% of
+    a window (CRITICAL) the pool's dearest current model waits. Priority and Max may spend the reserve.
+    """
+    level = pool_level(runtime, pool)
+    if level in {"priority", "forced"}:
+        return None
+    pools = roster.get("quota_pools") or {}
+    label = pool_label(pool, pools.get(pool) or {})
+    state, evidence = current_pool_state(_without_levels(runtime), pool, roster=roster, model_key=model)
+    if state == "EXHAUSTED" and evidence.get("source") != "switched-off":
+        until = evidence.get("until")
+        return {"pool": pool, "model": model, "why": "used up", "instead": [],
+                "message": f"{label} is used up" + (f" until {until[:16].replace('T', ' ')} UTC" if until else "")
+                           + f", so {model} cannot start. Pick a model on another plan."}
+    windows = {name: window for name, window in (evidence.get("windows") or {}).items()
+               if name in (evidence.get("applicable_windows") or [])}
+    ceiling = 100.0 - QUOTA_RESERVE_PERCENT
+    cheaper: list[str] = []
+    for name, window in windows.items():
+        # The provider's own figure: a held reset is the owner's to use, not allowance to spend (BR-QUOTA-005).
+        used = float(raw_used_percent(window) or 0)
+        draw = helper_draw_percent(roster, pool, model, window) or 0.0
+        if used + draw > ceiling:
+            if pool == "opencode-go":
+                fits = [lane for lane in roster.get("lanes", []) if lane.get("quota_pool") == pool
+                        and _lane_is_admitted(lane) and lane.get("model_key") != model
+                        and not model_blocked(roster, runtime, pool, lane["model_key"])
+                        and all(float(raw_used_percent(w) or 0) + (helper_draw_percent(roster, pool, lane["model_key"], w) or 0)
+                                <= ceiling for w in windows.values())]
+                fits.sort(key=lambda lane: max((helper_draw_percent(roster, pool, lane["model_key"], w) or 0)
+                                               for w in windows.values()))
+                cheaper = [lane["selector"] for lane in fits if lane.get("selector")][:2]
+            need = f" and one helper on {model} uses about {draw:.1f}%" if draw >= 0.1 else ""
+            text = (f"{label} {_compact_window_label(name, window)} is {used:.0f}% used{need}; at the {LEVEL_LABELS[level]} "
+                    f"spend policy the last {QUOTA_RESERVE_PERCENT:.0f}% is kept, so {model} cannot start.")
+            text += (f" Name {cheaper[0]} instead" + (f" (or {cheaper[1]})" if len(cheaper) > 1 else "") + ", or a model on another plan."
+                     if cheaper else " Pick a model on another plan, or set this plan to Priority to spend the reserve.")
+            return {"pool": pool, "model": model, "why": "reserve", "instead": cheaper, "message": text}
+    raw_top = max((float(raw_used_percent(w) or 0) for w in windows.values()), default=0.0)
+    if state == "CRITICAL" or raw_top >= 90:
+        current = [key for key in current_models(roster, pool) if not model_blocked(roster, runtime, pool, key)]
+        price = _list_price(state_dir, pool, model)
+        priced = {key: _list_price(state_dir, pool, key) for key in current}
+        others = sorted((p, key) for key, p in priced.items() if p is not None and key != model)
+        if price is not None and others and price > others[-1][0]:
+            cheaper = [key for _, key in sorted(others, key=lambda item: -item[0])][:2]
+            used = raw_top or 90.0
+            return {"pool": pool, "model": model, "why": "dearest model", "instead": cheaper,
+                    "message": (f"{label} is {used:.0f}% used; at the {LEVEL_LABELS[level]} spend policy its dearest model, "
+                                f"{model}, waits until the reset. Name {cheaper[0]} instead"
+                                + (f" (or {cheaper[1]})" if len(cheaper) > 1 else "") + ", or set this plan to Priority.")}
+    return None
+
+
 def model_gate(roster: dict[str, Any], runtime: dict[str, Any], name: str,
                harness: str | None = None, provider: str | None = None, pool: str | None = None) -> str | None:
     """Why a run that names this model must not start, or None when it may.
@@ -3654,6 +3752,10 @@ def choose_lane(
             # Routing must never hand back a lane acquire_lease would refuse.
             why = "switched off" if lane_evidence.get("source") == "switched-off" else "exhausted"
             rejected.append(f"{lane_id}: pool {lane_pool} {why}")
+            continue
+        reserve = quota_reserve(roster, runtime, lane_pool, lane["model_key"])
+        if reserve:
+            rejected.append(f"{lane_id}: {reserve['why']} (BR-RESERVE-001)")
             continue
         lane_band = band
         if lane_pool == pool:
@@ -6938,6 +7040,8 @@ def build_parser() -> argparse.ArgumentParser:
     gate.add_argument("--pool", help="a direct pool (codex, claude): match the model by key, run id or alias")
     gate.add_argument("--reason-only", action="store_true",
                       help="say only why, not what to name instead (for a transport that runs one model)")
+    gate.add_argument("--quota", action="store_true",
+                      help="also refuse a used-up plan, the last 2%% below Priority, and the dearest model at 90%% (BR-RESERVE-001)")
 
     pins = sub.add_parser(
         "pins",
@@ -8100,6 +8204,16 @@ def main() -> int:
                 raise FleetError(f"unknown pool {args.pool}")
             verdict = start_verdict(roster, runtime, args.model, pool=args.pool, harness=args.harness,
                                     provider=args.provider)
+            if not verdict and args.quota:
+                key = (named_model(roster, args.pool, args.model) if args.pool else
+                       next((lane["model_key"] for lane in roster.get("lanes", []) if lane.get("quota_pool")
+                             and args.model in _lane_names(lane)), None))
+                where = args.pool or next((lane["quota_pool"] for lane in roster.get("lanes", [])
+                                           if lane.get("quota_pool") and args.model in _lane_names(lane)), None)
+                if key and where:
+                    verdict = quota_reserve(roster, runtime, where, key, state_dir=state_dir)
+                    if verdict:
+                        verdict["reason"] = verdict["message"]
             if verdict:
                 print(f"fleetctl: {verdict['reason'] if args.reason_only else verdict['message']}", file=sys.stderr)
                 return 5

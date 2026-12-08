@@ -102,7 +102,8 @@ def _lineage(roster: dict, option: dict) -> str:
 def enumerate_options(roster: dict, runtime: dict, role: str, *, mode: str | None = None,
                       modality: str = "text", exclude_lineage: str | None = None,
                       fleet: Any = None, explicit_pools: set[str] | None = None,
-                      data_class: str | None = None, prompt: str | None = None) -> tuple[list[dict], list[str]]:
+                      data_class: str | None = None, prompt: str | None = None,
+                      state_dir: Any = None) -> tuple[list[dict], list[str]]:
     """Return admitted actual (pool, harness, model, level) options and refusals."""
     fleet = _fleet(fleet)
     policy = roster.get("policy", {}).get("selector", {})
@@ -264,6 +265,10 @@ def enumerate_options(roster: dict, runtime: dict, role: str, *, mode: str | Non
             continue
         if state == "EXHAUSTED":
             rejected.append(f"{label}: pool exhausted or switched off")
+            continue
+        reserve = fleet.quota_reserve(roster, runtime, pool, key, state_dir=state_dir)
+        if reserve:
+            rejected.append(f"{label}: {reserve['why']} (BR-RESERVE-001)")
             continue
         if lane.get("direct"):
             busy = fleet.pool_level(runtime, pool) == "low" and fleet.live_pool_leases(runtime, pool)
@@ -1282,7 +1287,7 @@ def select_option(roster: dict, runtime: dict, state_dir: Path, role: str, *,
     explicit_pools = {entry.split(":", 1)[0] for entry in allow_list or []}
     options, rejected = enumerate_options(roster, runtime, role, mode=mode, modality=modality,
                                           exclude_lineage=exclude_lineage, fleet=fleet, explicit_pools=explicit_pools,
-                                          data_class=data_class, prompt=prompt)
+                                          data_class=data_class, prompt=prompt, state_dir=state_dir)
     if entitled_only:
         for option in options:
             if option["funding"] not in {"included", "verified-free"}:

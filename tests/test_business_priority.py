@@ -71,6 +71,11 @@ class PriorityRoutingTests(unittest.TestCase):
             with self.subTest(used=used):
                 for level in ("priority", "high"):
                     runtime = {"switches": {pool: level}, "quota_snapshots": {pool: snapshot(used)}}
+                    if used >= 98 and level == "high":
+                        # BR-RESERVE-001 (owner, 8 Dec 2026): below Priority the last 2% is kept.
+                        with self.assertRaisesRegex(fleetctl.FleetError, "BR-RESERVE-001"):
+                            fleetctl.choose_lane(roster, runtime, "default", "read-only", "text")
+                        continue
                     choice = fleetctl.choose_lane(roster, runtime, "default", "read-only", "text")
                     self.assertEqual(choice["lane_id"], expected_lane)
                     self.assertEqual(fleetctl.effective_cap(lane, state, None, level), cap)
