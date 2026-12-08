@@ -103,5 +103,24 @@ class QuotaReserveTests(unittest.TestCase):
             self.assertIn("BR-RESERVE-001", str(error))
 
 
+class NamedOnlyTests(unittest.TestCase):
+    """BR-RESERVE-002: a listed model is never routed to on its own; naming it still works."""
+
+    def test_listed_models_are_skipped_by_routing_and_selection(self):
+        roster = fixture_roster()
+        runtime = {"switches": {}, "quota_snapshots": {}}
+        lane = next(l for l in roster["lanes"] if l.get("quota_pool") == "opencode-go" and fleetctl._lane_is_admitted(l))
+        self.assertIsNone(fleetctl.named_only_model(roster, lane["model_key"]))
+        roster.setdefault("policy", {}).setdefault("selector", {})["named_only_models"] = [lane["model_key"]]
+        self.assertEqual(fleetctl.named_only_model(roster, "opencode-go/" + lane["model_key"]), lane["model_key"])
+        from scripts import selector
+        options, rejected = selector.enumerate_options(roster, runtime, "research", fleet=fleetctl)
+        self.assertFalse([o for o in options if o.get("model") == lane["model_key"]])
+        self.assertTrue(any("BR-RESERVE-002" in r for r in rejected))
+        options, _ = selector.enumerate_options(roster, runtime, "research", fleet=fleetctl,
+                                                explicit_pools={"opencode-go"})
+        self.assertIsNotNone(options)
+
+
 if __name__ == "__main__":
     unittest.main()

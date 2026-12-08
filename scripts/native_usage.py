@@ -1611,7 +1611,14 @@ def _observe_antigravity_oauth(path: Any, timeout: int, *, acp: bool = False,
             return unavailable(source, "expired", "Antigravity's session has expired; renew it in Antigravity")
     now = _now()
     windows, idle, provider_used = {}, {}, {}
-    for host in AGY_OAUTH_HOSTS:
+    # The two hosts disagree: on 8 Dec 2026 daily-cloudcode-pa (the host Antigravity itself reads) had Gemini
+    # weekly at 100% until 13 Dec while cloudcode-pa had it at 0% on an older clock. Whenever the first host
+    # missed a read, the second one's 0% was announced as a reset and the next read undid it (ghost resets).
+    # The first host is the truth; the second only adds windows the first does not report at all, and is never
+    # read in its place. A missed first read is a failed read, and the last reading stays (marked stale).
+    for index, host in enumerate(AGY_OAUTH_HOSTS):
+        if index and not (windows or idle):
+            break
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break

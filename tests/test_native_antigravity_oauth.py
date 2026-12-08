@@ -163,3 +163,20 @@ class AntigravityOAuthTests(unittest.TestCase):
         connection.request.assert_called_once()
         reply.read.assert_not_called()
         connection.close.assert_called_once()
+
+    def test_a_missed_first_host_read_never_takes_the_second_hosts_figures(self):
+        """8 Dec 2026 ghost resets: the hosts disagreed (100% vs 0%); a missed first read swapped them."""
+        self.store(NOW + dt.timedelta(minutes=10))
+        def weekly(fraction, days):
+            return {'buckets': [{'bucketId': 'gemini-weekly', 'window': 'weekly', 'remainingFraction': fraction,
+                                 'resetTime': (NOW + dt.timedelta(days=days)).isoformat()}]}
+        daily, prod = weekly(0.0, 4), weekly(1.0, 6.9)
+        with patch.object(native, '_now', return_value=NOW), \
+                patch.object(native, '_agy_oauth_request', side_effect=(daily, prod)):
+            both = native.observe_antigravity(self.config)
+        self.assertEqual(both['windows']['antigravity-quota-summary-gemini-weekly']['used_percent'], 100)
+        with patch.object(native, '_now', return_value=NOW), \
+                patch.object(native, '_agy_oauth_request', side_effect=(OSError('timeout'), prod)) as rpc:
+            missed = native.observe_antigravity(self.config)
+        self.assertEqual(missed.get('available'), False)
+        self.assertEqual(rpc.call_count, 1)

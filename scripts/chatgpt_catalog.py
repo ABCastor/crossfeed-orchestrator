@@ -110,6 +110,12 @@ def _expand(roster, state_dir, *, persist=False):
         models = catalog_models(request(base, key, "/models", timeout=1), current_rows)
         status = request(base, key, "/gateway/status", timeout=1)
         contact = contacts(status)
+        # Repeated failed wakes (8 Dec 2026: ChatGPT signed out in Chrome) pause the relay's wakes. Routing
+        # must not queue work there meanwhile: each queued job would wait out its claim timeout for nothing.
+        if isinstance(status.get("wake_limits"), dict) and status["wake_limits"].get("failure_pause") is True:
+            error, error_code = ("Crossfeed Chat paused its wakes after repeated failures; ChatGPT is probably "
+                                 "signed out in Chrome. Sign in at chatgpt.com, then run crossfeed-chat wake <label>.",
+                                 "wake_paused")
     except Rejected as exc:
         error, error_code = exc.message, exc.code
     known = {**previous, **models}

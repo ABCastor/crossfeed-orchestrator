@@ -266,6 +266,9 @@ def enumerate_options(roster: dict, runtime: dict, role: str, *, mode: str | Non
         if state == "EXHAUSTED":
             rejected.append(f"{label}: pool exhausted or switched off")
             continue
+        if fleet.named_only_model(roster, key) and pool not in (explicit_pools or set()):
+            rejected.append(f"{label}: runs only when named (BR-RESERVE-002)")
+            continue
         reserve = fleet.quota_reserve(roster, runtime, pool, key, state_dir=state_dir)
         if reserve:
             rejected.append(f"{label}: {reserve['why']} (BR-RESERVE-001)")

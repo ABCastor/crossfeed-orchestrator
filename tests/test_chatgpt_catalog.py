@@ -66,6 +66,16 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(roster['model_cards']['chatgpt:saved-medium']['name'], 'Latest / medium')
         self.assertEqual(roster['model_cards']['chatgpt:previous-pro']['status'], 'older')
 
+    def test_a_relay_paused_on_failed_wakes_admits_no_lane(self):
+        """8 Dec 2026: ChatGPT signed out; every queued job opened a failing browser window."""
+        self.status = dict(self.status, wake_limits={'failure_pause': True, 'attempts': 3, 'cooldown_until': 0})
+        roster = self.expand()
+        lanes = self.generated(roster)
+        self.assertTrue(lanes)
+        self.assertTrue(all(lane['admission_status'] == 'rejected' for lane in lanes.values()))
+        self.assertEqual(roster['chatgpt_catalog']['error_code'], 'wake_paused')
+        self.assertIn('signed out', roster['chatgpt_catalog']['error'])
+
     def test_current_rows_come_from_the_roster_not_a_hard_coded_latest(self):
         # ChatGPT's Chat picker replaced its "Latest" row with "GPT-6".
         self.gateway['current_rows'] = ['GPT-6']

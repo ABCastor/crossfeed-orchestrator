@@ -3259,6 +3259,14 @@ def start_verdict(roster: dict[str, Any], runtime: dict[str, Any], name: str, *,
             "message": message}
 
 
+# BR-RESERVE-002: models the owner lists here are never picked by routing; they run only when named.
+def named_only_model(roster: dict[str, Any], model: str | None) -> str | None:
+    """The roster entry that keeps this model to explicit requests, or None."""
+    names = ((roster.get("policy") or {}).get("selector") or {}).get("named_only_models") or []
+    lowered = str(model or "").lower()
+    return next((str(name) for name in names if isinstance(name, str) and name and name.lower() in lowered), None)
+
+
 # BR-RESERVE-001: below Priority, the last 2% of every allowance is kept; a pool's dearest model waits at 90%.
 QUOTA_RESERVE_PERCENT = 2.0
 # Requests one delegated helper makes. Pi helpers on 8 Dec 2026 made 10 to 55; a run is many requests, never one.
@@ -3752,6 +3760,9 @@ def choose_lane(
             # Routing must never hand back a lane acquire_lease would refuse.
             why = "switched off" if lane_evidence.get("source") == "switched-off" else "exhausted"
             rejected.append(f"{lane_id}: pool {lane_pool} {why}")
+            continue
+        if named_only_model(roster, lane["model_key"]):
+            rejected.append(f"{lane_id}: runs only when named (BR-RESERVE-002)")
             continue
         reserve = quota_reserve(roster, runtime, lane_pool, lane["model_key"])
         if reserve:
