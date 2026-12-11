@@ -304,3 +304,23 @@ final class PlanResetNoticeTests: XCTestCase {
         XCTAssertEqual(AlertEngine.withoutRepeatedResets([own], notices: [], policy: notify).count, 1)
     }
 }
+
+/// `reset_held` notices (BR-QUOTA-013): a new held reset or one about to expire is said once, offers Use, and Quiet says nothing.
+final class HeldResetNoticeTests: XCTestCase {
+    private let notice = GlanceNotice(kind: "reset_held", id: "expiring|claude|claude-weekly|2026-12-15T13:00:00Z|1",
+                                      title: "Claude weekly reset expires Tue 15 Dec", body: "1 reset unused. Use it before then or it is lost.",
+                                      pool: "claude")
+
+    func testSaidOnceWithUseOnTheProvidersTab() {
+        let first = AlertEngine.notices(AlertState(), [notice], policy: PanelPrefs.LimitPolicy(mode: .notify))
+        XCTAssertEqual(first.events.count, 1)
+        XCTAssertEqual(first.events.first?.kind, .resetHeld)
+        XCTAssertEqual(first.events.first?.offersUse, true)
+        XCTAssertEqual(first.events.first?.tab, "claude")
+        XCTAssertEqual(AlertEngine.notices(first.state, [notice], policy: PanelPrefs.LimitPolicy(mode: .notify)).events.count, 0)
+    }
+
+    func testQuietSaysNothing() {
+        XCTAssertTrue(AlertEngine.notices(AlertState(), [notice], policy: PanelPrefs.LimitPolicy(mode: .quiet)).events.isEmpty)
+    }
+}

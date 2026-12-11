@@ -121,7 +121,7 @@ CEDAR_GRANTS = {
         "grants": [
             {"id": "private-grant-id", "label": "One full limit reset (November 2026)",
              "resets_total": 1, "resets_left": 1, "starts_at": "2026-11-10T21:30:00+00:00",
-             "ends_at": "2026-12-10T22:00:00+00:00", "clears": ["seven_day", "seven_day_overage_included"],
+             "ends_at": "2027-03-01T22:00:00+00:00", "clears": ["seven_day", "seven_day_overage_included"],
              "paused": False, "usable_now": True, "use_requires_limit": False,
              "percent_used": {"seven_day": 51, "seven_day_overage_included": 16},
              "blocking": [], "arm": None, "type": "weekly", "unavailable_reason": None},
@@ -220,7 +220,7 @@ class ClaudeTests(unittest.TestCase):
         snap = native.parse_claude(json.dumps(body), "Claude Max 20x", NOW)
         self.assertEqual(snap["resets"], [
             {"label": "One full limit reset (November 2026)", "left": 1, "total": 1,
-             "clears": ["weekly", "claude-weekly-scoped-fable"], "expires_at": "2026-12-10T22:00:00Z",
+             "clears": ["weekly", "claude-weekly-scoped-fable"], "expires_at": "2027-03-01T22:00:00Z",
              "usable_now": True, "next": False, "key": "weekly", "kind": "claude_grant"},
             {"label": "New model launch: one Fable reset", "left": 1, "total": 1,
              "clears": ["claude-weekly-scoped-fable"], "expires_at": "2027-03-09T07:59:00Z",

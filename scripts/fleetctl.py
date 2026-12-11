@@ -7264,6 +7264,82 @@ def _window_title(pool: dict[str, Any], limit: dict[str, Any]) -> str:
     return f"{pool.get('name') or pool.get('pool')} {window}"
 
 
+HELD_RESET_FILE = "held-resets.json"
+HELD_RESET_NEW_S = 3600
+HELD_RESET_WARN_DAYS = 7
+
+
+# BR-QUOTA-013
+def held_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now: dt.datetime | None = None,
+                       prefs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """A held limit reset is never lost unseen: one notice when a new one appears, one when it nears expiry unused.
+
+    Every glance reads the grants each provider reports (Claude's grants, Codex's reset credits). A reset row is
+    identified by pool, handle, expiry and total, so a second grant with the same handle is still new. A new one
+    rides in the glance for an hour after it was first seen; one expiring within seven days rides until it expires
+    or is used. Ids are kept in `held-resets.json` until 14 days past expiry. Quiet records but says nothing.
+    """
+    if state_dir is None:
+        return []
+    now = now or utc_now()
+    path = state_dir / HELD_RESET_FILE
+    policy = panel_prefs.limit_policy(panel_prefs.load() if prefs is None else prefs)
+    first_run = not path.exists()  # resets already held before this version are baseline, not news
+    record = load_json(path, {}) or {}
+    seen = dict(record["seen"]) if isinstance(record.get("seen"), dict) else {}
+    notices: list[dict[str, Any]] = []
+    for pool in pools:
+        if pool.get("reading_stale") or not isinstance(pool.get("limit_resets"), list):
+            continue
+        for row in pool["limit_resets"]:
+            if not isinstance(row, dict):
+                continue
+            left = row.get("left")
+            if type(left) is not int or left <= 0:
+                continue
+            try:
+                expires = parse_iso(str(row["expires_at"])) if row.get("expires_at") else None
+            except (TypeError, ValueError):
+                expires = None
+            if expires is not None and expires <= now:
+                continue
+            ident = f"{pool.get('pool')}|{row.get('key')}|{row.get('expires_at')}|{row.get('total')}"
+            if ident not in seen:
+                seen[ident] = {"at": "baseline" if first_run or policy["mode"] == "quiet" else iso(now),
+                               "expires_at": row.get("expires_at")}  # found under quiet is not replayed later
+            clears = row.get("clears") or []
+            limit = next((w for w in pool.get("limits") or [] if clears and w.get("name") == clears[0]), None)
+            what = _window_title(pool, limit) if limit else str(pool.get("name") or pool.get("pool"))
+            count = f"{left} reset{'s' if left != 1 else ''}"
+            until = f", expires {expires.astimezone().strftime('%a %-d %b')}" if expires else ""
+            base = {"kind": "reset_held", "pool": pool.get("pool"), "key": row.get("key")}
+            try:
+                fresh = 0 <= (now - parse_iso(seen[ident]["at"])).total_seconds() <= HELD_RESET_NEW_S
+            except (KeyError, TypeError, ValueError):
+                fresh = False
+            if fresh:
+                notices.append({**base, "id": "new|" + ident, "title": f"New {what} reset",
+                                "body": f"{count} held{until}."})
+            if expires is not None and (expires - now).total_seconds() <= HELD_RESET_WARN_DAYS * 86400:
+                notices.append({**base, "id": "expiring|" + ident,
+                                "title": f"{what} reset expires {expires.astimezone().strftime('%a %-d %b')}",
+                                "body": f"{count} unused. Use it before then or it is lost."})
+    kept = {}
+    for ident, entry in seen.items():
+        try:
+            end = parse_iso(str(entry.get("expires_at"))) if entry.get("expires_at") else None
+        except (TypeError, ValueError, AttributeError):
+            end = None
+        if isinstance(entry, dict) and (end is None or (now - end).total_seconds() <= 14 * 86400):
+            kept[ident] = entry
+    if kept != record.get("seen"):
+        try:
+            atomic_json(path, {"seen": kept})
+        except OSError:
+            pass
+    return [] if policy["mode"] == "quiet" else notices
+
+
 PLAN_RESET_FILE = "plan-resets.json"
 PLAN_RESET_NOTICE_S = 3600
 PLAN_RESET_KEEP_S = 14 * 86400
@@ -7931,6 +8007,8 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
     payload["notices"] += used_up_notices(payload["pools"], state_dir, prefs=prefs)
     # BR-QUOTA-008: a window that just reset, once per id.
     payload["notices"] += plan_reset_notices(payload["pools"], state_dir, prefs=prefs)
+    # BR-QUOTA-013: a new held reset, and one about to expire unused, once each.
+    payload["notices"] += held_reset_notices(payload["pools"], state_dir, prefs=prefs)
     if chat_starts is not None:
         attach_chat_starts(payload["pools"], roster, chat_starts)
     return payload

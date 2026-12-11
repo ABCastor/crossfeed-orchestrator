@@ -63,7 +63,7 @@ public struct AlertState: Codable, Equatable {
 }
 
 public struct AlertEvent: Equatable {
-    public enum Kind: String { case low, out, reset, auto, planReset, apiSpend }
+    public enum Kind: String { case low, out, reset, auto, planReset, apiSpend, resetHeld }
     public var kind: Kind
     public var id: String
     public var title: String
@@ -200,6 +200,14 @@ public enum AlertEngine {
                 if remember(id), policy.mode != .quiet {
                     events.append(AlertEvent(kind: .apiSpend, id: id, title: title, body: notice.body ?? "",
                                              tab: notice.pool, pool: notice.pool))
+                }
+            } else if notice.kind == "reset_held", let raw = notice.id, !raw.isEmpty, let title = notice.title, !title.isEmpty {
+                // A new held reset, or one about to expire unused: said once, with Use on the provider's tab (BR-QUOTA-013).
+                let id = "held|" + raw
+                if remember(id), policy.mode != .quiet {
+                    var event = AlertEvent(kind: .resetHeld, id: id, title: title, body: notice.body ?? "", tab: notice.pool, pool: notice.pool)
+                    event.offersUse = notice.pool != nil
+                    events.append(event)
                 }
             } else if notice.kind == "plan_reset", let raw = notice.id, !raw.isEmpty, let title = notice.title, !title.isEmpty {
                 let id = "plan|" + raw

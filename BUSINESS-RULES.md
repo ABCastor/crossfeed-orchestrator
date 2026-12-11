@@ -528,3 +528,12 @@ Shared-identity cap regression: `tests/test_shared_models.py:SharedRoutingTests.
 - Why: the two hosts disagreed on 8 Dec 2026 (Gemini weekly 100% vs 0% on an older clock); each missed first read announced a reset that the next read undid.
 - implemented-by: `scripts/native_usage.py:_observe_antigravity_oauth`, `scripts/chatgpt_catalog.py:expand` (closes Crossfeed Chat lanes while the relay pauses failed wakes).
 - tested-by: `tests/test_native_antigravity_oauth.py:test_a_missed_first_host_read_never_takes_the_second_hosts_figures`, `tests/test_chatgpt_catalog.py:test_a_relay_paused_on_failed_wakes_admits_no_lane`.
+
+
+## BR-QUOTA-013 — A held limit reset is never lost unseen [OPERATOR-DIRECTED 2026-12-11]
+
+- RULE: Every glance reads the limit resets each provider reports (Claude's grants, Codex's reset credits) and remembers each one by pool, handle, expiry and total in `held-resets.json`. A reset first seen by a glance gives one `reset_held` notice ("New Claude weekly reset", how many and when it expires) that rides in the glance for an hour; one with `left` above zero that expires within 7 days gives one `reset_held` notice ("Claude weekly reset expires Tue 15 Dec", "1 reset unused. Use it before then or it is lost.") until it expires or is used. Resets already held when this version first ran are baseline, not news; a reset found under Quiet is recorded and never replayed. The Mac tray says each id once with Use on the provider's tab. Nothing is ever spent automatically except under BR-QUOTA-006 Auto.
+- Authority: Operator, 11 Dec: "Do you see/check automatically on refresh if new resets are granted?? I just want to make sure we don't lose any of them". The 7-day warning and the one-hour window are the agent's call.
+- implemented-by: `scripts/fleetctl.py:held_reset_notices`, `glance_payload` · `menubar/mac/Sources/CrossfeedCore/Alerts.swift:AlertEngine.notices`.
+- tested-by: `tests/test_held_reset_notices.py`, `menubar/mac/Tests/CrossfeedCoreTests/Round14Tests.swift:HeldResetNoticeTests`.
+- Review when: a provider's grants stop carrying an expiry, or the operator wants a different warning lead time.

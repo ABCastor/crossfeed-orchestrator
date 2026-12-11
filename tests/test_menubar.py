@@ -108,7 +108,7 @@ class GlanceTests(unittest.TestCase):
     def test_glance_carries_each_pool_s_limit_resets(self):
         state = runtime()
         rows = [{"label": "One full limit reset (November 2026)", "left": 1, "total": 1, "clears": ["weekly"],
-                 "expires_at": "2026-12-10T22:00:00Z", "usable_now": True, "kind": "claude_grant"}]
+                 "expires_at": "2027-03-01T22:00:00Z", "usable_now": True, "kind": "claude_grant"}]
         state["quota_snapshots"]["claude"]["resets"] = rows
         with patch.object(fleetctl, "utc_now", return_value=NOW):
             overview = fleetctl.fleet_overview(self.roster, state, Path(self.tmp.name), NOW)

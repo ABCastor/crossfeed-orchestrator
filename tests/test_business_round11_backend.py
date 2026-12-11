@@ -185,7 +185,7 @@ class GlanceTokens(unittest.TestCase):
     def test_a_reading_shares_the_resets_and_the_tokens_it_shows(self):
         tokens = {"today": 5, "days": [1, 2, 3, 4, 5]}
         resets = [{"label": "One full limit reset", "left": 1, "total": 1, "clears": ["weekly"],
-                   "expires_at": "2026-12-10T22:00:00Z", "usable_now": True, "next": True, "key": "weekly",
+                   "expires_at": "2027-03-01T22:00:00Z", "usable_now": True, "next": True, "key": "weekly",
                    "kind": "claude_grant"}]
         runtime = runtime_with(tokens, resets=resets)
         for row in runtime["quota_snapshots"].values():
