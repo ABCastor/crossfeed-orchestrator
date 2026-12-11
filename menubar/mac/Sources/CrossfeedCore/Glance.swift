@@ -25,6 +25,22 @@ public struct Pace: Decodable, Equatable {
     }
 }
 
+public struct LimitAttribution: Decodable, Equatable {
+    public var localPercent: Double
+    public var otherPercent: Double
+    public var localTokens: Int64?
+    public var otherTokensEst: Int64?
+    public var otherLabel: String?
+    public var basis: String?
+    public var shared: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case localPercent = "local_percent", otherPercent = "other_percent"
+        case localTokens = "local_tokens", otherTokensEst = "other_tokens_est"
+        case otherLabel = "other_label", basis, shared
+    }
+}
+
 public struct Limit: Decodable, Equatable {
     public var kind: String?
     public var name: String?
@@ -47,11 +63,12 @@ public struct Limit: Decodable, Equatable {
     public var usedCount: Int?
     public var allowance: Int?
     public var estimated: Bool?
+    public var attribution: LimitAttribution?
 
     enum CodingKeys: String, CodingKey {
         case kind, name, title, scope, minutes, usedPercent = "used_percent", resets, resetAt = "reset_at"
         case resetsInS = "resets_in_s", resetUnknown = "reset_unknown", pace, state, active, note
-        case resetsHeld = "resets_held", usedCount = "used_count", allowance, estimated
+        case resetsHeld = "resets_held", usedCount = "used_count", allowance, estimated, attribution
     }
 
     public var isActive: Bool { active != false }

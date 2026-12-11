@@ -80,6 +80,13 @@ struct LimitRowView: View {
                 }
                 .frame(minHeight: 16)
             }
+            if let split = line.splitLine {
+                HStack(spacing: 5) {
+                    Circle().fill(CF.other).frame(width: 6, height: 6)
+                    Text(split).font(CF.face(11)).monospacedDigit().foregroundStyle(CF.quiet).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .padding(.top, 2)
+            }
         }
         .contentShape(Rectangle())
         .routedIf(usagePool.map { .at("limit:" + line.id, .usage($0)) })

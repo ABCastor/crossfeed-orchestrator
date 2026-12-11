@@ -198,11 +198,19 @@ def _epoch(value: Any) -> float | None:
         return None
 
 
-def bar(used: float, at: float | None = None, cls: str = "us-track") -> str:
+def bar(used: float, at: float | None = None, cls: str = "us-track", other: float = 0.0) -> str:
     """A 0-100 bar as SVG: the page's CSP forbids style attributes, and widths must come from the data."""
     tick = f'<rect class="k" x="{min(max(at, 0), 99.4):.2f}" y="0" width="0.6" height="10"/>' if at is not None else ''
+    u = min(max(used, 0.0), 100.0)
+    o = min(max(other, 0.0), u)
+    if o >= 1.0:
+        loc = max(0.0, u - o)
+        fills = (f'<rect class="f" y="2" width="{loc:.2f}" height="6"/>'
+                 f'<rect class="o" x="{loc:.2f}" y="2" width="{o:.2f}" height="6"/>')
+    else:
+        fills = f'<rect class="f" y="2" width="{u:.2f}" height="6"/>'
     return (f'<svg class="{cls}" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">'
-            f'<rect class="t" y="2" width="100" height="6"/><rect class="f" y="2" width="{min(max(used, 0), 100):.2f}" height="6"/>'
+            f'<rect class="t" y="2" width="100" height="6"/>{fills}'
             f'{tick}</svg>')
 
 
@@ -224,10 +232,23 @@ def pace_rows(pools: list[dict[str, Any]], title: Callable[[dict[str, Any]], str
             words = pace.get("words") or ("full" if used >= 100 else "")
             reset = (limit.get("note") if limit.get("active") is False else
                      f'resets {limit["resets"]}' if limit.get("resets") else "reset unknown")
+            attr = limit.get("attribution") if isinstance(limit.get("attribution"), dict) else None
+            other = float(attr.get("other_percent") or 0.0) if attr else 0.0
+            split_note = ""
+            if attr and other >= 1.0:
+                loc_p = round(float(attr.get("local_percent") or 0.0))
+                oth_p = round(other)
+                loc_t = tokens(attr.get("local_tokens"))
+                oth_t = tokens(attr.get("other_tokens_est"))
+                exact = attr.get("basis") == "peer_reported"
+                oth_lbl = str(attr.get("other_label") or "Other / shared")
+                split_note = (f'This Mac {loc_p}%' + (f' ({loc_t})' if loc_t else '')
+                              + f' · {oth_lbl} {oth_p}%'
+                              + (f' ({"" if exact else "~"}{oth_t}{"" if exact else " est."})' if oth_t else ''))
             items.append(
                 f'<li class="{"behind" if behind else ""}"><span class="nm">{html.escape(_label(limit))}</span>'
-                f'{bar(used, elapsed)}'
-                f'<span class="num pc">{used:g}%</span><small>{html.escape(" · ".join(filter(None, [reset, words])))}</small></li>')
+                f'{bar(used, elapsed, other=other)}'
+                f'<span class="num pc">{used:g}%</span><small>{html.escape(" · ".join(filter(None, [reset, words, split_note])))}</small></li>')
         if items:
             anchor = html.escape(str(pool["pool"]), quote=True)
             # The menu's AGY tab links to #antigravity: the first antigravity-* section answers it too.

@@ -10,9 +10,10 @@ public enum TileID {
     public static func isPlugin(_ id: String) -> Bool { id.hasPrefix("plugin:") }
 }
 
-/// One stretch of a pace bar, in percent of its length. Deficit and surplus are both drawn as stripes.
+/// One stretch of a pace bar, in percent of its length. Deficit and surplus are both drawn as stripes;
+/// `other` marks usage on a shared account from other devices or family members.
 public struct BarSegment: Equatable {
-    public enum Kind: Equatable { case fill, deficit, surplus }
+    public enum Kind: Equatable { case fill, other, deficit, surplus }
     public var from: Double, to: Double
     public var kind: Kind
     public init(from: Double, to: Double, kind: Kind) { self.from = from; self.to = to; self.kind = kind }
@@ -27,12 +28,18 @@ public struct PaceBarModel: Equatable {
     /// The bar for `used` percent with a pace tick at `elapsed`. Used mode grows from the left with what is spent;
     /// Left mode shows what remains. Past the tick the stripes are terracotta (deficit); short of it they are green
     /// (surplus): from the fill's end exactly to the tick, the full height of the bar.
-    public static func make(used: Double, elapsed: Double?, show: PanelPrefs.Show, full: Bool) -> PaceBarModel {
+    public static func make(used: Double, elapsed: Double?, show: PanelPrefs.Show, full: Bool, otherUsed: Double? = nil) -> PaceBarModel {
         let u = min(100, max(0, used))
         let left = show == .left
         let v = left ? 100 - u : u
+        let other = (!left && !full) ? min(u, max(0, otherUsed ?? 0)) : 0
+        func splitFill(to end: Double) -> [BarSegment] {
+            guard other >= 1, end > 0 else { return [BarSegment(from: 0, to: end, kind: .fill)] }
+            let localEnd = max(0, min(end, u - other))
+            return [BarSegment(from: 0, to: localEnd, kind: .fill), BarSegment(from: localEnd, to: end, kind: .other)]
+        }
         if full { return PaceBarModel(segments: left ? [] : [BarSegment(from: 0, to: 100, kind: .deficit)], tick: nil) }
-        guard let elapsed else { return PaceBarModel(segments: [BarSegment(from: 0, to: v, kind: .fill)], tick: nil) }
+        guard let elapsed else { return PaceBarModel(segments: splitFill(to: v).filter { $0.to > $0.from }, tick: nil) }
         let e = min(100, max(0, elapsed))
         let t = left ? 100 - e : e
         let deficit = u > e
@@ -41,13 +48,13 @@ public struct PaceBarModel: Equatable {
             if left {
                 segments = [BarSegment(from: 0, to: v, kind: .fill), BarSegment(from: v, to: t, kind: .deficit)]
             } else {
-                segments = [BarSegment(from: 0, to: t, kind: .fill), BarSegment(from: t, to: v, kind: .deficit)]
+                segments = splitFill(to: t) + [BarSegment(from: t, to: v, kind: .deficit)]
             }
         } else {
             if left {
                 segments = [BarSegment(from: 0, to: t, kind: .fill), BarSegment(from: t, to: v, kind: .surplus)]
             } else {
-                segments = [BarSegment(from: 0, to: v, kind: .fill), BarSegment(from: v, to: t, kind: .surplus)]
+                segments = splitFill(to: v) + [BarSegment(from: v, to: t, kind: .surplus)]
             }
         }
         return PaceBarModel(segments: segments.filter { $0.to > $0.from }, tick: t)
@@ -75,18 +82,20 @@ public struct LimitLine: Equatable, Identifiable {
     public var full: Bool
     /// Limit resets held that clear this window. While one is held the window never "runs out": it says so instead.
     public var held: Int
+    /// Shared-account breakdown when another device or family member used >= 1% of the window.
+    public var splitLine: String?
 
     public init(id: String, figure: String, hot: Bool, window: String, resets: String, bar: PaceBarModel, pace: PaceWord?,
-                runsOut: String?, used: Double, full: Bool, held: Int = 0) {
+                runsOut: String?, used: Double, full: Bool, held: Int = 0, splitLine: String? = nil) {
         self.id = id; self.figure = figure; self.hot = hot; self.window = window; self.resets = resets; self.bar = bar
-        self.pace = pace; self.runsOut = runsOut; self.used = used; self.full = full; self.held = held
+        self.pace = pace; self.runsOut = runsOut; self.used = used; self.full = full; self.held = held; self.splitLine = splitLine
     }
 
     /// "🎟️ 1 held": the words that stand where "Runs out in 2d" would.
     public var heldText: String? { held > 0 ? "🎟️ \(held) held" : nil }
 
     public var accessibility: String {
-        [figure, window, resets, pace?.text, runsOut, held > 0 ? "\(held) limit reset\(held == 1 ? "" : "s") held" : nil]
+        [figure, window, resets, pace?.text, runsOut, held > 0 ? "\(held) limit reset\(held == 1 ? "" : "s") held" : nil, splitLine]
             .compactMap { $0 }.joined(separator: ", ")
     }
 }
@@ -323,9 +332,37 @@ extension Presenter {
         // A window with a held reset is not about to run out: the reset is the way on, so the words say that instead.
         if !full, limit.held == 0, limit.pace?.status == "deficit", let s = limit.pace?.runsOutInS, s > 0 { runsOut = "Runs out in " + Self.span(s) }
         let figure = full ? "Used up" : (show == .used ? "\(Int(used.rounded()))% used" : "\(Int((100 - used).rounded()))% left")
+        let attr = limit.attribution
+        let otherUsed = (attr?.otherPercent ?? 0) >= 1 ? attr?.otherPercent : nil
+        let splitLine: String? = if let attr, attr.otherPercent >= 1 {
+            Self.splitText(attr)
+        } else {
+            nil
+        }
         return LimitLine(id: id, figure: figure, hot: full || runsOut != nil || (used >= 90 && limit.held == 0), window: window, resets: resets,
-                         bar: PaceBarModel.make(used: used, elapsed: elapsed, show: show, full: full),
-                         pace: full ? nil : pace, runsOut: runsOut, used: used, full: full, held: limit.held)
+                         bar: PaceBarModel.make(used: used, elapsed: elapsed, show: show, full: full, otherUsed: otherUsed),
+                         pace: full ? nil : pace, runsOut: runsOut, used: used, full: full, held: limit.held, splitLine: splitLine)
+    }
+
+    private static func splitText(_ attr: LimitAttribution) -> String {
+        let locP = Int(attr.localPercent.rounded())
+        let othP = Int(attr.otherPercent.rounded())
+        let locT = attr.localTokens.map { " (\(Self.compactTokens($0)))" } ?? ""
+        let exact = attr.basis == "peer_reported"
+        let othT = attr.otherTokensEst.map { " (\(exact ? "" : "~")\(Self.compactTokens($0))\(exact ? "" : " est."))" } ?? ""
+        let label = (attr.otherLabel?.isEmpty == false ? attr.otherLabel! : "Other / shared")
+        return "This Mac \(locP)%\(locT) · \(label) \(othP)%\(othT)"
+    }
+
+    private static func compactTokens(_ value: Int64) -> String {
+        let v = Double(value)
+        for (size, unit) in [(1e9, "B"), (1e6, "M"), (1e3, "k")] {
+            if v >= size {
+                let s = String(format: "%.1f", v / size)
+                return (s.hasSuffix(".0") ? String(s.dropLast(2)) : s) + unit
+            }
+        }
+        return "\(value)"
     }
 
     /// Only windows the provider reports: a placeholder ("Starts with your next message") is never a row.

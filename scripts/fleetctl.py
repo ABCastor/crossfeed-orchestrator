@@ -90,6 +90,13 @@ except ImportError:
     _history_spec.loader.exec_module(usage_history)
 
 try:
+    import quota_split
+except ImportError:
+    _split_spec = importlib.util.spec_from_file_location("fleet_quota_split", Path(__file__).with_name("quota_split.py"))
+    quota_split = importlib.util.module_from_spec(_split_spec)
+    _split_spec.loader.exec_module(quota_split)
+
+try:
     import native_usage
 except ImportError:
     _native_spec = importlib.util.spec_from_file_location("fleet_native_usage", Path(__file__).with_name("native_usage.py"))
@@ -7942,6 +7949,8 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
     if pi_status in ("error", "stale"):
         payload["notices"].append({"kind": "pi_reader", "text": "Pi journal refresh failed or is stale. Pi token counts may be incomplete."})
     pools = {pool["pool"]: pool for pool in overview["pools"]}
+    now_epoch = time.time()
+    history_series = usage_history.series(state_dir, now_epoch, days=30) if state_dir else {}
     payload["reading_origin"] = ("mac" if any(pool.get("reading_origin") == "mac" for pool in pools.values())
                                  else "local")
     by_model = {model["model"]: model for model in overview.get("models", [])}
@@ -7958,8 +7967,32 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
             row["watch_plan_resets"] = True
         if pool.get("resets"):  # the reset rows beside the shipped reset clock, never over it
             row["limit_resets"] = pool["resets"]
-        if pool.get("usage_cost"):  # hourly buckets feed the sharing card only; the glance stays small
-            row["usage_cost"] = {key: value for key, value in pool["usage_cost"].items() if key != "hourly"}
+        if pool.get("usage_cost"):  # hourly buckets feed the sharing card and split attribution; glance stays small
+            raw_cost = pool["usage_cost"]
+            row["usage_cost"] = {key: value for key, value in raw_cost.items() if key != "hourly"}
+            if isinstance(raw_cost.get("hourly"), list):
+                plan = (roster.get("quota_pools", {}).get(row["pool"]) or {}).get("plan") or pool.get("plan")
+                shared = quota_split.is_shared_plan(plan)
+                other_lbl = quota_split.other_label(plan)
+                peer = quota_split.load_peer_usage(state_dir, row["pool"], now_epoch)
+                pool_hist = history_series.get(row["pool"]) or {}
+                for lim in row.get("limits") or ():
+                    if lim.get("kind") == "window" and lim.get("active") is not False and not lim.get("scope") and isinstance(lim.get("used_percent"), (int, float)):
+                        pts = (pool_hist.get(lim.get("name") or "") or {}).get("points") or []
+                        attr = quota_split.attribute(
+                            used_percent=lim["used_percent"],
+                            window_minutes=lim.get("minutes"),
+                            reset_at=lim.get("reset_at"),
+                            history_points=pts,
+                            usage_cost=raw_cost,
+                            now=now_epoch,
+                            shared=shared,
+                            label=other_lbl,
+                            peer_report=peer,
+                            window_name=lim.get("name"),
+                        )
+                        if attr:
+                            lim["attribution"] = attr
         record = pool.get("control") or {}
         # Glance needs attribution, not free-form reasons, ceilings or history.
         row["level_control"] = {key: record[key] for key in ("actor", "when") if key in record} or None

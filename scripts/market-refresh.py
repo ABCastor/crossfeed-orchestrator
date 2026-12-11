@@ -52,6 +52,7 @@ SOURCES = {
     "openrouter": "https://openrouter.ai/api/v1/models",
     "aider": "https://raw.githubusercontent.com/Aider-AI/aider/main/aider/website/_data/polyglot_leaderboard.yml",
     "swebench": "https://raw.githubusercontent.com/SWE-bench/swe-bench.github.io/master/data/leaderboards.json",
+    "aicharts": "https://aicharts.io/api/releases",
 }
 
 
@@ -123,8 +124,16 @@ def fetch_artificial_analysis(tokens: dict[str, list[str]], overlay: dict | None
         evaluations = model.get("evaluations") or {}
         pricing = model.get("pricing") or {}
         performance = model.get("performance") or {}
+        performance_v3 = model.get("performance_v3") if isinstance(model.get("performance_v3"), dict) else {}
         def metric(fields):
             return next((evaluations[field] for field in fields if evaluations.get(field) is not None), None)
+
+        tps = performance.get("median_output_tokens_per_second")
+        if tps is None:
+            tps = performance_v3.get("mean_output_tokens_per_second")
+        ttfa = performance.get("median_time_to_first_answer_token_seconds")
+        if ttfa is None:
+            ttfa = performance_v3.get("mean_time_to_first_answer_token_seconds")
 
         entry = {
             "id": model.get("id"),
@@ -136,10 +145,10 @@ def fetch_artificial_analysis(tokens: dict[str, list[str]], overlay: dict | None
             "intelligence_index": evaluations.get("artificial_analysis_intelligence_index"),
             "coding_index": metric(CODING_FIELDS),
             "price_1m_blended": pricing.get("price_1m_blended_3_to_1"),
-            "median_tokens_per_second": performance.get("median_output_tokens_per_second"),
+            "median_tokens_per_second": tps,
             "performance_v3": model.get("performance_v3"),
             "terminal_bench_4": metric(TERMINAL_FIELDS),
-            "ttfa_s": performance.get("median_time_to_first_answer_token_seconds"),
+            "ttfa_s": ttfa,
             "price_1m_input": pricing.get("price_1m_input_tokens"),
             "price_1m_output": pricing.get("price_1m_output_tokens"),
             "index_version": evaluations.get("artificial_analysis_intelligence_index_version")
@@ -295,6 +304,66 @@ def extract_aider(raw: str | None, tokens: dict[str, list[str]]) -> dict:
     return scores
 
 
+def extract_aicharts(raw: str | None, tokens: dict[str, list[str]]) -> dict:
+    """Official Terminal-Bench 4.x, Epoch AI and GameBench 2 scores from aicharts.io/api/releases (no key)."""
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(payload, dict) or not isinstance(payload.get("releases"), list):
+        return {}
+    updated_at = payload.get("updatedAt") or payload.get("snapshotDate")
+    matches: dict[str, dict] = {}
+    for rel in payload["releases"]:
+        if not isinstance(rel, dict) or not rel.get("slug"):
+            continue
+        slug_norm = norm(str(rel["slug"]))
+        hits = [key for key, keys in tokens.items() if slug_norm in keys]
+        if len(hits) != 1:
+            continue
+        key = hits[0]
+        tb = rel.get("terminalBench") if isinstance(rel.get("terminalBench"), dict) else None
+        matches[key] = {
+            "slug": rel.get("slug"),
+            "name": rel.get("name"),
+            "release_date": rel.get("releaseDate"),
+            "updated_at": updated_at,
+            "terminal_bench": {
+                "version": tb.get("version"),
+                "agent": tb.get("agent"),
+                "effort": (str(tb.get("effort")).lower() if tb.get("effort") else None),
+                "accuracy": tb.get("accuracy"),
+                "ci95": tb.get("ci95"),
+                "trials": tb.get("trials"),
+                "cost_per_task_usd": tb.get("costPerTaskUsd"),
+                "tokens_per_task": tb.get("tokensPerTask"),
+                "minutes_per_task": tb.get("minutesPerTask"),
+                "source_url": tb.get("sourceUrl"),
+            } if tb else None,
+            "epoch": [
+                {
+                    "benchmark": e.get("benchmark"),
+                    "effort": (str(e.get("effort")).lower() if e.get("effort") else None),
+                    "score": e.get("score"),
+                    "stderr": e.get("stderr"),
+                    "run_on": e.get("runOn"),
+                }
+                for e in (rel.get("epoch") or []) if isinstance(e, dict)
+            ],
+            "game_bench": [
+                {
+                    "effort": (str(g.get("effort")).lower() if g.get("effort") else None),
+                    "score": g.get("score"),
+                    "cost_per_program_usd": g.get("costPerProgramUsd"),
+                }
+                for g in (rel.get("gameBench") or []) if isinstance(g, dict)
+            ],
+        }
+    return matches
+
+
 def extract_swebench(raw: str | None, tokens: dict[str, list[str]]) -> dict:
     if not raw:
         return {}
@@ -317,6 +386,66 @@ def extract_swebench(raw: str | None, tokens: dict[str, list[str]]) -> dict:
                         }
                     )
     return scores
+
+
+def extract_aicharts(raw: str | None, tokens: dict[str, list[str]]) -> dict:
+    """Official Terminal-Bench 4.x, Epoch AI and GameBench 2 scores from aicharts.io/api/releases (no key)."""
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(payload, dict) or not isinstance(payload.get("releases"), list):
+        return {}
+    updated_at = payload.get("updatedAt") or payload.get("snapshotDate")
+    matches: dict[str, dict] = {}
+    for rel in payload["releases"]:
+        if not isinstance(rel, dict) or not rel.get("slug"):
+            continue
+        slug_norm = norm(str(rel["slug"]))
+        hits = [key for key, keys in tokens.items() if slug_norm in keys]
+        if len(hits) != 1:
+            continue
+        key = hits[0]
+        tb = rel.get("terminalBench") if isinstance(rel.get("terminalBench"), dict) else None
+        matches[key] = {
+            "slug": rel.get("slug"),
+            "name": rel.get("name"),
+            "release_date": rel.get("releaseDate"),
+            "updated_at": updated_at,
+            "terminal_bench": {
+                "version": tb.get("version"),
+                "agent": tb.get("agent"),
+                "effort": (str(tb.get("effort")).lower() if tb.get("effort") else None),
+                "accuracy": tb.get("accuracy"),
+                "ci95": tb.get("ci95"),
+                "trials": tb.get("trials"),
+                "cost_per_task_usd": tb.get("costPerTaskUsd"),
+                "tokens_per_task": tb.get("tokensPerTask"),
+                "minutes_per_task": tb.get("minutesPerTask"),
+                "source_url": tb.get("sourceUrl"),
+            } if tb else None,
+            "epoch": [
+                {
+                    "benchmark": e.get("benchmark"),
+                    "effort": (str(e.get("effort")).lower() if e.get("effort") else None),
+                    "score": e.get("score"),
+                    "stderr": e.get("stderr"),
+                    "run_on": e.get("runOn"),
+                }
+                for e in (rel.get("epoch") or []) if isinstance(e, dict)
+            ],
+            "game_bench": [
+                {
+                    "effort": (str(g.get("effort")).lower() if g.get("effort") else None),
+                    "score": g.get("score"),
+                    "cost_per_program_usd": g.get("costPerProgramUsd"),
+                }
+                for g in (rel.get("gameBench") or []) if isinstance(g, dict)
+            ],
+        }
+    return matches
 
 
 SHADOW_LANE = "opencode-go:deepseek-v4.1-flash:low"
@@ -376,8 +505,9 @@ def main() -> int:
         "openrouter": extract_openrouter(raws["openrouter"], tokens),
         "aider_polyglot": extract_aider(raws["aider"], tokens),
         "swebench": extract_swebench(raws["swebench"], tokens),
+        "aicharts": extract_aicharts(raws.get("aicharts"), tokens),
         "artificial_analysis": fetch_artificial_analysis(tokens, overlay),
-        "attribution": "Benchmark indices courtesy of Artificial Analysis (artificialanalysis.ai).",
+        "attribution": "Benchmark indices courtesy of Artificial Analysis (artificialanalysis.ai) and aicharts.io (Terminal-Bench Apache-2.0, Epoch AI & GameBench 2 CC-BY-4.0).",
         "prior_not_verdict": "Public scores rank the weights, not the opencode-go route.",
     }
     catalog["sources_ok"]["artificial_analysis"] = bool(catalog["artificial_analysis"])

@@ -235,6 +235,36 @@ class LocalCost(unittest.TestCase):
             row = native.usage_cost(config, root, NOW, refresh=False)
             self.assertEqual((row["age_s"], row["stale"], row["last_30d_usd"]), (3600, True, 42))
 
+    def test_command_antigravity_cost_provider_and_family_slice(self):
+        cfg_gem = {
+            "oracle": "command",
+            "command": ["python3", "agy-plan-gauge.py"],
+            "windows": ["antigravity-quota-summary-gemini-5h"],
+            "local_usage_cost": True,
+            "cost_family": "gemini",
+        }
+        cfg_3p = {**cfg_gem, "windows": ["antigravity-quota-summary-3p-5h"], "cost_family": "3p"}
+        self.assertEqual(native.cost_provider(cfg_gem), "antigravity")
+        self.assertEqual(native.cost_provider(cfg_3p), "antigravity")
+        self.assertIn("-high", native.AGY_COST_SUFFIXES)
+        self.assertIn("-medium", native.AGY_COST_SUFFIXES)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cache = root / "antigravity-cli-usage-cost.json"
+            native._write_owner_json(cache, {
+                "observed_at": native._iso(NOW),
+                "today_tokens": 150,
+                "last_30d_usd": 15.0,
+                "by_family": {
+                    "gemini": {"observed_at": native._iso(NOW), "today_tokens": 100, "last_30d_usd": 10.0},
+                    "3p": {"observed_at": native._iso(NOW), "today_tokens": 50, "last_30d_usd": 5.0},
+                },
+            })
+            g = native.usage_cost(cfg_gem, root, NOW, refresh=False)
+            p3 = native.usage_cost(cfg_3p, root, NOW, refresh=False)
+            self.assertEqual((g["today_tokens"], g["last_30d_usd"]), (100, 10.0))
+            self.assertEqual((p3["today_tokens"], p3["last_30d_usd"]), (50, 5.0))
+
 
 if __name__ == "__main__":
     unittest.main()

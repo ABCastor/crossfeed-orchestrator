@@ -2507,7 +2507,34 @@ def local_usage_cost(provider, roots, models, now=None):
 # `gen_metadata(idx, data)` protobuf rows with token usage; rows are deduplicated by (conversation,
 # idx) and response id, routing variants (-tiered, -low, -thinking) fall back to the base model's
 # public price. Read-only; no model is called and nothing is written back.
-AGY_COST_SUFFIXES = ("-tiered", "-low", "-thinking")
+AGY_COST_SUFFIXES = ("-tiered", "-low", "-medium", "-high", "-xhigh", "-max", "-thinking")
+
+
+def cost_provider(config: Any) -> str | None:
+    """Which local usage-cost cache feeds a pool reader, including command-backed Antigravity pools."""
+    if not isinstance(config, dict):
+        return None
+    explicit = config.get("cost_provider")
+    if isinstance(explicit, str) and explicit in COST_ORACLES.values():
+        return explicit
+    oracle = config.get("oracle")
+    if isinstance(oracle, str) and oracle in COST_ORACLES:
+        return COST_ORACLES[oracle]
+    if oracle == "command":
+        windows = " ".join(str(w) for w in (config.get("windows") or ()))
+        cmd = " ".join(str(c) for c in (config.get("command") or ()))
+        if "antigravity" in windows.lower() or "agy" in cmd.lower():
+            return "antigravity"
+    return None
+
+
+def _agy_cost_family(model: str) -> str:
+    low = str(model or "").lower()
+    if low.startswith(("gemini", "gemma")):
+        return "gemini"
+    if low.startswith(("claude", "gpt", "o1", "o3", "o4", "openai")):
+        return "3p"
+    return "gemini"
 AGY_ROW_LIMIT = 50_000
 AGY_BLOB_LIMIT = 16 * 1024 * 1024
 
@@ -2773,8 +2800,39 @@ def local_antigravity_cost(models: dict[str, Any], roots: list[Path] | None = No
             known = labels.get(turn.get("label") or "", set())
             turn["model"] = turn.get("model") or (next(iter(known)) if len(known) == 1 else None) or "unknown"
             events.append((session, turn))
-    buckets = [[0, 0.0, 0, 0], [0, 0.0, 0, 0]]  # tokens, priced estimate, requests, unpriced requests
-    by_model: dict[str, list[float]] = {}
+    def _summarize(subset):
+        buckets = [[0, 0.0, 0, 0], [0, 0.0, 0, 0]]
+        sub_by_model: dict[str, list[float]] = {}
+        sub_rows = []
+        for stamp, model, tokens, cost in subset:
+            day = stamp.date()
+            row = sub_by_model.setdefault(model, [0, 0.0, 0, 0])
+            sub_rows.append((stamp, model, tokens, cost))
+            for bucket in ((*buckets,) if day == today else (buckets[1],)):
+                bucket[0] += tokens
+                bucket[1] += cost or 0.0
+                bucket[2] += 1
+                bucket[3] += cost is None
+            row[0] += tokens
+            row[1] += cost or 0.0
+            row[2] += 1
+            row[3] += cost is None
+        out: dict[str, Any] = {"source": "antigravity-desktop-history", "observed_at": _iso(now),
+                               "estimate": "API list price", "partial": not complete}
+        for prefix, (tokens, cost, requests, unpriced) in zip(("today", "last_30d"), buckets):
+            out[f"{prefix}_tokens"] = tokens
+            out[f"{prefix}_usd"] = round(cost, 8) if requests > unpriced or not requests else None
+            out[f"{prefix}_requests"] = requests
+            out[f"{prefix}_unpriced_requests"] = unpriced
+        out["by_model"] = [{"model": name, "tokens": int(row[0]), "usd": round(row[1], 8) if row[2] > row[3] else None,
+                            "requests": int(row[2])}
+                           for name, row in sorted(sub_by_model.items(), key=lambda item: (-item[1][0], item[0]))[:8]]
+        extras = _cost_breakdown(sub_rows, now, strict=False)
+        extras["by_model"] = [{**old, **{k: new[k] for k in ("usd_7d", "usd_today")}}
+                              for old in out["by_model"] for new in extras["by_model"] if new["model"] == old["model"]]
+        out.update(extras)
+        return out
+
     rows = []
     for _session, turn in events:
         usage = turn["usage"]
@@ -2794,31 +2852,12 @@ def local_antigravity_cost(models: dict[str, Any], roots: list[Path] | None = No
         cost = None
         if rates and (not read or rates[2] is not None):
             cost = (inp * rates[0] + (out + reasoning) * rates[1] + read * (rates[2] or 0)) / 1_000_000
-        row = by_model.setdefault(model, [0, 0.0, 0, 0])
         rows.append((stamp, model, tokens, cost))
-        for bucket in ((*buckets,) if day == today else (buckets[1],)):
-            bucket[0] += tokens
-            bucket[1] += cost or 0.0
-            bucket[2] += 1
-            bucket[3] += cost is None
-        row[0] += tokens
-        row[1] += cost or 0.0
-        row[2] += 1
-        row[3] += cost is None
-    result: dict[str, Any] = {"source": "antigravity-desktop-history", "observed_at": _iso(now),
-                              "estimate": "API list price", "partial": not complete}
-    for prefix, (tokens, cost, requests, unpriced) in zip(("today", "last_30d"), buckets):
-        result[f"{prefix}_tokens"] = tokens
-        result[f"{prefix}_usd"] = round(cost, 8) if requests > unpriced or not requests else None
-        result[f"{prefix}_requests"] = requests
-        result[f"{prefix}_unpriced_requests"] = unpriced
-    result["by_model"] = [{"model": name, "tokens": int(row[0]), "usd": round(row[1], 8) if row[2] > row[3] else None,
-                           "requests": int(row[2])}
-                          for name, row in sorted(by_model.items(), key=lambda item: (-item[1][0], item[0]))[:8]]
-    extras = _cost_breakdown(rows, now, strict=False)
-    extras["by_model"] = [{**old, **{k: new[k] for k in ("usd_7d", "usd_today")}}
-                          for old in result["by_model"] for new in extras["by_model"] if new["model"] == old["model"]]
-    result.update(extras)
+    result = _summarize(rows)
+    result["by_family"] = {
+        fam: _summarize([r for r in rows if _agy_cost_family(r[1]) == fam])
+        for fam in ("gemini", "3p")
+    }
     return result
 
 
@@ -2870,10 +2909,19 @@ def _write_usage_cost(provider, cache):
         pass  # don't advance the timestamp for a failed scan
 
 
+def usage_cost_slice(saved: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    """Select one Antigravity model family slice when requested, otherwise return the whole cache."""
+    family = config.get("cost_family") if isinstance(config, dict) else None
+    if isinstance(family, str) and isinstance(saved.get("by_family"), dict):
+        sub = saved["by_family"].get(family)
+        if isinstance(sub, dict):
+            return sub
+    return {k: v for k, v in saved.items() if k != "by_family"}
+
+
 def usage_cost(config, state_dir, now, *, refresh):
     """Read immediately; one background scan per stale provider, never on the routing hot path."""
-    oracle = config.get("oracle")
-    provider = COST_ORACLES.get(oracle) if isinstance(oracle, str) else None
+    provider = cost_provider(config)
     if not provider or config.get("local_usage_cost") is not True:
         return None
     cache = state_dir / f"{provider}-cli-usage-cost.json"
@@ -2901,7 +2949,10 @@ def usage_cost(config, state_dir, now, *, refresh):
         finally:
             if fd is not None:
                 os.close(fd)
-    return {**saved, "age_s": age, "stale": age >= COST_TTL_S} if stamp else None
+    if not stamp:
+        return None
+    chosen = usage_cost_slice(saved, config)
+    return {**chosen, "age_s": age, "stale": age >= COST_TTL_S}
 
 
 OBSERVERS: dict[str, Callable[..., dict[str, Any]]] = {

@@ -820,3 +820,21 @@ test("Codex's limit-reset credits are its resets, not funded credits; a billing 
   delete codex.billing;
   assert.doesNotMatch(render(build(data), "codex"), /data-block="credits"/);
 });
+
+test("shared account attribution draws a second bar segment and legend line", () => {
+  const data = glance();
+  const codex = data.pools.find((p) => p.pool === "codex");
+  codex.limits[0].used_percent = 30;
+  codex.limits[0].attribution = {
+    local_percent: 10,
+    other_percent: 20,
+    local_tokens: 12000000,
+    other_tokens_est: 24000000,
+    other_label: "Other / family",
+    basis: "quota_deltas",
+    shared: true,
+  };
+  const html = render(build(data), "codex");
+  assert.match(html, /class="seg-other"/);
+  assert.match(html, /This Mac 10% \(12M\) · Other \/ family 20% \(~24M est\.\)/);
+});

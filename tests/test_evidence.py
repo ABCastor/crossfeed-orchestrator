@@ -90,10 +90,54 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(variants["high"]["performance_v3"]["mean_time_to_first_answer_token_seconds"], 9)
         self.assertIsNone(variants["low"]["ttfa_s"])
 
+        # From 10 Dec 2026 AA returns null for v2 performance fields; v3 means populate ttfa_s and tps.
+        v3_only = response(1, "high",
+                           performance={"median_output_tokens_per_second": None,
+                                        "median_time_to_first_answer_token_seconds": None},
+                           performance_v3={"mean_output_tokens_per_second": 105,
+                                           "mean_time_to_first_answer_token_seconds": 53.35})
+        v3_only_payload = json.loads(v3_only.getvalue().decode())
+        v3_only_payload["pagination"] = {"page": 1, "page_size": 200, "total_pages": 1, "has_more": False}
+        with mock.patch.dict(os.environ, {"AA_API_KEY": "fixture"}), \
+             mock.patch.object(market.urllib.request, "urlopen",
+                               return_value=io.BytesIO(json.dumps(v3_only_payload).encode())):
+            v3_variants = market.fetch_artificial_analysis({"synthetic-model": ["syntheticmodel"]})["synthetic-model"]["levels"]
+        self.assertEqual(v3_variants["high"]["ttfa_s"], 53.35)
+        self.assertEqual(v3_variants["high"]["median_tokens_per_second"], 105)
+
         with mock.patch.dict(os.environ, {"AA_API_KEY": "fixture"}), \
              mock.patch.object(market.urllib.request, "urlopen", side_effect=[response(1, "low"), response(1, "high")]):
             self.assertEqual(market.fetch_artificial_analysis({"synthetic-model": ["syntheticmodel"]}), {},
                              "a repeated page must not return a partial leaderboard")
+
+    def test_aicharts_extract_and_live_terminal_bench_priority(self):
+        raw = json.dumps({
+            "schemaVersion": 2,
+            "updatedAt": "2026-12-08T18:29:02Z",
+            "releases": [{
+                "slug": "synthetic-model",
+                "name": "Synthetic Model",
+                "releaseDate": "2026-11-18",
+                "terminalBench": {
+                    "version": "4.1", "agent": "Antigravity CLI", "effort": "high",
+                    "accuracy": 61.21, "ci95": 2.85, "trials": 330,
+                    "sourceUrl": "https://example.invalid/tb41.json",
+                },
+                "epoch": [{"benchmark": "gpqaDiamond", "effort": "high", "score": 96.3}],
+                "gameBench": [{"effort": "high", "score": 95.0, "costPerProgramUsd": 0.4}],
+            }],
+        })
+        extracted = market.extract_aicharts(raw, {"synthetic-model": ["syntheticmodel"]})
+        self.assertIn("synthetic-model", extracted)
+        self.assertEqual(extracted["synthetic-model"]["terminal_bench"]["accuracy"], 61.21)
+        cat = catalog({"artificial_analysis_intelligence_index": 62})
+        cat["aicharts"] = extracted
+        data = evidence.build_evidence(overlay(), cat, [], READ_ON)
+        tb_sources = [s for s in cell(data)["sources"] if s["mapping"] == "aa_terminal"]
+        self.assertEqual(len(tb_sources), 1)
+        self.assertEqual(tb_sources[0]["source"], "terminal_bench")
+        self.assertEqual(tb_sources[0]["value"], 61.21)
+        self.assertEqual(tb_sources[0]["url"], "https://example.invalid/tb41.json")
 
     def test_aa_fetch_preserves_all_variants_ids_dates_and_evaluations(self):
         metrics = {"artificial_analysis_intelligence_index": 65, "artificial_analysis_coding_index": 75,

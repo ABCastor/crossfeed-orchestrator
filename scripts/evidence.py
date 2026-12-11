@@ -357,6 +357,14 @@ def _source_rows(model, level, catalog, assumptions, read_on, overlay):
         row = variants[0]
         rows.append(("artificial_analysis", {**row, **{k: v for k, v in (row.get("evaluations") or {}).items()
                                                      if v is not None}}, row))
+    live_tb = None
+    if not snapshot:
+        ac = (catalog.get("aicharts") or {}).get(model) or {}
+        tb = ac.get("terminal_bench") if isinstance(ac, dict) else None
+        if isinstance(tb, dict) and tb.get("effort") == level and _number(tb.get("accuracy")) is not None:
+            live_tb = (_number(tb["accuracy"]), _number(tb.get("ci95")), tb.get("agent"),
+                       ac.get("updated_at") or catalog.get("fetched_at") or TB4_DATE,
+                       tb.get("source_url") or "https://aicharts.io/api/releases")
     published = (SNAPSHOT_TERMINAL_BENCH_4.get((model, str(snapshot), level)) if snapshot
                  else TERMINAL_BENCH_4.get((model, level)))
     arena = catalog.get("lmarena") or {}
@@ -396,15 +404,23 @@ def _source_rows(model, level, catalog, assumptions, read_on, overlay):
                             "index_version": raw.get("index_version")})
     # The public AA model page covers efforts the free API and official table omit.
     page_cell = None if snapshot or ambiguous else AA_CLAUDE_55.get(model, {}).get(level)
-    if (published or page_cell) and not any(s["mapping"] == "aa_terminal" for s in sources):
-        value, error, harness = published or (page_cell[0], None, "Artificial Analysis")
+    if (live_tb or published or page_cell) and not any(s["mapping"] == "aa_terminal" for s in sources):
+        if live_tb:
+            value, error, harness, tb_date, tb_url = live_tb
+        elif published:
+            value, error, harness = published
+            tb_date, tb_url = TB4_DATE, TB4_URL
+        else:
+            value, error, harness = page_cell[0], None, "Artificial Analysis"
+            tb_date, tb_url = TB4_DATE, AA_MODEL_PAGES + model
         rule = assumptions["sources"]["aa_terminal"]
-        age = max(0, (_date(read_on) - _date(TB4_DATE)).total_seconds() / 86400) if _date(read_on) else 0
-        sources.append({"source": "terminal_bench" if published else "artificial_analysis",
+        now_dt, then_dt = _date(read_on), _date(tb_date)
+        age = max(0, (now_dt - then_dt).total_seconds() / 86400) if now_dt and then_dt else 0
+        sources.append({"source": "terminal_bench" if (live_tb or published) else "artificial_analysis",
                         "mapping": "aa_terminal", "metric": "terminal_bench_4",
                         "value": value, "score_error_percent": error, "harness": harness,
-                        "url": TB4_URL if published else AA_MODEL_PAGES + model,
-                        "read_on": TB4_DATE, "prior_mean": value / 100, "served_snapshot": snapshot,
+                        "url": tb_url,
+                        "read_on": tb_date, "prior_mean": value / 100, "served_snapshot": snapshot,
                         "assumption": rule["assumption"], "families": rule["families"], "heuristic": True,
                         "weight": rule["weight"] * 2 ** (-age / assumptions["aggregation"]["freshness_half_life_days"])})
     return sources, variants, ambiguous
@@ -716,8 +732,11 @@ def build_evidence(overlay, catalog, ledger_records, read_on=None):
         if not measured.get("latency") and measured.get("completion_latency"):
             flags.append("latency_completion_measured")
         flags.extend(measured.get("evidence_flags") or [])
-        external_latency = [_first_number(v, "ttfa_s", "median_time_to_first_answer_token") for v in variants]
-        external_latency = [v for v in external_latency if v is not None]
+        external_latency = [
+            val for v in variants
+            if (val := _first_number(v, "ttfa_s", "median_time_to_first_answer_token")
+                or _first_number(v.get("performance_v3") or {}, "mean_time_to_first_answer_token_seconds")) is not None
+        ]
         flags.append("latency_measured" if latency else "latency_external" if external_latency else "latency_estimated")
         own_cost = {pool: {**{field: statistics.median(values) for field, values in data.items() if values},
                            "trials": max((len(values) for values in data.values()), default=0)}

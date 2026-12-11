@@ -61,14 +61,14 @@ def _pool_tokens(state_dir: Path, roster: dict[str, Any] | None, now: dt.datetim
     rows = {pool: {"pool": pool} for pool in (roster or {}).get("quota_pools", {})}
     for pool, config in ((roster or {}).get("quota_pools") or {}).items():
         reader = (config or {}).get("quota_refresh") if isinstance(config, dict) else None
-        oracle = (reader or {}).get("oracle") if isinstance(reader, dict) else None
-        provider = native_usage.COST_ORACLES.get(oracle) if isinstance(oracle, str) else None
-        if not provider or not isinstance(pool, str):
+        provider = native_usage.cost_provider(reader)
+        if not provider or not isinstance(pool, str) or (reader or {}).get("local_usage_cost") is not True:
             continue
         try:
-            cost = json.loads((state_dir / f"{provider}-cli-usage-cost.json").read_text(encoding="utf-8"))
+            raw_cost = json.loads((state_dir / f"{provider}-cli-usage-cost.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        cost = native_usage.usage_cost_slice(raw_cost, reader) if isinstance(raw_cost, dict) else None
         if isinstance(cost, dict) and (block := native_usage.token_history(cost, now)):
             rows[pool].update(tokens=block, usage_cost=cost)
     entries = list(rows.values())

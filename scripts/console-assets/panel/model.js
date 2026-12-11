@@ -77,6 +77,28 @@ window.buildModel = function (glance, preferences) {
     if (r.held) r.runsOutS = null;
     r.runsOut = r.runsOutS ? "Runs out in " + span(r.runsOutS) : null;
     r.hot = r.full || !!r.runsOut || (r.used >= 90 && !r.held);
+    const fmtTok = (v) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return "";
+      if (n >= 1e9) return (n / 1e9).toFixed(1).replace(/\.0$/, "") + "B";
+      if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+      if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k";
+      return String(Math.round(n));
+    };
+    const attr = l.attribution && typeof l.attribution === "object" ? l.attribution : null;
+    r.attribution = attr;
+    r.otherUsed = attr && Number(attr.other_percent) >= 1 ? Math.min(r.used, Number(attr.other_percent)) : 0;
+    if (attr && r.otherUsed >= 1) {
+      const locP = Math.round(Number(attr.local_percent) || 0);
+      const othP = Math.round(r.otherUsed);
+      const locT = attr.local_tokens != null ? fmtTok(attr.local_tokens) : "";
+      const othT = attr.other_tokens_est != null ? fmtTok(attr.other_tokens_est) : "";
+      const exact = attr.basis === "peer_reported";
+      const lbl = String(attr.other_label || "Other / shared");
+      r.splitLine = `This Mac ${locP}%${locT ? " (" + locT + ")" : ""} · ${lbl} ${othP}%${othT ? " (" + (exact ? "" : "~") + othT + (exact ? "" : " est.") + ")" : ""}`;
+    } else {
+      r.splitLine = null;
+    }
     return r;
   }
   // "2d 18h" -> seconds, so the tightest provider is still the one that runs out first.

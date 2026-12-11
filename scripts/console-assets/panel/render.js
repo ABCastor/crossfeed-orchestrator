@@ -55,14 +55,23 @@
     const u = Math.max(0, Math.min(100, r.used));
     const v = MODE === "left" ? 100 - u : u, t = r.tick == null ? null : MODE === "left" ? 100 - r.tick : r.tick;
     let segs = "";
+    const fillSplit = (end) => {
+      if (MODE !== "used" || !(r.otherUsed >= 1) || end <= 0) {
+        return `<b class="seg-fill${r.hot && r.count != null ? " seg-warning" : ""}" style="left:0;width:${end}%"></b>`;
+      }
+      const locEnd = Math.max(0, Math.min(end, u - r.otherUsed));
+      const othW = Math.max(0, end - locEnd);
+      return (locEnd > 0 ? `<b class="seg-fill" style="left:0;width:${locEnd}%"></b>` : "")
+        + (othW > 0 ? `<b class="seg-other" style="left:${locEnd}%;width:${othW}%"></b>` : "");
+    };
     if (r.full) segs = MODE === "left" ? "" : `<b class="seg-deficit" style="left:0;width:100%"></b>`;
-    else if (t == null) segs = `<b class="seg-fill${r.hot && r.count != null ? " seg-warning" : ""}" style="left:0;width:${v}%"></b>`;
+    else if (t == null) segs = fillSplit(v);
     else if (r.delta > 0) segs = MODE === "left"
       ? `<b class="seg-fill" style="left:0;width:${v}%"></b><b class="seg-deficit" style="left:${v}%;width:${t - v}%"></b>`
-      : `<b class="seg-fill" style="left:0;width:${t}%"></b><b class="seg-deficit" style="left:${t}%;width:${v - t}%"></b>`;
+      : `${fillSplit(t)}<b class="seg-deficit" style="left:${t}%;width:${v - t}%"></b>`;
     else segs = MODE === "left"
       ? `<b class="seg-fill" style="left:0;width:${t}%"></b><b class="seg-spare" style="left:${t}%;width:${v - t}%"></b>`
-      : `<b class="seg-fill" style="left:0;width:${v}%"></b><b class="seg-spare" style="left:${v}%;width:${t - v}%"></b>`;
+      : `${fillSplit(v)}<b class="seg-spare" style="left:${v}%;width:${t - v}%"></b>`;
     const tick = t == null ? "" : `<i class="tick" style="left:${t}%"></i>`;
     const label = description || `${fig(r)}${r.paceWord ? ", " + r.paceWord : ""}`;
     return `<span class="bar" style="height:${h}px" role="img" aria-label="${esc(label)}"><span class="clip">${segs}</span>${tick}</span>`;
@@ -76,8 +85,9 @@
   function limitRow(r, href) {
     const heldTag = r.held ? `<span class="pace held"><span class="em">${TICKET}</span> ${r.held} held</span>` : "";
     const l3 = (r.paceWord || r.runsOut || heldTag) && !(r.full && !heldTag) ? `<div class="line l3">${r.full ? "" : paceWord(r)}${r.runsOut ? `<span class="pace deficit">${esc(r.runsOut)}</span>` : ""}${heldTag}</div>` : "";
+    const splitNote = r.splitLine ? `<div class="split-note"><i class="split-dot" aria-hidden="true"></i><span>${esc(r.splitLine)}</span></div>` : "";
     return `<div class="lrow${href ? " hit" : ""}" ${href ? hit(href) : ""}><div class="line l1"><span class="fig num ${r.hot ? "hot" : ""}">${fig(r)}</span>${windowLabel(r)}</div>
-      ${bar(r, 6)}${l3}</div>`;
+      ${bar(r, 6)}${l3}${splitNote}</div>`;
   }
   function spark(days, w, h, what) {
     const n = days.length || 1, gap = 1.5, bw = Math.max(1, (w - gap * (n - 1)) / n), max = Math.max(...days, 1);

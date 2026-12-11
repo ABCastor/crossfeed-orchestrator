@@ -29,6 +29,8 @@ struct PaceBar: View {
                 switch segment.kind {
                 case .fill:
                     inner.fill(Path(rect), with: .color(fill))
+                case .other:
+                    inner.fill(Path(rect), with: .color(CF.other))
                 case .deficit, .surplus:
                     inner.fill(Path(rect), with: .color(segment.kind == .deficit ? CF.human : CF.spare))
                     var stripes = inner

@@ -2228,8 +2228,27 @@ def render_usage_page(overview, series, now, token, settings_content=''):
     costs = [p['usage_cost']['age_s'] for p in overview['pools'] if (p.get('usage_cost') or {}).get('age_s') is not None]
     stamp = f'Cost logs read {_ago(min(costs))}' if costs else 'No cost logs read yet'
     # Limit scopes are a source's own words; show them the way the Providers page does.
-    pools = [dict(p, limits=[dict(l, scope=None if p['pool'] in AGY_ALLOWANCES else _scope_words(l.get('scope'), p['pool']))
-                             for l in p.get('limits') or []]) for p in overview['pools']]
+    roster_pools = (overview.get('_brief_context') or {}).get('roster', {}).get('quota_pools', {})
+    pools = []
+    for p in overview['pools']:
+        raw_cost = p.get('usage_cost') if isinstance(p.get('usage_cost'), dict) else None
+        plan = (roster_pools.get(p['pool']) or {}).get('plan') or p.get('plan')
+        shared = fleetctl.quota_split.is_shared_plan(plan)
+        other_lbl = fleetctl.quota_split.other_label(plan)
+        pool_hist = (series or {}).get(p['pool']) or {}
+        lims = []
+        for l in p.get('limits') or []:
+            lim = dict(l, scope=None if p['pool'] in AGY_ALLOWANCES else _scope_words(l.get('scope'), p['pool']))
+            if raw_cost and isinstance(raw_cost.get('hourly'), list) and lim.get('kind') == 'window' and lim.get('active') is not False and not l.get('scope') and isinstance(lim.get('used_percent'), (int, float)):
+                pts = (pool_hist.get(lim.get('name') or '') or {}).get('points') or []
+                attr = fleetctl.quota_split.attribute(
+                    used_percent=lim['used_percent'], window_minutes=lim.get('minutes'),
+                    reset_at=lim.get('reset_at'), history_points=pts, usage_cost=raw_cost,
+                    now=now, shared=shared, label=other_lbl, window_name=lim.get('name'))
+                if attr:
+                    lim['attribution'] = attr
+            lims.append(lim)
+        pools.append(dict(p, limits=lims))
     body = usage_page.render_usage(dict(overview, pools=pools), series, now, _wallet_title, fleetctl.pretty_model_name,
                                    stamp, share, _usage_window_title, _usage_group_title, _usage_line_label)
     return shell('Usage', body, usage=True, dashboard=True, settings_content=settings_content)

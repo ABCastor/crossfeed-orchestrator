@@ -75,6 +75,11 @@ body.panelpage{--face:Face,"Commissioner",system-ui,sans-serif}
 .bar .clip { position: absolute; inset: 0; border-radius: 99px; background: var(--track); overflow: hidden; }
 .bar b { position: absolute; top: 0; bottom: 0; }
 .bar .seg-fill { background: var(--teal); }
+.bar .seg-other { background: light-dark(#6B65A8, #9A93D6); }
+.panel.dark .bar .seg-other { background: #9A93D6; }
+.split-note { font-size: 11px; color: var(--quiet); margin-top: 2px; display: flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+.split-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: #6B65A8; }
+.panel.dark .split-dot { background: #9A93D6; }
 .bar .seg-warning { background: var(--terra); }
 .bar .seg-deficit { background-color: var(--terra);
   background-image: repeating-linear-gradient(135deg, var(--hatch) 0 1.5px, transparent 1.5px 4px); }
