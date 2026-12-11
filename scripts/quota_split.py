@@ -1,12 +1,15 @@
 """Split a shared account's quota bar into this machine's use vs other devices / shared members.
 
 Providers report only the combined account percentage (no per-person breakdown). This module compares
-consecutive quota jumps in `usage-history.jsonl` against local hourly usage logs on this Mac:
+hour-aligned quota jumps in `usage-history.jsonl` against ALL local hourly usage logs on this Mac
+(native CLI/desktop logs merged with Pi local observations):
 
-- A quota jump during an interval with zero local tokens on this Mac belongs to "Other / shared"
+- A quota jump during a UTC hour with zero local tokens across all runners on this Mac (and without
+  small <=1% spillover from the immediately preceding active hour) belongs to "Other / shared"
   (family members, other computers, phone or web).
-- When this Mac was also active, a calibrated median USD-per-percent from prior solo intervals splits
-  any large excess jump cleanly between "This Mac" and "Other / shared".
+- An active hour on this Mac stays attributed to "This Mac" unless a large jump (>= 5%) clearly
+  exceeds calibrated local USD spend by >= 3x with exact USD recorded (preventing false blame when
+  the operator switches between cheaper and dearer models like Astra vs Sol or Opus vs Sonnet).
 - When a peer optionally drops an exact token export in `<state>/peer-usage/<pool>.json`, that exact
   token ratio supersedes the delta estimate.
 
@@ -26,7 +29,10 @@ PEER_MAX_AGE_S = 24 * 3600
 MAX_SPAN_S = 6 * 3600
 MIN_CALIBRATION_POINTS = 2
 MIN_MIXED_CALIBRATION_POINTS = 3
-MIXED_EXCESS_RATIO = 1.35
+CAL_MIN_DELTA = 1.5
+IDLE_BOUNDARY_SPILLOVER = 1.5
+MIXED_MIN_DELTA = 5.0
+MIXED_EXCESS_RATIO = 3.0
 
 
 def _epoch(value: Any) -> float | None:
@@ -79,51 +85,102 @@ def load_peer_usage(state_dir: Path | None, pool: str, now: float) -> dict[str, 
     return raw
 
 
-def _hourly_map(usage_cost: dict[str, Any] | None) -> dict[int, tuple[int, float]]:
-    out: dict[int, tuple[int, float]] = {}
+def _hourly_map(usage_cost: dict[str, Any] | None) -> dict[int, tuple[int, float, bool]]:
+    """Map UTC epoch-hour -> (tokens, usd, usd_exact)."""
+    out: dict[int, tuple[int, float, bool]] = {}
     if not isinstance(usage_cost, dict):
         return out
     for row in usage_cost.get("hourly") or ():
-        if isinstance(row, list) and len(row) == 3:
+        if isinstance(row, list) and len(row) >= 3:
             try:
                 hour, tok, usd = int(row[0]), int(row[1]), float(row[2])
             except (TypeError, ValueError):
                 continue
-            out[hour] = (max(0, tok), max(0.0, usd))
+            exact = bool(row[3]) if len(row) >= 4 else (usd > 0)
+            out[hour] = (max(0, tok), max(0.0, usd), exact)
     return out
 
 
-def _span_usage(hourly: dict[int, tuple[int, float]], t0: float, t1: float) -> tuple[int, float]:
-    h0 = int(t0 // 3600)
-    h1 = int(t1 // 3600)
-    tok = 0
-    usd = 0.0
-    for h in range(h0, h1 + 1):
-        entry = hourly.get(h)
-        if entry:
-            tok += entry[0]
-            usd += entry[1]
-    return tok, usd
+def merge_local_hourly(
+    pool: str,
+    usage_cost: dict[str, Any] | None,
+    pi_hourly: dict[int, tuple[int, float, bool]] | None,
+    *,
+    overlap_claude: bool = True,
+) -> dict[str, Any] | None:
+    """Combine native CLI/desktop hourly buckets with local Pi activity for one pool.
+
+    Claude's Pi bridge can symlink into `~/.claude/projects`, so when `overlap_claude` is True
+    we take the per-hour max instead of summing; disjoint runners (Codex CLI + Pi OpenAI) sum cleanly.
+    """
+    if not pi_hourly:
+        return usage_cost
+    native = _hourly_map(usage_cost)
+    if not native and not isinstance(usage_cost, dict):
+        base: dict[str, Any] = {}
+    else:
+        base = dict(usage_cost or {})
+    merged: list[list[Any]] = []
+    overlaps = pool == "claude" and overlap_claude
+    for hr in sorted(set(native) | set(pi_hourly)):
+        ntok, nusd, nexact = native.get(hr, (0, 0.0, False))
+        p_entry = pi_hourly.get(hr)
+        if p_entry is None:
+            merged.append([hr, ntok, round(nusd, 6), nexact])
+            continue
+        ptok, pusd, pexact = int(p_entry[0]), float(p_entry[1]), bool(p_entry[2])
+        if overlaps:
+            if ptok > ntok:
+                merged.append([hr, ptok, round(max(nusd, pusd), 6), bool(nexact and pexact)])
+            else:
+                merged.append([hr, ntok, round(nusd, 6), nexact])
+        else:
+            tok = ntok + ptok
+            usd = nusd + pusd
+            # Exact USD holds only when every active contributor in that hour had exact USD.
+            exact = ((ntok == 0 or nexact) and (ptok == 0 or pexact) and usd > 0)
+            merged.append([hr, tok, round(usd, 6), exact])
+    base["hourly"] = merged
+    return base
 
 
-def _calibrate(points: list[list[float]], hourly: dict[int, tuple[int, float]]) -> tuple[float | None, float | None, int]:
-    """Median (tokens_per_pct, usd_per_pct, sample_count) from local-active quota jumps."""
-    tok_ratios: list[float] = []
-    usd_ratios: list[float] = []
+def _hour_deltas(points: list[list[float]]) -> dict[int, float]:
+    """Aggregate positive quota deltas into UTC epoch-hour buckets matching local hourly logs."""
+    by_hour: dict[int, float] = {}
     for i in range(1, len(points)):
         t0, u0 = points[i - 1]
         t1, u1 = points[i]
         du = u1 - u0
         if du <= 0 or t1 <= t0 or (t1 - t0) > MAX_SPAN_S:
             continue
-        span_tok, span_usd = _span_usage(hourly, t0, t1)
-        if span_tok > 0:
-            tok_ratios.append(span_tok / du)
-            if span_usd > 0:
-                usd_ratios.append(span_usd / du)
+        h0, h1 = int(t0 // 3600), int(t1 // 3600)
+        if h0 == h1:
+            by_hour[h1] = by_hour.get(h1, 0.0) + du
+        else:
+            span = t1 - t0
+            for h in range(h0, h1 + 1):
+                ov = max(0.0, min(t1, (h + 1) * 3600.0) - max(t0, h * 3600.0))
+                if ov > 0:
+                    by_hour[h] = by_hour.get(h, 0.0) + du * (ov / span)
+    return by_hour
+
+
+def _calibrate(hour_deltas: dict[int, float], hourly: dict[int, tuple[int, float, bool]]) -> tuple[float | None, float | None, int]:
+    """Median (tokens_per_pct, usd_per_pct, sample_count) from whole local-active hours."""
+    tok_ratios: list[float] = []
+    usd_ratios: list[float] = []
+    for h, du in hour_deltas.items():
+        if du < CAL_MIN_DELTA:
+            continue
+        entry = hourly.get(h)
+        if not entry or entry[0] <= 0:
+            continue
+        tok_ratios.append(entry[0] / du)
+        if entry[1] > 0 and entry[2]:
+            usd_ratios.append(entry[1] / du)
     med_tok = statistics.median(tok_ratios) if len(tok_ratios) >= MIN_CALIBRATION_POINTS else None
     med_usd = statistics.median(usd_ratios) if len(usd_ratios) >= MIN_CALIBRATION_POINTS else None
-    return med_tok, med_usd, len(tok_ratios)
+    return med_tok, med_usd, len(usd_ratios)
 
 
 def attribute(
@@ -153,8 +210,7 @@ def attribute(
         win_start = now - 7 * 86400.0
 
     hourly = _hourly_map(usage_cost)
-    local_tokens = sum(tok for h, (tok, _) in hourly.items() if (h + 1) * 3600 > win_start and h * 3600 <= now)
-    local_usd = sum(usd for h, (_, usd) in hourly.items() if (h + 1) * 3600 > win_start and h * 3600 <= now)
+    local_tokens = sum(tok for h, (tok, _, _) in hourly.items() if (h + 1) * 3600 > win_start and h * 3600 <= now)
 
     # 1. Exact peer report (optional host-local export from a family member / teammate).
     if isinstance(peer_report, dict):
@@ -185,43 +241,54 @@ def attribute(
                 "shared": bool(shared or other_pct >= 1.0),
             }
 
-    # 2. Delta attribution from usage-history.jsonl + local hourly buckets.
+    # 2. Hour-aligned delta attribution from usage-history.jsonl + merged local hourly buckets.
     points = sorted(
         [[float(p[0]), float(p[1])] for p in (history_points or ()) if isinstance(p, (list, tuple)) and len(p) >= 2],
         key=lambda p: p[0],
     )
-    med_tok_per_pct, med_usd_per_pct, cal_n = _calibrate(points, hourly)
+    all_hd = _hour_deltas(points)
+    med_tok_per_pct, med_usd_per_pct, cal_n = _calibrate(all_hd, hourly)
+    win_h0 = int(win_start // 3600)
     win_points = [p for p in points if p[0] >= win_start - 300]
+    win_hd = {h: du for h, du in all_hd.items() if h >= win_h0}
+
     local_delta = 0.0
     other_delta = 0.0
 
+    # Handle usage already present before the first recorded point of this window.
     if win_points:
-        # Handle usage that happened before the first recorded point of this window.
         first_t, first_u = win_points[0]
         if first_u > 0:
-            pre_tok, _ = _span_usage(hourly, win_start, first_t)
+            first_h = int(first_t // 3600)
+            pre_tok = sum(hourly.get(h, (0, 0.0, False))[0] for h in range(win_h0, first_h + 1))
             if pre_tok == 0:
                 other_delta += first_u
             else:
                 local_delta += first_u
-        for i in range(1, len(win_points)):
-            t0, u0 = win_points[i - 1]
-            t1, u1 = win_points[i]
-            du = u1 - u0
-            if du <= 0:
-                continue  # flat or reset
-            span_tok, span_usd = _span_usage(hourly, t0, t1)
-            if span_tok == 0:
-                other_delta += du
-            elif cal_n >= MIN_MIXED_CALIBRATION_POINTS and med_usd_per_pct and med_usd_per_pct > 0 and span_usd > 0:
-                est_local = span_usd / med_usd_per_pct
-                if du > est_local * MIXED_EXCESS_RATIO:
-                    local_delta += est_local
-                    other_delta += du - est_local
-                else:
-                    local_delta += du
+
+    for h, du in sorted(win_hd.items()):
+        tok, usd, exact = hourly.get(h, (0, 0.0, False))
+        prev_tok = hourly.get(h - 1, (0, 0.0, False))[0]
+        if tok == 0 and (du >= IDLE_BOUNDARY_SPILLOVER or prev_tok == 0):
+            other_delta += du
+        elif tok == 0 and prev_tok > 0:
+            local_delta += du  # <= 1% tick right after an active hour
+        elif (
+            du >= MIXED_MIN_DELTA
+            and exact
+            and cal_n >= MIN_MIXED_CALIBRATION_POINTS
+            and med_usd_per_pct
+            and med_usd_per_pct > 0
+            and usd > 0
+        ):
+            est_local = usd / med_usd_per_pct
+            if du > est_local * MIXED_EXCESS_RATIO:
+                local_delta += est_local
+                other_delta += du - est_local
             else:
                 local_delta += du
+        else:
+            local_delta += du
 
     if used <= 0:
         local_pct, other_pct = 0.0, 0.0

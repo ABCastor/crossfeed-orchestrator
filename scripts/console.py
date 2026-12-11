@@ -2223,28 +2223,34 @@ def _usage_line_label(pool, limit):
     return limit.get('title') + (f' · {limit["scope"]}' if limit.get('scope') else '')
 
 
-def render_usage_page(overview, series, now, token, settings_content=''):
+def render_usage_page(overview, series, now, token, settings_content='', state_dir=None):
     share = sharing.build(overview.get('subscription_spend') or {'unavailable': True}, overview, now)
     costs = [p['usage_cost']['age_s'] for p in overview['pools'] if (p.get('usage_cost') or {}).get('age_s') is not None]
     stamp = f'Cost logs read {_ago(min(costs))}' if costs else 'No cost logs read yet'
     # Limit scopes are a source's own words; show them the way the Providers page does.
     roster_pools = (overview.get('_brief_context') or {}).get('roster', {}).get('quota_pools', {})
+    pi_hourly_map = fleetctl.pi_observations.hourly_by_pool(state_dir, now) if state_dir else {}
+    claude_bridge = (Path.home() / '.pi' / 'claude-bridge-home' / 'projects').resolve()
+    claude_overlap = claude_bridge in fleetctl.native_usage._local_cost_roots('claude')
     pools = []
     for p in overview['pools']:
         raw_cost = p.get('usage_cost') if isinstance(p.get('usage_cost'), dict) else None
+        merged_cost = fleetctl.quota_split.merge_local_hourly(
+            p['pool'], raw_cost, pi_hourly_map.get(p['pool']), overlap_claude=claude_overlap)
         plan = (roster_pools.get(p['pool']) or {}).get('plan') or p.get('plan')
         shared = fleetctl.quota_split.is_shared_plan(plan)
         other_lbl = fleetctl.quota_split.other_label(plan)
+        peer = fleetctl.quota_split.load_peer_usage(state_dir, p['pool'], now) if state_dir else None
         pool_hist = (series or {}).get(p['pool']) or {}
         lims = []
         for l in p.get('limits') or []:
             lim = dict(l, scope=None if p['pool'] in AGY_ALLOWANCES else _scope_words(l.get('scope'), p['pool']))
-            if raw_cost and isinstance(raw_cost.get('hourly'), list) and lim.get('kind') == 'window' and lim.get('active') is not False and not l.get('scope') and isinstance(lim.get('used_percent'), (int, float)):
+            if isinstance(merged_cost, dict) and isinstance(merged_cost.get('hourly'), list) and lim.get('kind') == 'window' and lim.get('active') is not False and not l.get('scope') and isinstance(lim.get('used_percent'), (int, float)):
                 pts = (pool_hist.get(lim.get('name') or '') or {}).get('points') or []
                 attr = fleetctl.quota_split.attribute(
                     used_percent=lim['used_percent'], window_minutes=lim.get('minutes'),
-                    reset_at=lim.get('reset_at'), history_points=pts, usage_cost=raw_cost,
-                    now=now, shared=shared, label=other_lbl, window_name=lim.get('name'))
+                    reset_at=lim.get('reset_at'), history_points=pts, usage_cost=merged_cost,
+                    now=now, shared=shared, label=other_lbl, peer_report=peer, window_name=lim.get('name'))
                 if attr:
                     lim['attribution'] = attr
             lims.append(lim)
@@ -3022,7 +3028,7 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                         overview = dict(overview, pools=pools, route_usage=fleetctl.route_activity(
                             overview['_brief_context']['roster'], console.state_dir, now))
                         page = render_usage_page(overview, fleetctl.usage_history.series(console.state_dir, now), now,
-                                                 console.form_token, panel)
+                                                 console.form_token, panel, state_dir=console.state_dir)
                     else:
                         who = urllib.parse.parse_qs(url.query).get('person', [''])[0]
                         page = render_share_page(overview, now, panel, who, url.path == '/share/print')

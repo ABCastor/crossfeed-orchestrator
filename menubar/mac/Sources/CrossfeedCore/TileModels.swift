@@ -377,6 +377,21 @@ extension Presenter {
 
     // MARK: A provider tab
 
+    static func agyFamilyRank(_ id: String) -> Int {
+        if id == "antigravity-gemini" || id.hasSuffix("-gemini") { return 0 }
+        if id == "antigravity-3p" || id.hasSuffix("-3p") { return 1 }
+        if id == "antigravity-argon" || id.hasSuffix("-argon") { return 2 }
+        return 3
+    }
+
+    static func agyFamilyTitle(_ pool: Pool) -> String {
+        if let fixed = agyTitles[pool.pool] { return fixed }
+        if pool.pool.hasSuffix("-gemini") { return "Gemini" }
+        if pool.pool.hasSuffix("-3p") { return "Claude and GPT" }
+        if pool.pool.hasSuffix("-argon") { return "Argon" }
+        return pool.name
+    }
+
     static let agyTitles = ["antigravity-gemini": "Gemini", "antigravity-3p": "Claude and GPT", "antigravity-argon": "Argon"]
 
     func planLabel(_ pools: [Pool], tab: String) -> String? {
@@ -475,22 +490,25 @@ extension Presenter {
         guard let group = groups.first(where: { $0.id == tab }) else { return nil }
         let pools = group.pools
         let agy = tab == "agy"
+        let agyAccount = agy || tab.hasPrefix("antigravity-")
         var groups: [LimitGroup] = []
-        if agy {
-            let order = ["antigravity-gemini", "antigravity-3p", "antigravity-argon"]
-            let byID = Dictionary(uniqueKeysWithValues: pools.map { ($0.pool, $0) })
-            for id in order {
-                guard let pool = byID[id] else { continue }
+        if agyAccount {
+            let ordered = pools.sorted {
+                let r0 = Self.agyFamilyRank($0.pool), r1 = Self.agyFamilyRank($1.pool)
+                return r0 != r1 ? r0 < r1 : $0.pool < $1.pool
+            }
+            let geminiPool = ordered.first { $0.pool == "antigravity-gemini" || $0.pool.hasSuffix("-gemini") }
+            for pool in ordered {
                 var lines = limitLines(pool, show: show)
                 var note: String?
-                if id == "antigravity-argon" {
+                if pool.pool == "antigravity-argon" || pool.pool.hasSuffix("-argon") {
                     // Argon reports Gemini's own 5-hour window: say so, do not draw it twice.
-                    let geminiNames = Set((byID["antigravity-gemini"]?.limits ?? []).compactMap(\.name))
+                    let geminiNames = Set((geminiPool?.limits ?? []).compactMap(\.name))
                     let own = pool.limits.filter { $0.kind == "window" && $0.isActive }
                     lines = zip(own.sorted { ($0.minutes ?? 1e9) < ($1.minutes ?? 1e9) }, lines).filter { !geminiNames.contains($0.0.name ?? "") }.map(\.1)
                     if lines.isEmpty { note = "Shares the Gemini 5-hour limit" }
                 }
-                groups.append(LimitGroup(id: id, title: Self.agyTitles[id], note: note, lines: lines))
+                groups.append(LimitGroup(id: pool.pool, title: Self.agyFamilyTitle(pool), note: note, lines: lines))
             }
         } else if tab == "other" {
             groups = []
@@ -501,8 +519,9 @@ extension Presenter {
         let allLines = groups.flatMap(\.lines)
         let head = pools.first
         let policy: PolicyModel?
-        if agy {
-            policy = glance.subscriptions.first { $0.id == "antigravity" }.flatMap { subscription in
+        if agyAccount {
+            let subID = agy ? "antigravity" : tab
+            policy = glance.subscriptions.first { $0.id == subID }.flatMap { subscription in
                 let attribution = subscription.levelControl ?? pools.compactMap(\.levelControl)
                     .compactMap { record in Self.controlDate(record.when).map { ($0, record) } }.max { $0.0 < $1.0 }?.1
                 return PolicyModel(id: subscription.id, rawLevel: subscription.level, attribution: attribution)
@@ -517,7 +536,7 @@ extension Presenter {
         let age = chat == nil ? (pools.compactMap { $0.staleAgeS }.max() ?? ageSeconds()) : (chatAge ?? ageSeconds())
         let api = chat == nil && pools.count == 1 && head.map(Self.isAPI) == true
         let read = chat != nil || pools.contains { $0.measured || $0.usedPercent != nil } || (api && head?.api != nil)
-        let title = agy ? "Antigravity" : (Self.titles[tab] ?? (pools.count > 1 ? tab : (head?.label ?? head?.name ?? tab)))
+        let title = agy ? "Antigravity" : (Self.titles[tab] ?? (agyAccount ? (head?.planName ?? head?.shortLabel ?? tab) : (pools.count > 1 ? tab : (head?.label ?? head?.name ?? tab))))
         let status = pools.compactMap { Self.statusURL($0.statusURL) }.first
         let billing = head.flatMap { api ? Self.billingURL($0) : nil }
         let usagePool = agy ? "antigravity" : head?.pool

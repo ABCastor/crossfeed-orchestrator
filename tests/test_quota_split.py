@@ -1,132 +1,216 @@
+"""Tests for shared-account quota split, Pi local merging, stale idle_windows retention, and multi-account AGY helpers."""
+from __future__ import annotations
+
 import datetime as dt
+import importlib.util
 import json
+from pathlib import Path
 import sys
 import tempfile
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
 
+import fleetctl
 import quota_split
+import subscriptions
 
 
-NOW = dt.datetime(2026, 12, 11, 15, 0, tzinfo=dt.timezone.utc).timestamp()
-RESET = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc).isoformat().replace("+00:00", "Z")
+def _load_script(name: str):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), SCRIPTS / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+    return mod
 
 
-def h(hours_ago: int) -> int:
-    return int((NOW - hours_ago * 3600) // 3600)
+NOW = 1796600000.0  # fixed epoch inside a 7-day window
+H = int(NOW // 3600)
+RESET = dt.datetime.fromtimestamp(NOW + 4 * 86400, tz=dt.timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 class QuotaSplitTests(unittest.TestCase):
     def test_idle_mac_quota_jump_attributes_100pct_to_other_and_estimates_tokens(self):
-        # Prior week had solo Mac activity so we calibrate ~10M tokens per 1%.
-        history = [
-            [NOW - 10 * 86400, 0],
-            [NOW - 10 * 86400 + 1800, 5],
-            [NOW - 9 * 86400, 5],
-            [NOW - 9 * 86400 + 1800, 10],
-            # Current weekly window (started 3h ago at 12:00 UTC): Mac ran 8%, then went idle while shared user ran +12% -> 20%.
-            [NOW - 2.5 * 3600, 0],
-            [NOW - 2 * 3600, 8],
-            [NOW - 1 * 3600, 8],
-            [NOW - 0.5 * 3600, 20],
+        # Prior hours (H-4, H-3): Mac active with 2% jumps each -> calibrates ~2M tokens/pct.
+        # Hour H-1: Mac completely idle (0 tokens), quota jumps +10%.
+        pts = [
+            [(H - 4) * 3600 + 60, 0],
+            [(H - 4) * 3600 + 1800, 2],
+            [(H - 3) * 3600 + 60, 2],
+            [(H - 3) * 3600 + 1800, 4],
+            [(H - 1) * 3600 + 60, 4],
+            [(H - 1) * 3600 + 1800, 14],
         ]
-        hourly = [
-            [h(10 * 24), 50_000_000, 15.0],
-            [h(9 * 24), 50_000_000, 15.0],
-            [h(2), 80_000_000, 24.0],
-            [h(1), 0, 0.0],
-        ]
+        usage_cost = {
+            "hourly": [
+                [H - 4, 4_000_000, 2.0, True],
+                [H - 3, 4_000_000, 2.0, True],
+            ]
+        }
         attr = quota_split.attribute(
-            used_percent=20,
+            used_percent=14,
             window_minutes=10080,
             reset_at=RESET,
-            history_points=history,
-            usage_cost={"hourly": hourly},
+            history_points=pts,
+            usage_cost=usage_cost,
             now=NOW,
             shared=True,
             label="Other / family",
         )
         self.assertIsNotNone(attr)
-        self.assertEqual(attr["local_percent"], 8.0)
-        self.assertEqual(attr["other_percent"], 12.0)
-        self.assertEqual(attr["local_tokens"], 80_000_000)
-        self.assertEqual(attr["other_tokens_est"], 120_000_000)
+        self.assertEqual(attr["local_percent"], 4.0)
+        self.assertEqual(attr["other_percent"], 10.0)
+        self.assertEqual(attr["local_tokens"], 8_000_000)
+        self.assertEqual(attr["other_tokens_est"], 20_000_000)
         self.assertEqual(attr["basis"], "quota_deltas")
         line = quota_split.summary_line(attr)
-        self.assertIn("This Mac 8% (80M)", line)
-        self.assertIn("Other / family 12% (~120M est.)", line)
+        self.assertIn("This Mac 4% (8M)", line)
+        self.assertIn("Other / family 10% (~20M est.)", line)
 
-    def test_pure_local_use_on_non_shared_pool_returns_none(self):
-        history = [[NOW - 2 * 3600, 0], [NOW - 1 * 3600, 10]]
-        hourly = [[h(2), 50_000_000, 15.0]]
+    def test_pi_local_usage_prevents_blaming_other_on_codex(self):
+        # Codex CLI only saw 0 tokens in hour H-2, while Pi ran 40M tokens locally.
+        pts = [
+            [(H - 2) * 3600 + 60, 0],
+            [(H - 2) * 3600 + 1800, 10],
+            [(H - 1) * 3600 + 60, 10],
+            [(H - 1) * 3600 + 1800, 15],
+        ]
+        native_cost = {"hourly": [[H - 1, 10_000_000, 5.0, True]]}
+        pi_hourly = {H - 2: (40_000_000, 18.0, True)}
+        merged = quota_split.merge_local_hourly("codex", native_cost, pi_hourly)
         attr = quota_split.attribute(
-            used_percent=10,
+            used_percent=15,
             window_minutes=10080,
             reset_at=RESET,
-            history_points=history,
-            usage_cost={"hourly": hourly},
+            history_points=pts,
+            usage_cost=merged,
+            now=NOW,
+            shared=True,
+            label="Peer / other",
+        )
+        self.assertEqual(attr["local_percent"], 15.0)
+        self.assertEqual(attr["other_percent"], 0.0)
+        self.assertEqual(attr["local_tokens"], 50_000_000)
+
+    def test_claude_pi_merge_takes_max_to_avoid_double_counting(self):
+        native_cost = {"hourly": [[H - 1, 12_000_000, 6.0, True]]}
+        pi_hourly = {H - 1: (10_000_000, 5.0, True), H - 2: (8_000_000, 4.0, True)}
+        merged = quota_split.merge_local_hourly("claude", native_cost, pi_hourly, overlap_claude=True)
+        by_h = {row[0]: row for row in merged["hourly"]}
+        self.assertEqual(by_h[H - 1][1], 12_000_000)  # max, not sum
+        self.assertEqual(by_h[H - 2][1], 8_000_000)
+
+    def test_multi_tick_same_hour_does_not_falsely_trigger_mixed_other(self):
+        # Four +1% ticks inside one solo active hour must aggregate into one +4% hour delta, never 4x inflated calibration.
+        pts = [
+            [(H - 3) * 3600 + 300, 0],
+            [(H - 3) * 3600 + 600, 1],
+            [(H - 3) * 3600 + 900, 2],
+            [(H - 3) * 3600 + 1200, 3],
+            [(H - 3) * 3600 + 1500, 4],
+            [(H - 2) * 3600 + 300, 4],
+            [(H - 2) * 3600 + 900, 8],
+            [(H - 1) * 3600 + 300, 8],
+            [(H - 1) * 3600 + 900, 9],
+        ]
+        usage_cost = {
+            "hourly": [
+                [H - 3, 20_000_000, 20.0, True],
+                [H - 2, 20_000_000, 20.0, True],
+                [H - 1, 3_000_000, 3.0, True],  # lower-cost solo hour (+1%)
+            ]
+        }
+        attr = quota_split.attribute(
+            used_percent=9,
+            window_minutes=10080,
+            reset_at=RESET,
+            history_points=pts,
+            usage_cost=usage_cost,
             now=NOW,
             shared=False,
         )
         self.assertIsNone(attr)
 
-    def test_peer_reported_exact_tokens_override_delta_estimate(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            state = Path(tmp)
-            peer_dir = state / "peer-usage"
-            peer_dir.mkdir()
-            (peer_dir / "antigravity-gemini.json").write_text(json.dumps({
-                "observed_at": dt.datetime.fromtimestamp(NOW - 300, dt.timezone.utc).isoformat().replace("+00:00", "Z"),
-                "label": "Family member",
-                "windows": {"antigravity-quota-summary-gemini-weekly": {"tokens": 60_000_000}},
-            }))
-            peer = quota_split.load_peer_usage(state, "antigravity-gemini", NOW)
-            attr = quota_split.attribute(
-                used_percent=20,
-                window_minutes=10080,
-                reset_at=RESET,
-                history_points=[],
-                usage_cost={"hourly": [[h(2), 40_000_000, 12.0]]},
-                now=NOW,
-                shared=True,
-                peer_report=peer,
-                window_name="antigravity-quota-summary-gemini-weekly",
-            )
-            self.assertEqual(attr["basis"], "peer_reported")
-            self.assertEqual(attr["local_percent"], 8.0)
-            self.assertEqual(attr["other_percent"], 12.0)
-            self.assertEqual(attr["other_tokens"], 60_000_000)
-            self.assertIn("Family member 12% (60M)", quota_split.summary_line(attr))
-
-    def test_mixed_interval_splits_excess_when_calibrated(self):
-        # Solo calibration: $3.00 per 1% across 3 prior jumps.
-        history = [
-            [NOW - 6 * 86400, 0], [NOW - 6 * 86400 + 1800, 4],
-            [NOW - 5 * 86400, 4], [NOW - 5 * 86400 + 1800, 8],
-            [NOW - 4 * 86400, 8], [NOW - 4 * 86400 + 1800, 12],
-            # Current window: +10% jump while Mac only spent $6 (~2% worth).
-            [NOW - 2 * 3600, 0], [NOW - 1 * 3600, 10],
-        ]
-        hourly = [
-            [h(6 * 24), 40_000_000, 12.0],
-            [h(5 * 24), 40_000_000, 12.0],
-            [h(4 * 24), 40_000_000, 12.0],
-            [h(2), 20_000_000, 6.0],
-        ]
+    def test_peer_report_overrides_delta_estimate(self):
+        usage_cost = {"hourly": [[H - 1, 30_000_000, 12.0, True]]}
+        peer = {"observed_at": dt.datetime.fromtimestamp(NOW - 60, tz=dt.timezone.utc).isoformat(), "tokens": 10_000_000, "label": "Family"}
         attr = quota_split.attribute(
-            used_percent=10,
+            used_percent=40,
             window_minutes=10080,
             reset_at=RESET,
-            history_points=history,
-            usage_cost={"hourly": hourly},
+            history_points=[],
+            usage_cost=usage_cost,
             now=NOW,
             shared=True,
+            peer_report=peer,
         )
-        self.assertEqual(attr["local_percent"], 2.0)
-        self.assertEqual(attr["other_percent"], 8.0)
+        self.assertEqual(attr["basis"], "peer_reported")
+        self.assertEqual(attr["local_percent"], 30.0)
+        self.assertEqual(attr["other_percent"], 10.0)
+        self.assertEqual(attr["other_tokens"], 10_000_000)
+        self.assertEqual(quota_split.summary_line(attr), "This Mac 30% (30M) · Family 10% (10M)")
+
+    def test_solo_plan_with_zero_other_returns_none(self):
+        pts = [[(H - 1) * 3600 + 60, 0], [(H - 1) * 3600 + 1800, 5]]
+        usage_cost = {"hourly": [[H - 1, 10_000_000, 5.0, True]]}
+        self.assertIsNone(quota_split.attribute(
+            used_percent=5, window_minutes=10080, reset_at=RESET,
+            history_points=pts, usage_cost=usage_cost, now=NOW, shared=False,
+        ))
+
+
+class IdleWindowsAndMultiAccountTests(unittest.TestCase):
+    def test_stale_antigravity_3p_keeps_idle_windows_in_overview_and_glance(self):
+        now = dt.datetime(2026, 12, 11, 15, 30, tzinfo=dt.timezone.utc)
+        stale_obs = fleetctl.iso(now - dt.timedelta(minutes=25))  # older than ttl_s=300
+        roster = {
+            "schema_version": 3, "lanes": [], "catalogue_only": [], "routing": {"roles": {}},
+            "quota_pools": {
+                "antigravity-3p": {
+                    "label": "Antigravity · Claude and GPT",
+                    "plan": {"name": "Google AI Ultra", "billing": "subscription"},
+                    "quota_refresh": {"oracle": "command", "command": ["true"], "ttl_s": 300},
+                }
+            },
+        }
+        runtime = {
+            "quota_snapshots": {
+                "antigravity-3p": {
+                    "available": True,
+                    "source": "antigravity-cli",
+                    "observed_at": stale_obs,
+                    "windows": {},
+                    "idle_windows": {
+                        "antigravity-quota-summary-3p-5h": {"used_percent": 0, "window_minutes": 300, "reset_unknown": True, "label": "Claude/GPT 5-hour"},
+                        "antigravity-quota-summary-3p-weekly": {"used_percent": 0, "window_minutes": 10080, "reset_unknown": True, "label": "Claude/GPT weekly"},
+                    },
+                }
+            }
+        }
+        with tempfile.TemporaryDirectory() as td:
+            ov = fleetctl.fleet_overview(roster, runtime, Path(td), now)
+            gl = fleetctl.glance_payload(Path(td) / "o.json", roster, ov, None, state_dir=Path(td))
+        pool = next(p for p in gl["pools"] if p["pool"] == "antigravity-3p")
+        self.assertEqual([l["title"] for l in pool["limits"]], ["5-hour", "Weekly"])
+        self.assertEqual([l["used_percent"] for l in pool["limits"]], [0, 0])
+
+    def test_secondary_antigravity_account_pools_and_subscription_grouping(self):
+        agy_acct = _load_script("agy-account")
+        entries = agy_acct.pool_entries(
+            "second.user@example.com", "second-user", "second.user",
+            "/usr/local/bin/agy", SCRIPTS / "agy-plan-gauge.py", Path("/tmp/agy-second"),
+        )
+        self.assertIn("antigravity-second-user-gemini", entries)
+        self.assertIn("antigravity-second-user-3p", entries)
+        self.assertIn("--home", entries["antigravity-second-user-gemini"]["quota_refresh"]["command"])
+        roster = {"quota_pools": entries}
+        subs = subscriptions.defaults(roster)
+        self.assertIn("antigravity-second-user", subs)
+        self.assertEqual(sorted(subs["antigravity-second-user"]["pools"]),
+                         ["antigravity-second-user-3p", "antigravity-second-user-gemini"])
+        self.assertEqual(fleetctl.tab_for_pool("antigravity-second-user-gemini"), "antigravity-second-user")
 
 
 if __name__ == "__main__":

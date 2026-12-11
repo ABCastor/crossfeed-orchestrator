@@ -130,6 +130,8 @@ public struct Pool: Decodable, Equatable {
     public var subscription: String?
     public var name: String
     public var label: String?
+    public var shortLabel: String?
+    public var planName: String?
     public var level: String?
     public var levelControl: PolicyAttribution?
     public var models: [GlanceModel]
@@ -183,7 +185,7 @@ public struct Pool: Decodable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case pool, subscription, name, label, level, state, measured, full, usedPercent = "used_percent", resets
+        case pool, subscription, name, label, shortLabel = "short_label", plan, level, state, measured, full, usedPercent = "used_percent", resets
         case resetAt = "reset_at", pace, limits, gaugeError = "gauge_error", staleAgeS = "stale_age_s"
         case levelControl = "level_control", models, archivedModels = "archived"
         case credits, statusURL = "status_url", usageCost = "usage_cost", perModel = "per_model"
@@ -199,6 +201,12 @@ public struct Pool: Decodable, Equatable {
         subscription = try? c.decodeIfPresent(String.self, forKey: .subscription)
         name = (try? c.decode(String.self, forKey: .name)) ?? pool
         label = try? c.decodeIfPresent(String.self, forKey: .label)
+        shortLabel = try? c.decodeIfPresent(String.self, forKey: .shortLabel)
+        if let planObj = try? c.decodeIfPresent([String: JSONScalar].self, forKey: .plan) {
+            planName = planObj["name"]?.text
+        } else {
+            planName = nil
+        }
         level = try? c.decodeIfPresent(String.self, forKey: .level)
         levelControl = (try? PolicyAttribution(from: decoder)) ?? (try? c.decode(PolicyAttribution.self, forKey: .levelControl))
         models = (try? c.decode([GlanceModel].self, forKey: .models)) ?? []

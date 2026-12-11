@@ -1246,7 +1246,8 @@ def _validate_snapshot(data: Any, source: str) -> dict[str, Any]:
         return res
 
     raw_windows = data.get("windows")
-    if not isinstance(raw_windows, dict) or not raw_windows:
+    raw_idle = data.get("idle_windows")
+    if not isinstance(raw_windows, dict) or not (raw_windows or (isinstance(raw_idle, dict) and raw_idle)):
         return {"available": False, "source": source, "reason": "missing or invalid rate windows"}
 
     validated_windows: dict[str, dict[str, Any]] = {}
@@ -1286,7 +1287,23 @@ def _validate_snapshot(data: Any, source: str) -> dict[str, Any]:
             entry["label"] = label
         validated_windows[str(name)] = entry
 
-    if not validated_windows:
+    # An explicit unknown reset is for display, never a timed gate or quota projection.
+    display_only: dict[str, dict[str, Any]] = {}
+    for name, row in (raw_idle.items() if isinstance(raw_idle, dict) else ()):
+        if not isinstance(row, dict) or row.get("reset_unknown") is not True:
+            continue
+        used = row.get("used_percent")
+        if type(used) not in (int, float) or not 0 <= used <= 100:
+            continue
+        entry = {"used_percent": round(used), "reset_unknown": True}
+        if type(row.get("window_minutes")) is int and row["window_minutes"] > 0:
+            entry["window_minutes"] = row["window_minutes"]
+        label = _window_label_text(row.get("label"))
+        if label:
+            entry["label"] = label
+        display_only[str(name)] = entry
+
+    if not validated_windows and not display_only:
         return {"available": False, "source": source, "reason": "no valid rate windows"}
 
     observed_raw = data.get("observed_at")
@@ -1302,6 +1319,8 @@ def _validate_snapshot(data: Any, source: str) -> dict[str, Any]:
         "precision_percentage_points": int(data.get("precision_percentage_points", 1)),
         "windows": validated_windows,
     }
+    if display_only:
+        res_out["idle_windows"] = display_only
     for k in ("provider", "command", "path", "url"):
         if k in data:
             res_out[k] = data[k]
@@ -6102,6 +6121,9 @@ def fleet_overview(
         idle = (reading.get("idle_windows") or {}) if shown else {}
         if evidence.get("confidence") in {"direct", "aging"}:
             idle = {**idle, **agy_display_windows(reading)}
+        elif not shown and not idle and stored.get("idle_windows"):
+            # BR-QUOTA-009: keep idle 0% display windows (e.g. Antigravity 3p) even when the snapshot ages past ttl_s.
+            idle = agy_display_windows(stored) or dict(stored.get("idle_windows") or {})
         entry["limits"], entry["renews_at"] = pool_limits(
             entry, shown, idle, evidence.get("spend_down") or [], now)
         last = {name: row for name, row in {
@@ -7532,7 +7554,12 @@ def plan_reset_notices(pools: list[dict[str, Any]], state_dir: Path | None, now:
 
 def tab_for_pool(pool: str) -> str:
     """The panel tab a pool belongs to (the ids panel.json names)."""
-    if pool.startswith("antigravity"):
+    if pool in {"antigravity", "antigravity-gemini", "antigravity-3p", "antigravity-argon"}:
+        return "antigravity"
+    if pool.startswith("antigravity-"):
+        for suffix in ("-gemini", "-3p", "-argon"):
+            if pool.endswith(suffix):
+                return pool[:-len(suffix)]
         return "antigravity"
     if pool.startswith("github-copilot"):
         return "copilot"
@@ -7951,6 +7978,9 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
     pools = {pool["pool"]: pool for pool in overview["pools"]}
     now_epoch = time.time()
     history_series = usage_history.series(state_dir, now_epoch, days=30) if state_dir else {}
+    pi_hourly_map = pi_observations.hourly_by_pool(state_dir, now_epoch) if state_dir else {}
+    claude_bridge = (Path.home() / ".pi" / "claude-bridge-home" / "projects").resolve()
+    claude_overlap = claude_bridge in native_usage._local_cost_roots("claude")
     payload["reading_origin"] = ("mac" if any(pool.get("reading_origin") == "mac" for pool in pools.values())
                                  else "local")
     by_model = {model["model"]: model for model in overview.get("models", [])}
@@ -7967,32 +7997,38 @@ def glance_payload(overlay: Path, roster: dict, overview: dict, lead: str | None
             row["watch_plan_resets"] = True
         if pool.get("resets"):  # the reset rows beside the shipped reset clock, never over it
             row["limit_resets"] = pool["resets"]
-        if pool.get("usage_cost"):  # hourly buckets feed the sharing card and split attribution; glance stays small
-            raw_cost = pool["usage_cost"]
+        raw_cost = pool.get("usage_cost")
+        if raw_cost:  # hourly buckets feed the sharing card and split attribution; glance stays small
             row["usage_cost"] = {key: value for key, value in raw_cost.items() if key != "hourly"}
-            if isinstance(raw_cost.get("hourly"), list):
-                plan = (roster.get("quota_pools", {}).get(row["pool"]) or {}).get("plan") or pool.get("plan")
-                shared = quota_split.is_shared_plan(plan)
-                other_lbl = quota_split.other_label(plan)
-                peer = quota_split.load_peer_usage(state_dir, row["pool"], now_epoch)
-                pool_hist = history_series.get(row["pool"]) or {}
-                for lim in row.get("limits") or ():
-                    if lim.get("kind") == "window" and lim.get("active") is not False and not lim.get("scope") and isinstance(lim.get("used_percent"), (int, float)):
-                        pts = (pool_hist.get(lim.get("name") or "") or {}).get("points") or []
-                        attr = quota_split.attribute(
-                            used_percent=lim["used_percent"],
-                            window_minutes=lim.get("minutes"),
-                            reset_at=lim.get("reset_at"),
-                            history_points=pts,
-                            usage_cost=raw_cost,
-                            now=now_epoch,
-                            shared=shared,
-                            label=other_lbl,
-                            peer_report=peer,
-                            window_name=lim.get("name"),
-                        )
-                        if attr:
-                            lim["attribution"] = attr
+        merged_cost = quota_split.merge_local_hourly(
+            row["pool"],
+            raw_cost if isinstance(raw_cost, dict) else None,
+            pi_hourly_map.get(row["pool"]),
+            overlap_claude=claude_overlap,
+        )
+        if isinstance(merged_cost, dict) and isinstance(merged_cost.get("hourly"), list):
+            plan = (roster.get("quota_pools", {}).get(row["pool"]) or {}).get("plan") or pool.get("plan")
+            shared = quota_split.is_shared_plan(plan)
+            other_lbl = quota_split.other_label(plan)
+            peer = quota_split.load_peer_usage(state_dir, row["pool"], now_epoch)
+            pool_hist = history_series.get(row["pool"]) or {}
+            for lim in row.get("limits") or ():
+                if lim.get("kind") == "window" and lim.get("active") is not False and not lim.get("scope") and isinstance(lim.get("used_percent"), (int, float)):
+                    pts = (pool_hist.get(lim.get("name") or "") or {}).get("points") or []
+                    attr = quota_split.attribute(
+                        used_percent=lim["used_percent"],
+                        window_minutes=lim.get("minutes"),
+                        reset_at=lim.get("reset_at"),
+                        history_points=pts,
+                        usage_cost=merged_cost,
+                        now=now_epoch,
+                        shared=shared,
+                        label=other_lbl,
+                        peer_report=peer,
+                        window_name=lim.get("name"),
+                    )
+                    if attr:
+                        lim["attribution"] = attr
         record = pool.get("control") or {}
         # Glance needs attribution, not free-form reasons, ceilings or history.
         row["level_control"] = {key: record[key] for key in ("actor", "when") if key in record} or None

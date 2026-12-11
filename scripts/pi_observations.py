@@ -105,8 +105,16 @@ def _events(entry, now):
         key = _digest(namespace + '-message', entry['id'], entry['timestamp'])
     else:
         return
-    details = _google_details(m, u) if provider == 'google' else (None, None, None)
+    details = _google_details(m, u) if provider == 'google' else (None, _usage_usd(u), None)
     yield (key, provider, stamp, *counts, *details)
+
+
+def _usage_usd(usage):
+    cost = usage.get('cost')
+    total = cost.get('total') if isinstance(cost, dict) else None
+    if type(total) in (int, float) and 0 < total < 1e9:
+        return float(total)
+    return None
 
 
 def _cache(state, create=False):
@@ -460,6 +468,44 @@ def attach_tokens(rows, state, now, claude_roots):
         overlaps = shared or (bool(api) and api.get('days_source', api.get('source')) != 'local-meter')
         days = [(max if overlaps else sum)((native.get(day,0), pi.get(day,0))) for day in dates]
         row['tokens'] = {'today': days[-1], 'days': days, 'observed': True}
+
+
+def hourly_by_pool(state, now=None):
+    """Per-pool local Pi tokens and reported USD grouped by UTC epoch-hour."""
+    if not state:
+        return {}
+    now_ts = int(time.time() if now is None else now)
+    since = now_ts - HISTORY_DAYS * 86400
+    try:
+        path = _cache(state)
+        if not path.is_file():
+            return {}
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=.1)) as db:
+            cols = {r[1] for r in db.execute('PRAGMA table_info(event)')}
+            usd_col = 'sum(coalesce(usd, 0.0)), sum(CASE WHEN usd IS NOT NULL AND usd > 0 THEN 1 ELSE 0 END)' if 'usd' in cols else '0.0, 0'
+            rows = db.execute(
+                f'''SELECT route, (t / 3600) AS hr,
+                    sum(coalesce(nullif(e,0), coalesce(a,0)+coalesce(b,0)+coalesce(c,0)+coalesce(d,0))),
+                    {usd_col}
+                    FROM event WHERE t > ? AND t <= ? AND route NOT IN ('jev', 'discovery')
+                    GROUP BY 1, 2''',
+                (since, now_ts),
+            ).fetchall()
+    except (OSError, ValueError, sqlite3.Error):
+        return {}
+    out = {}
+    for route, hr, tokens, usd, priced_n in rows:
+        pool = POOLS.get(route)
+        if not pool or hr is None:
+            continue
+        bucket = out.setdefault(pool, {})
+        prev_tok, prev_usd, prev_priced = bucket.get(int(hr), (0, 0.0, False))
+        bucket[int(hr)] = (
+            prev_tok + int(tokens or 0),
+            round(prev_usd + float(usd or 0.0), 6),
+            bool(prev_priced or (priced_n or 0) > 0),
+        )
+    return out
 
 
 def default_root():

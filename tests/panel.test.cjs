@@ -838,3 +838,33 @@ test("shared account attribution draws a second bar segment and legend line", ()
   assert.match(html, /class="seg-other"/);
   assert.match(html, /This Mac 10% \(12M\) · Other \/ family 20% \(~24M est\.\)/);
 });
+
+test("panel model gives a secondary Antigravity account subscription its own tab with Gemini and Claude/GPT sections", () => {
+  const data = glance();
+  data.subscriptions = [
+    ...(data.subscriptions || []),
+    { id: "antigravity-second", level: "normal" },
+  ];
+  data.pools.push(
+    {
+      pool: "antigravity-second-gemini",
+      subscription: "antigravity-second",
+      label: "Antigravity (second) · Gemini",
+      short_label: "AGY · second",
+      measured: true,
+      limits: [{ kind: "window", name: "g5", title: "5-hour", minutes: 300, used_percent: 20, resets: "today 18:00" }],
+    },
+    {
+      pool: "antigravity-second-3p",
+      subscription: "antigravity-second",
+      label: "Antigravity (second) · Claude and GPT",
+      short_label: "AGY · second",
+      measured: true,
+      limits: [{ kind: "window", name: "c5", title: "5-hour", minutes: 300, used_percent: 0, reset_unknown: true }],
+    },
+  );
+  const m = build(data).VM;
+  assert.ok(m.tabs["antigravity-second"]);
+  assert.equal(m.tabs["antigravity-second"].logo, "antigravity-color");
+  assert.deepEqual(Array.from(m.tabs["antigravity-second"].sections, (s) => s.title), ["Gemini", "Claude and GPT"]);
+});

@@ -284,6 +284,21 @@ window.buildModel = function (glance, preferences) {
     antigravity: ["antigravity-gemini", "antigravity-3p", "antigravity-argon"],
     opencode: ["opencode-go"],
   };
+  const KNOWN_GROUPED = new Set(Object.values(GROUP).flat());
+  const EXTRA_SUBS = [];
+  for (const p of G.pools) {
+    if (KNOWN_GROUPED.has(p.pool)) continue;
+    if (p.subscription && p.subscription.startsWith("antigravity-") && p.subscription !== "antigravity") {
+      if (!GROUP[p.subscription]) { GROUP[p.subscription] = []; EXTRA_SUBS.push(p.subscription); }
+      GROUP[p.subscription].push(p.pool);
+      KNOWN_GROUPED.add(p.pool);
+    }
+  }
+  for (const [k, list] of Object.entries(GROUP)) {
+    if (k.startsWith("antigravity-")) {
+      list.sort((a, b) => (a.endsWith("-gemini") ? 0 : a.endsWith("-3p") ? 1 : 2) - (b.endsWith("-gemini") ? 0 : b.endsWith("-3p") ? 1 : 2));
+    }
+  }
   // Pools billed per token or by prepaid credit are tabs of their own, named by pool key.
   const API_NAME = { "openrouter-free": "OpenRouter", "gemini-metered": "Gemini API" };
   // Crossfeed Chat drives the operator's ChatGPT subscription: a plan with run counts, not an API.
@@ -381,7 +396,12 @@ window.buildModel = function (glance, preferences) {
     claude: "claude-color", codex: "openai", copilot: "githubcopilot", antigravity: "antigravity-color",
     opencode: "opencode", "openrouter-free": "openrouter", "gemini-metered": "gemini-color", "chatgpt-work": "chat",
   };
-  const logoFor = (id, pools) => LOGO[id] || LOGO[pools[0].pool] || (window.LOGOS[String(pools[0].pool).split("-")[0]] ? String(pools[0].pool).split("-")[0] : null);
+  const logoFor = (id, pools) => LOGO[id] || LOGO[pools[0].pool] || (
+    String(id).startsWith("antigravity") ? "antigravity-color"
+    : String(id).startsWith("claude") ? "claude-color"
+    : String(id).startsWith("codex") ? "openai"
+    : (window.LOGOS[String(pools[0].pool).split("-")[0]] ? String(pools[0].pool).split("-")[0] : null)
+  );
 
   // ---- resets: the Claude grants, as the glance carries them ---------------------------------
   function buildResets(pools) {
@@ -459,6 +479,12 @@ window.buildModel = function (glance, preferences) {
   // A pool no group names still deserves a place: it goes to Other, never silently missing. A pool with an
   // `api` block and no tab of its own is added after the listed tabs, so a new API account shows up without an edit.
   const grouped = new Set([...Object.values(GROUP).flat(), ...order, ...requested]);
+  for (const sub of EXTRA_SUBS) {
+    if (!tabs[sub] && !hiddenTabs.has(sub) && !requested.includes(sub)) {
+      const tab = buildTab(sub);
+      if (tab) { tabs[sub] = tab; order.push(sub); requested.push(sub); grouped.add(sub); }
+    }
+  }
   for (const p of G.pools) {
     if (p.api && !grouped.has(p.pool) && !hiddenTabs.has(p.pool)) {
       const tab = buildTab(p.pool);

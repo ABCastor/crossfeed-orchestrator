@@ -234,6 +234,7 @@ public struct Presenter {
 
     static func groupID(_ pool: Pool) -> String {
         let id = pool.pool
+        if let sub = pool.subscription, sub.hasPrefix("antigravity-"), sub != "antigravity" { return sub }
         if pool.subscription == "antigravity" || ["antigravity-gemini", "antigravity-3p", "antigravity-argon"].contains(id) { return "agy" }
         if isAPI(pool) { return id }
         if !pool.measured { return "other" }
@@ -274,7 +275,7 @@ public struct Presenter {
             let tight = bars.max(by: { $0.used < $1.used })
             let deficit = bars.contains { $0.pace == .deficit }
             let pace: PaceKind = deficit ? .deficit : (tight?.pace ?? .unknown)
-            let title = Self.titles[group.id] ?? String(group.pools.first?.name.prefix(9) ?? Substring(group.id))
+            let title = Self.titles[group.id] ?? group.pools.first?.shortLabel ?? String(group.pools.first?.name.prefix(12) ?? Substring(group.id))
             return TabModel(
                 id: group.id, title: title, short: Self.shortTitles[group.id] ?? title,
                 logo: group.id == "other" ? nil : group.pools.first.flatMap { ProviderLogo.forPool($0.pool) },

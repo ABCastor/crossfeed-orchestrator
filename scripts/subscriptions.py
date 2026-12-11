@@ -94,9 +94,10 @@ def defaults(roster: dict) -> dict[str, dict]:
             continue
         if pool == "antigravity":  # historical combined pool, not a separate bill
             continue
-        key = "antigravity" if pool in AGY_POOLS else pool
+        explicit_sub = config.get("subscription")
+        key = explicit_sub.strip() if isinstance(explicit_sub, str) and explicit_sub.strip() else ("antigravity" if pool in AGY_POOLS else pool)
         name = plan.get("name") or config.get("label") or pool
-        if key not in plans or pool == "antigravity-gemini":
+        if key not in plans or pool == "antigravity-gemini" or pool.endswith("-gemini"):
             members = plans.get(key, {}).get("pools", [])
             share, share_source = _share_defaults(plan)
             plans[key] = {"id": key, "name": str(name), "pools": members,
