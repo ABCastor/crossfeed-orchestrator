@@ -353,6 +353,7 @@ def _window_projection(window: dict, fleet: Any) -> tuple[float | None, dict]:
 # BR-SELECT-004
 OPUS_HARD_REASONING = "claude-opus-5-5"
 ASTRA_HARD_REASONING = "gpt-6.2-astra"
+ASTRA_HARD_REASONING_MODELS = ("gpt-6.3-astra", "gpt-6.2-astra")
 # BR-SELECT-013: Crossfeed Chat costs nothing extra, so it takes a text job when its estimated success is
 # within this many points of the best eligible route's and it answers within the job's time.
 CHAT_FIT_MARGIN = 0.05
@@ -1431,7 +1432,7 @@ def select_option(roster: dict, runtime: dict, state_dir: Path, role: str, *,
         mean, sd = _number(q.get("mean")), _number(q.get("sd"))
         unknown = mean is None or not q.get("n_sources") and not row.get("own", {}).get(family, {}).get("trials")
         unknown = unknown or q.get("unknown", False) or "unknown" in (row.get("flags") or [])
-        opus = (prefer_opus and option["pool"] == "claude" and option["funding"] == "included"
+        opus = (prefer_opus and option["pool"] in {"claude", "antigravity-3p"} and option["funding"] == "included"
                 and option["model_identity"] == OPUS_HARD_REASONING)
         # BR-CASH-004: the operator's floor applies to the exact task family and effort.
         if bounded_cash:
@@ -1575,12 +1576,15 @@ def select_option(roster: dict, runtime: dict, state_dir: Path, role: str, *,
             preferred = pro
             hard_reasoning_preference = {"route": "gpt-pro", "latency": pro[0]["chat_latency"]}
     if prefer_opus and not preferred:
-        preferred = [o for o in scored if o.get("hard_reasoning_opus")]
+        opus_all = [o for o in scored if o.get("hard_reasoning_opus")]
+        opus_direct = [o for o in opus_all if o["pool"] == "claude"]
+        preferred = opus_direct or opus_all
         if preferred:
-            hard_reasoning_preference = {"route": "opus"}
+            hard_reasoning_preference = {"route": "opus", **({"pool": preferred[0]["pool"]} if preferred[0]["pool"] != "claude" else {})}
         else:
             gpt = [o for o in scored if o["pool"] == "codex"]
-            preferred = [o for o in gpt if o["model_identity"] == ASTRA_HARD_REASONING] or gpt
+            preferred = next(([o for o in gpt if o["model_identity"] == m] for m in ("gpt-6.3-astra", ASTRA_HARD_REASONING)
+                              if any(o["model_identity"] == m for o in gpt)), None) or gpt
             hard_reasoning_preference = {"route": "gpt-fallback" if preferred else "no-gpt-fallback",
                                          "reason": opus_refusal or "Opus not admitted"}
     if not preferred and chat_routes:

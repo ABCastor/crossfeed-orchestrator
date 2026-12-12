@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read an Antigravity account's displayed limits via official `agy`; never open a credential store or infer tokens."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -29,9 +30,14 @@ def main():
         return proc.stdout
 
     try:
-        if f'Signed in as {args.account} (Google OAuth).' not in run('login', '--status').splitlines():
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_status = pool.submit(run, 'login', '--status')
+            f_usage = pool.submit(run, 'usage', '--json')
+            status_out = f_status.result()
+            usage_out = f_usage.result()
+        if f'Signed in as {args.account} (Google OAuth).' not in status_out.splitlines():
             raise ValueError('different account')
-        snapshot = parse_antigravity(run('usage', '--json'))
+        snapshot = parse_antigravity(usage_out)
         if not snapshot or not snapshot.get('available'):
             raise ValueError('missing limits')
         for row in snapshot.get('idle_windows', {}).values():

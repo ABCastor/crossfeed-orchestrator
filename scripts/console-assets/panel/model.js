@@ -52,7 +52,8 @@ window.buildModel = function (glance, preferences) {
     r.resetAt = Date.parse(l.reset_at);
     r.window = scope ? `${scope} ${String(l.title || l.name).toLowerCase()}` : (l.title || l.name);
     const reset = when(l.reset_at) || l.resets;
-    r.resets = reset ? "resets " + reset : (l.reset_unknown ? "reset unknown" : "no reset clock");
+    const usedNum = Number(l.used_percent) || 0;
+    r.resets = reset ? "resets " + reset : (l.reset_unknown ? (usedNum === 0 ? "starts on first use" : "reset unknown") : "no reset clock");
     const p = l.pace;
     r.full = (Number(l.used_percent) || 0) >= 100;
     r.tick = p && p.elapsed_percent != null && !r.full ? Number(p.elapsed_percent) : null;

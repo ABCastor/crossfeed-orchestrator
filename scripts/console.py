@@ -2223,11 +2223,7 @@ def _usage_line_label(pool, limit):
     return limit.get('title') + (f' · {limit["scope"]}' if limit.get('scope') else '')
 
 
-def render_usage_page(overview, series, now, token, settings_content='', state_dir=None):
-    share = sharing.build(overview.get('subscription_spend') or {'unavailable': True}, overview, now)
-    costs = [p['usage_cost']['age_s'] for p in overview['pools'] if (p.get('usage_cost') or {}).get('age_s') is not None]
-    stamp = f'Cost logs read {_ago(min(costs))}' if costs else 'No cost logs read yet'
-    # Limit scopes are a source's own words; show them the way the Providers page does.
+def _with_split_attribution(overview, series, now, state_dir=None):
     roster_pools = (overview.get('_brief_context') or {}).get('roster', {}).get('quota_pools', {})
     pi_hourly_map = fleetctl.pi_observations.hourly_by_pool(state_dir, now) if state_dir else {}
     claude_bridge = (Path.home() / '.pi' / 'claude-bridge-home' / 'projects').resolve()
@@ -2255,13 +2251,22 @@ def render_usage_page(overview, series, now, token, settings_content='', state_d
                     lim['attribution'] = attr
             lims.append(lim)
         pools.append(dict(p, limits=lims))
-    body = usage_page.render_usage(dict(overview, pools=pools), series, now, _wallet_title, fleetctl.pretty_model_name,
+    return dict(overview, pools=pools)
+
+
+def render_usage_page(overview, series, now, token, settings_content='', state_dir=None):
+    enriched = _with_split_attribution(overview, series, now, state_dir=state_dir)
+    share = sharing.build(enriched.get('subscription_spend') or {'unavailable': True}, enriched, now)
+    costs = [p['usage_cost']['age_s'] for p in overview['pools'] if (p.get('usage_cost') or {}).get('age_s') is not None]
+    stamp = f'Cost logs read {_ago(min(costs))}' if costs else 'No cost logs read yet'
+    body = usage_page.render_usage(enriched, series, now, _wallet_title, fleetctl.pretty_model_name,
                                    stamp, share, _usage_window_title, _usage_group_title, _usage_line_label)
     return shell('Usage', body, usage=True, dashboard=True, settings_content=settings_content)
 
 
-def render_share_page(overview, now, settings_content='', person=None, printing=False):
-    model = sharing.build(overview.get('subscription_spend') or {'unavailable': True}, overview, now)
+def render_share_page(overview, now, settings_content='', person=None, printing=False, series=None, state_dir=None):
+    enriched = _with_split_attribution(overview, series or {}, now, state_dir=state_dir) if (series is not None or state_dir is not None) else overview
+    model = sharing.build(enriched.get('subscription_spend') or {'unavailable': True}, enriched, now)
     people = {p['key']: p for p in model['people']}
     if printing:
         lines = sharing.card_lines(model, person) if person in people else []
@@ -3031,7 +3036,9 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                                                  console.form_token, panel, state_dir=console.state_dir)
                     else:
                         who = urllib.parse.parse_qs(url.query).get('person', [''])[0]
-                        page = render_share_page(overview, now, panel, who, url.path == '/share/print')
+                        series = fleetctl.usage_history.series(console.state_dir, now)
+                        page = render_share_page(overview, now, panel, who, url.path == '/share/print',
+                                                 series=series, state_dir=console.state_dir)
                 else:
                     data = workbench_data(overview, console.state_dir, role, value, requested, count)
                     if fragment:

@@ -4,7 +4,7 @@ This fallback supplements the AA free feed when coding metrics are null.
 Never spread a Max result across efforts or a release across snapshots.
 """
 
-READ_ON = "2026-11-19"
+READ_ON = "2026-12-12"
 URL = "https://www.tbench.ai/"
 # (immutable model/release key, published effort): (score %, error %, harness)
 TERMINAL_BENCH_4 = {
@@ -12,6 +12,7 @@ TERMINAL_BENCH_4 = {
     ("claude-opus-5-5", "max"): (65.8, 3.1, "Claude Code"),
     ("claude-sonnet-5-5", "max"): (63.9, 3.0, "Claude Code"),
     ("claude-haiku-5-5", "max"): (40.0, 3.6, "Claude Code"),
+    ("gpt-6.3-astra", "max"): (67.3, 2.3, "Codex"),
     ("gpt-6.2-astra", "max"): (62.1, 2.3, "Codex"),
     ("gpt-6.2-sol", "max"): (61.5, 2.8, "Codex"),
     ("gpt-6-luna", "max"): (15.2, 2.7, "Codex"),

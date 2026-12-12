@@ -118,6 +118,22 @@ class Sharing(unittest.TestCase):
 
     def test_money_and_names_are_formatted_for_a_message(self):
         self.assertEqual(sharing.money("EUR", "1234.5"), "€1,234.50")
+
+    def test_usage_based_price_split_computes_exact_monthly_amounts(self):
+        lim = weekly(40)
+        lim[0]["attribution"] = {
+            "local_percent": 30.0, "other_percent": 10.0,
+            "local_tokens": 300_000_000, "other_tokens_est": 100_000_000,
+            "other_label": "Family", "basis": "quota_deltas", "shared": True,
+        }
+        model = self.build([entry("antigravity", "Google AI Ultra", "200.00", "50", other="Family", currency="EUR", pools=["antigravity-gemini"])],
+                           {"antigravity-gemini": {"limits": lim}})
+        sp = model["plans"][0]["usage_split"]
+        self.assertIsNotNone(sp)
+        self.assertEqual(sp["my_share_percent"], 75.0)
+        self.assertEqual(sp["other_share_percent"], 25.0)
+        self.assertEqual(sp["my_monthly"], "150.00")
+        self.assertEqual(sp["other_monthly"], "50.00")
         self.assertEqual(sharing.money("CHF", "5"), "CHF 5.00")
         self.assertEqual(sharing.slug("Sam B."), "sam-b")
         self.assertEqual(sharing.usd(0.0004), "$0.0004")

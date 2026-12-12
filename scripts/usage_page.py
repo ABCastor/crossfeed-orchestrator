@@ -231,7 +231,8 @@ def pace_rows(pools: list[dict[str, Any]], title: Callable[[dict[str, Any]], str
             behind = pace.get("status") == "deficit" or used >= 100
             words = pace.get("words") or ("full" if used >= 100 else "")
             reset = (limit.get("note") if limit.get("active") is False else
-                     f'resets {limit["resets"]}' if limit.get("resets") else "reset unknown")
+                     f'resets {limit["resets"]}' if limit.get("resets") else
+                     "starts on first use" if limit.get("reset_unknown") and used == 0 else "reset unknown")
             attr = limit.get("attribution") if isinstance(limit.get("attribution"), dict) else None
             other = float(attr.get("other_percent") or 0.0) if attr else 0.0
             split_note = ""
@@ -409,7 +410,7 @@ def render_usage(overview: dict[str, Any], series: dict[str, dict[str, dict[str,
     pools = [p for p in overview.get("pools", []) if p.get("pool")]
     rows = cost_rows([p for p in pools if (p.get("api") or {}).get("billing_status") != "not_verified"], title)
     people = ((share or {}).get("people") or [])
-    link = ('<a class="us-action" href="/share">Share costs</a>' if people else
+    link = ('<a class="us-action" href="/share">Split &amp; share costs</a>' if people else
             '<a class="us-action" href="/settings#subscriptions">Set prices to share costs</a>')
     cost = (f'<section class="us-cost" aria-labelledby="us-cost-h"><h2 id="us-cost-h">Cost</h2>'
             f'<p class="us-basis">{html.escape(BASIS)}</p>{cost_table(rows)}{token_table(rows)}'
@@ -452,18 +453,75 @@ CANNOT = (
 )
 
 
+def _usage_split_section(model: dict[str, Any]) -> str:
+    rows = [p for p in (model.get("plans") or []) if isinstance(p.get("usage_split"), dict)]
+    if not rows:
+        return ""
+    esc = html.escape
+    items = []
+    copy_lines = []
+    for p in rows:
+        sp = p["usage_split"]
+        cur = sp["currency"]
+        sym = {"EUR": "€", "USD": "$", "GBP": "£"}.get(cur, f"{cur} ")
+        full = f'{sym}{sp["monthly"]}'
+        oth_lbl = sp["other_label"]
+        if sp["my_monthly"] is not None:
+            my_p = sp["my_share_percent"]
+            oth_p = sp["other_share_percent"]
+            my_m = f'{sym}{sp["my_monthly"]}'
+            oth_m = f'{sym}{sp["other_monthly"]}'
+            loc_t = tokens(sp.get("local_tokens"))
+            oth_t = tokens(sp.get("other_tokens_est"))
+            exact = sp.get("exact")
+            bar_svg = bar(100.0, None, "us-track", other=oth_p)
+            detail = (f'This Mac {my_p:g}%' + (f' ({loc_t})' if loc_t else '')
+                      + f' → {my_m} · {oth_lbl} {oth_p:g}%'
+                      + (f' ({"" if exact else "~"}{oth_t}{"" if exact else " est."})' if oth_t else '')
+                      + f' → {oth_m}')
+            copy_lines.append(f'{p["name"]} ({full}/mo): {detail}')
+            items.append(
+                f'<li class="us-split-row"><span class="nm">{esc(p["name"])}<small>{esc(full)}/mo</small></span>'
+                f'{bar_svg}'
+                f'<span class="num pc">{esc(my_m)} / {esc(oth_m)}</span>'
+                f'<small>{esc(detail)}</small></li>'
+            )
+        else:
+            items.append(
+                f'<li class="us-split-row"><span class="nm">{esc(p["name"])}<small>{esc(full)}/mo</small></span>'
+                f'{bar(0.0, None, "us-track")}'
+                f'<span class="num pc">—</span>'
+                f'<small>No usage recorded yet in this window ({esc(oth_lbl)}).</small></li>'
+            )
+    copy_block = ""
+    if copy_lines:
+        copy_text = "Subscription split by actual usage:\n" + "\n".join(copy_lines)
+        copy_block = (
+            f'<div class="share-actions"><button type="button" class="wb-add" data-share-copy>Copy usage split</button>'
+            f'<span class="share-status" role="status"></span></div>'
+            f'<textarea class="share-text" readonly aria-label="Usage split summary" hidden>{esc(copy_text)}</textarea>'
+        )
+    return (
+        '<section class="us-allow share-usage-split" id="usage-split"><h2>Split by actual usage</h2>'
+        '<p class="us-basis">Proportional monthly cost based on measured quota share this window '
+        '(your Mac in primary fill vs other / family in purple).</p>'
+        f'<article class="share-card"><ul class="us-pace">{"".join(items)}</ul>{copy_block}</article></section>'
+    )
+
+
 def render_share(model: dict[str, Any], cards: list[str]) -> str:
+    split_html = _usage_split_section(model)
     if model.get("unavailable"):
         body = '<p class="us-empty">The subscriptions file is unreadable. Check its format and mode (600).</p>'
-    elif not cards:
+    elif not cards and not split_html:
         body = ('<p class="us-empty">Nothing to share yet. Enter a price and your share for a subscription in '
                 '<a href="/settings#subscriptions">Settings</a>; a person appears once someone else pays a part.</p>')
     else:
-        body = f'<div class="share-list">{"".join(cards)}</div>'
+        body = f'{split_html}<div class="share-list">{"".join(cards)}</div>'
     cannot = ''.join(f'<li>{html.escape(line)}</li>' for line in CANNOT)
     return (f'<div class="us share"><div class="wb-head us-head"><h1>Share</h1><a class="us-action" href="/usage">Usage</a></div>'
-            '<p class="us-basis">One card per person: what they owe, and what this Mac measured against the account\'s total. '
-            'Copy it as text, save it as an image, or print it.</p>'
+            '<p class="us-basis">Usage-proportional split and fixed agreed share per person: what each person owes '
+            'and what this Mac measured against the account\'s total. Copy it as text, save it as an image, or print it.</p>'
             f'{body}<section class="us-cannot"><h2>Cannot be known here</h2><ul>{cannot}</ul>'
             '<p>A second person running Crossfeed could send their own measured use for the same period; '
             'see docs/SHARING.md.</p></section></div>')

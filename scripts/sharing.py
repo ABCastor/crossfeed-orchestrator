@@ -107,6 +107,60 @@ def _use(entry: dict[str, Any], pools: dict[str, dict[str, Any]]) -> dict[str, A
     return out
 
 
+def _usage_split(entry: dict[str, Any], pools: dict[str, dict[str, Any]], monthly: Decimal, currency: str) -> dict[str, Any] | None:
+    """Split a shared plan's monthly price proportionally to actual measured quota usage (This Mac vs Other)."""
+    members = [pools[key] for key in entry.get("pools", []) if key in pools]
+    is_shared = bool(
+        entry.get("other_payer")
+        or (entry.get("operator_share_percent") not in (None, "", "100", "100.00") and float(entry.get("operator_share_percent") or 100) < 100)
+        or any(isinstance((p.get("plan") or {}).get("family"), dict) for p in members)
+        or any(isinstance(lim.get("attribution"), dict) and lim["attribution"].get("other_label") not in (None, "", "Other / shared")
+               for p in members for lim in (p.get("limits") or ()))
+    )
+    if not is_shared:
+        return None
+    attrs = []
+    for pool in members:
+        for limit in pool.get("limits") or ():
+            if limit.get("kind") == "window" and limit.get("minutes") == WEEK_MINUTES and not limit.get("scope"):
+                attr = limit.get("attribution")
+                if isinstance(attr, dict) and attr.get("shared"):
+                    attrs.append(attr)
+    if not attrs:
+        return None
+    loc_pct = sum(float(a.get("local_percent") or 0.0) for a in attrs)
+    oth_pct = sum(float(a.get("other_percent") or 0.0) for a in attrs)
+    loc_tok = sum(int(a.get("local_tokens") or 0) for a in attrs)
+    oth_toks = [int(a["other_tokens_est"]) for a in attrs if isinstance(a.get("other_tokens_est"), (int, float))]
+    other_label = next((str(a["other_label"]) for a in attrs if a.get("other_label")), entry.get("other_payer") or "Other / shared")
+    exact = all(a.get("basis") == "peer_reported" for a in attrs)
+    total_pct = loc_pct + oth_pct
+    if total_pct > 0:
+        my_share = Decimal(str(loc_pct / total_pct))
+        other_share = Decimal(1) - my_share
+        my_amt = (monthly * my_share).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        other_amt = (monthly - my_amt).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        my_pct = round(100.0 * loc_pct / total_pct, 1)
+        other_pct = round(max(0.0, 100.0 - my_pct), 1)
+    else:
+        my_amt = other_amt = None
+        my_pct = other_pct = None
+    return {
+        "currency": currency,
+        "monthly": str(monthly),
+        "other_label": other_label,
+        "local_percent": round(loc_pct, 1),
+        "other_percent": round(oth_pct, 1),
+        "my_share_percent": my_pct,
+        "other_share_percent": other_pct,
+        "my_monthly": str(my_amt) if my_amt is not None else None,
+        "other_monthly": str(other_amt) if other_amt is not None else None,
+        "local_tokens": loc_tok,
+        "other_tokens_est": sum(oth_toks) if oth_toks else None,
+        "exact": exact,
+    }
+
+
 def build(ledger: dict[str, Any], overview: dict[str, Any], now: float | None = None) -> dict[str, Any]:
     """{plans, people, unavailable}. Unpriced plans are left out; an unsplit plan belongs to the operator alone."""
     import time
@@ -125,6 +179,7 @@ def build(ledger: dict[str, Any], overview: dict[str, Any], now: float | None = 
         plan = {"id": entry["id"], "name": entry.get("name") or entry["id"], "currency": entry["currency"],
                 "monthly": str(monthly), "operator_percent": None if mine is None else str(mine),
                 "other_name": entry.get("other_payer") or "Other payer", "use": _use(entry, pools),
+                "usage_split": _usage_split(entry, pools, monthly, entry["currency"]),
                 "split_assumed": entry.get("share_source") == "default"}
         plans.append(plan)
         shares = [(OPERATOR, "Me", mine)]

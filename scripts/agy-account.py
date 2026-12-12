@@ -80,6 +80,7 @@ def pool_entries(email: str, slug: str, label: str, binary: str, gauge_script: P
                     "antigravity-quota-summary-gemini-weekly",
                 ],
                 "ttl_s": 300,
+                "timeout_s": 15,
             },
         },
         f"antigravity-{slug}-3p": {
@@ -97,6 +98,7 @@ def pool_entries(email: str, slug: str, label: str, binary: str, gauge_script: P
                     "antigravity-quota-summary-3p-weekly",
                 ],
                 "ttl_s": 300,
+                "timeout_s": 15,
             },
         },
     }

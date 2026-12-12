@@ -1348,12 +1348,16 @@ def oracle_command(config: dict[str, Any], timeout: int = REFRESH_TIMEOUT_S) -> 
     cmd = config.get("command")
     if not isinstance(cmd, list) or not cmd:
         return {"available": False, "source": "command", "reason": "missing or invalid command in config"}
+    cfg_timeout = config.get("timeout_s")
+    if isinstance(cfg_timeout, (int, float)) and not isinstance(cfg_timeout, bool) and cfg_timeout > 0:
+        timeout = max(timeout, int(cfg_timeout))
     try:
         proc = subprocess.run(
             [str(arg) for arg in cmd],
             capture_output=True,
             text=True,
             timeout=timeout,
+            stdin=subprocess.DEVNULL,
         )
     except FileNotFoundError:
         return {"available": False, "source": "command", "reason": f"command not found: {cmd[0]}"}
