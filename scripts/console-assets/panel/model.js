@@ -339,7 +339,7 @@ window.buildModel = function (glance, preferences) {
     if (!pools.length) return null;
     const lead = pools[0];
     const SHORT = { claude: "Claude", codex: "Codex", copilot: "Copilot", antigravity: "AGY", opencode: "OpenCode", ...API_NAME, ...PLAN_NAME };
-    const title = API_TAB[id] || SHORT[id] || lead.short_label || String(lead.label || lead.pool).replace(/\s*\(.*?\)\s*/g, "");
+    const title = API_TAB[id] || SHORT[id] || lead.short_label || (id.startsWith("antigravity-") ? lead.name : null) || String(lead.label || lead.pool).replace(/\s*\(.*?\)\s*/g, "");
     const sections = pools.map(p => ({
       pool: p.pool, title: pools.length > 1 ? String(p.label || p.pool).split("·").pop().trim() : "",
       rows: limitsOf(p)
