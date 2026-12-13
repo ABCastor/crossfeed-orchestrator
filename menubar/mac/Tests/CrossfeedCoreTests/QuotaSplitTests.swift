@@ -101,4 +101,33 @@ final class QuotaSplitTests: XCTestCase {
         XCTAssertEqual(page?.title, "Antigravity (second)")
         XCTAssertEqual(page?.groups.map { $0.title ?? "" }, ["Gemini", "Claude and GPT"])
     }
+
+    func testOverviewBuildsChronologicalSubscriptionRenewalsTimeline() throws {
+        let json = """
+        {
+          "schema": 1,
+          "pools": [],
+          "subscription_spend": {
+            "plans": [
+              {"id": "codex", "name": "ChatGPT Pro", "amount": "200.00", "currency": "USD", "operator_usd": "100.00", "renews_on": "2027-01-04", "renews_in_days": 22},
+              {"id": "opencode-go", "name": "OpenCode Go", "amount": "10.00", "currency": "USD", "operator_usd": "10.00", "renews_on": "2026-12-17", "renews_in_days": 4}
+            ],
+            "monthly": [],
+            "unpriced": 0,
+            "unsplit": 0,
+            "unavailable": false
+          }
+        }
+        """
+        let glance = try Glance.decode(Data(json.utf8))
+        let now = Date(timeIntervalSince1970: 1_797_156_000)
+        let presenter = Presenter(glance: glance, loadedAt: now, now: now)
+        let overview = presenter.overviewPage(order: [], show: .used)
+        XCTAssertEqual(overview.renewals.map(\.id), ["opencode-go", "codex"])
+        XCTAssertEqual(overview.renewals[0].soon, true)
+        XCTAssertEqual(overview.renewals[0].dateText, "17 Dec")
+        XCTAssertEqual(overview.renewals[0].inText, "in 4d")
+        XCTAssertEqual(overview.renewals[1].soon, false)
+        XCTAssertEqual(overview.renewals[1].dateText, "4 Jan")
+    }
 }

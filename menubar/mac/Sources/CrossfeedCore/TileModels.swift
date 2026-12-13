@@ -4,7 +4,7 @@ import Foundation
 
 public enum TileID {
     public static let limits = "limits", resets = "resets", tokens = "tokens", policy = "policy", credits = "credits", links = "links"
-    public static let alert = "alert", providers = "providers", subscriptions = "subscriptions", meteredAPI = "metered-api"
+    public static let alert = "alert", providers = "providers", subscriptions = "subscriptions", renewals = "renewals", meteredAPI = "metered-api"
     public static let status = "status", spend = "spend", balance = "balance", models = "models", activity = "activity"
     public static func provider(_ id: String) -> String { "provider:" + id }
     public static func isPlugin(_ id: String) -> Bool { id.hasPrefix("plugin:") }
@@ -239,12 +239,24 @@ public struct SubscriptionsModel: Equatable {
     public var total: String?            // "≈ $348"
 }
 
+public struct RenewalRow: Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var logo: ProviderLogo?
+    public var dateText: String          // "17 Dec"
+    public var inText: String            // "in 4d", "today", "tomorrow"
+    public var priceText: String?        // "$10", "$221"
+    public var days: Int
+    public var soon: Bool
+}
+
 public struct OverviewPage: Equatable {
     /// `tab` is the provider the sentence is about, when it names one: a click opens it.
     public struct Alert: Equatable { public var text: String; public var hot: Bool; public var tab: String? }
     public var alert: Alert?
     public var providers: [ProviderCard]
     public var subscriptions: SubscriptionsModel?
+    public var renewals: [RenewalRow] = []
     public var tokens: TokensModel?
     /// What the providers report as wrong now. The tile shows by itself only while this is not empty.
     public var incidents: [IncidentRow] = []
@@ -658,6 +670,7 @@ extension Presenter {
         else if let heldWindow { alert = .init(text: heldWindow.words, hot: heldWindow.full, tab: heldWindow.tab) }
         else if cards.contains(where: { $0.line != nil }) { alert = .init(text: "Nothing runs out before it refills", hot: false, tab: nil) }
         return OverviewPage(alert: alert, providers: cards, subscriptions: subscriptionsModel(),
+                            renewals: renewalsModel(),
                             tokens: tokensModel(glance.pools), incidents: incidents(order: order),
                             links: [LinkItem(title: "Usage and cost", kind: .usage(nil))])
     }
@@ -695,5 +708,29 @@ extension Presenter {
             total = text
         }
         return SubscriptionsModel(rows: rows, total: total)
+    }
+
+    func renewalsModel() -> [RenewalRow] {
+        guard let spend = glance.spend, !spend.unavailable else { return [] }
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = TimeZone(secondsFromGMT: 0)
+        parser.dateFormat = "yyyy-MM-dd"
+        let outFmt = DateFormatter()
+        outFmt.locale = Locale(identifier: "en_GB")
+        outFmt.timeZone = TimeZone(secondsFromGMT: 0)
+        outFmt.dateFormat = "d MMM"
+        var rows: [RenewalRow] = []
+        for plan in spend.plans {
+            guard let raw = plan.renewsOn, let date = parser.date(from: raw) else { continue }
+            let days = plan.renewsInDays ?? max(0, Int((date.timeIntervalSince(now) / 86400).rounded()))
+            let inText = days <= 0 ? "today" : (days == 1 ? "tomorrow" : "in \(days)d")
+            let usd = plan.operatorUSD.flatMap(Double.init).map { "$\(Int($0.rounded()))" }
+            let price = usd ?? Self.money(plan.operatorAmount ?? plan.amount, plan.currency)
+            rows.append(RenewalRow(id: plan.id, name: plan.name, logo: ProviderLogo.forPool(plan.id),
+                                   dateText: outFmt.string(from: date), inText: inText, priceText: price,
+                                   days: days, soon: days <= 7))
+        }
+        return rows.sorted { $0.days != $1.days ? $0.days < $1.days : $0.name < $1.name }
     }
 }

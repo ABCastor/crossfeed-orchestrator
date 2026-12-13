@@ -1,6 +1,7 @@
 """Private subscription estimates for the console and glance, never for routing."""
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import fcntl
 import http.client
@@ -79,6 +80,65 @@ def _share_defaults(plan: dict) -> tuple[dict, str | None]:
             "overlay" if named else "default")
 
 
+def _renewal_default(plan: dict) -> dict:
+    raw = plan.get("renewal")
+    if isinstance(raw, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", raw.strip()):
+        try:
+            dt.date.fromisoformat(raw.strip())
+            return {"renewal": raw.strip()}
+        except ValueError:
+            pass
+    return {"renewal": None}
+
+
+def _next_renewal(raw: Any, period: str | None, today: dt.date) -> tuple[str | None, int | None]:
+    """Next renewal date on or after `today`, rolling a past date forward by its billing period."""
+    if not isinstance(raw, str) or len(raw.strip()) < 10:
+        return None, None
+    head = raw.strip()[:10]
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", head):
+        return None, None
+    try:
+        date = dt.date.fromisoformat(head)
+    except ValueError:
+        return None, None
+    anchor_day = date.day
+    step_months = 12 if period == "yearly" else 1
+    guard = 0
+    while date < today and guard < 240:
+        guard += 1
+        index = date.year * 12 + (date.month - 1) + step_months
+        year, month = index // 12, index % 12 + 1
+        day = min(anchor_day, calendar.monthrange(year, month)[1])
+        date = dt.date(year, month, day)
+    if date < today:
+        return None, None
+    return date.isoformat(), (date - today).days
+
+
+def _live_renewals(overview: dict) -> dict[str, tuple[str, str]]:
+    """pool -> (YYYY-MM-DD, source) from live billing metadata or monthly reset windows."""
+    out: dict[str, tuple[str, str]] = {}
+    for pool in overview.get("pools", []):
+        if not isinstance(pool, dict) or not isinstance(pool.get("pool"), str):
+            continue
+        pid = pool["pool"]
+        billing = pool.get("billing") if isinstance(pool.get("billing"), dict) else {}
+        renews = billing.get("renews_at") or pool.get("renews_at")
+        if isinstance(renews, str) and len(renews.strip()) >= 10 and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", renews.strip()[:10]):
+            out[pid] = (renews.strip()[:10], "billing")
+            continue
+        for lim in pool.get("limits") or ():
+            if not isinstance(lim, dict) or lim.get("kind") != "window" or lim.get("active") is False:
+                continue
+            mins = lim.get("minutes")
+            name = str(lim.get("name") or "").lower()
+            is_monthly = (isinstance(mins, (int, float)) and 40000 <= mins <= 45000) or name == "monthly"
+            reset_at = lim.get("reset_at")
+            if is_monthly and isinstance(reset_at, str) and len(reset_at.strip()) >= 10 and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", reset_at.strip()[:10]):
+                out[pid] = (reset_at.strip()[:10], "window")
+                break
+    return out
 def path_for(overlay: Path) -> Path:
     return overlay.expanduser().with_name("subscriptions.json")
 
@@ -101,7 +161,7 @@ def defaults(roster: dict) -> dict[str, dict]:
             members = plans.get(key, {}).get("pools", [])
             share, share_source = _share_defaults(plan)
             plans[key] = {"id": key, "name": str(name), "pools": members,
-                          "defaults": {**_price_defaults(plan), **share},
+                          "defaults": {**_price_defaults(plan), **share, **_renewal_default(plan)},
                           "share_source": share_source,
                           "promo": _promo(plan)[0], "promo_until": _promo(plan)[1],
                           "free": _price_defaults(plan)["amount"] == "0.00", **dict.fromkeys(FIELDS)}
@@ -424,6 +484,8 @@ def view(path: Path, roster: dict, overview: dict, *, state_dir: Path | None = N
         return {"subscriptions": [], "monthly": [], "unpriced": 0, "unsplit": 0, "unavailable": True}
     totals: dict[str, list[Decimal | None]] = {}
     values = _values(roster, overview)
+    live_renewals = _live_renewals(overview)
+    today = (now or dt.datetime.now(dt.timezone.utc)).date()
     unpriced = unsplit = 0
     controls = {row["id"]: row for row in overview.get("subscriptions", [])}
     for entry in entries:
@@ -431,6 +493,19 @@ def view(path: Path, roster: dict, overview: dict, *, state_dir: Path | None = N
         entry.update({key: control[key] for key in ("level", "set_by", "set_at") if key in control})
         entry.update(monthly=None, operator_monthly=None, other_share_percent=None,
                      pool_value={k: values[k] for k in entry["pools"] if k in values})
+        renewal_raw = entry.get("renewal")
+        renewal_source = "operator" if renewal_raw else None
+        if not renewal_raw:
+            for pid in entry["pools"]:
+                if pid in live_renewals:
+                    renewal_raw, renewal_source = live_renewals[pid]
+                    break
+        next_date, days_away = _next_renewal(renewal_raw, entry.get("period"), today)
+        entry["next_renewal"] = next_date
+        entry["renews_in_days"] = days_away
+        entry["renewal_source"] = renewal_source if next_date else None
+        if not entry.get("renewal") and next_date:
+            entry["renewal"] = next_date
         share = entry["operator_share_percent"]
         if share is not None:
             entry["other_share_percent"] = str(100 - Decimal(share))
@@ -476,7 +551,9 @@ def tray_summary(ledger: dict) -> dict:
     plans = [{"id": e["id"], "name": e.get("name") or e["id"], "amount": e.get("amount"),
               "currency": e.get("currency"), "period": e.get("period"), "source": e.get("source"),
               "share": share_fraction(e.get("operator_share_percent")), "operator_amount": e.get("operator_monthly"),
-              "operator_usd": e.get("operator_usd")}
+              "operator_usd": e.get("operator_usd"),
+              **({"renews_on": e["next_renewal"], "renews_in_days": e["renews_in_days"]}
+                 if e.get("next_renewal") is not None else {})}
              for e in ledger.get("subscriptions", [])]
     out = {**{key: ledger[key] for key in ("monthly", "unpriced", "unsplit", "unavailable")}, "plans": plans}
     if ledger.get("usd"):

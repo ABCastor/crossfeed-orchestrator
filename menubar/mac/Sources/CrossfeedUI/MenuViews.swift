@@ -415,6 +415,7 @@ struct OverviewPageView: View {
     private func available(_ page: OverviewPage) -> [String] {
         var ids = [TileID.alert, TileID.providers, TileID.links] + pluginIDs(presenter)
         if page.subscriptions != nil { ids.append(TileID.subscriptions) }
+        if !page.renewals.isEmpty { ids.append(TileID.renewals) }
         if page.tokens != nil { ids.append(TileID.tokens) }
         if !presenter.meteredToday.isEmpty { ids.append(TileID.meteredAPI) }
         if presenter.glance.routeUsage?.rows.isEmpty == false { ids.append("routes") }
@@ -425,12 +426,20 @@ struct OverviewPageView: View {
 
     private func orderIDs(_ page: OverviewPage) -> [String] {
         let tab = Presenter.overviewID
-        let auto = (page.incidents.isEmpty ? [] : [TileID.status]) + [TileID.meteredAPI]
+        let auto = (page.incidents.isEmpty ? [] : [TileID.status])
+            + [TileID.meteredAPI]
+            + (page.renewals.isEmpty ? [] : [TileID.renewals])
         var ordered = state.panel.tileOrder(tab, available: available(page), auto: auto)
         if state.panel.tiles[tab]?.contains(TileID.meteredAPI) != true,
            let current = ordered.firstIndex(of: TileID.meteredAPI) {
             ordered.remove(at: current)
             ordered.insert(TileID.meteredAPI, at: ordered.firstIndex(of: TileID.alert).map { $0 + 1 } ?? 0)
+        }
+        if state.panel.tiles[tab]?.contains(TileID.renewals) != true,
+           let current = ordered.firstIndex(of: TileID.renewals),
+           let subIndex = ordered.firstIndex(of: TileID.subscriptions) {
+            ordered.remove(at: current)
+            ordered.insert(TileID.renewals, at: min(ordered.count, subIndex + 1))
         }
         return ordered
     }
@@ -446,6 +455,8 @@ struct OverviewPageView: View {
                 return presenter.glance.routeUsage.map { TileItem(id: id, link: .usage(nil), content: AnyView(RouteActivityTile(usage: $0))) }
             case TileID.subscriptions:
                 return page.subscriptions.map { TileItem(id: id, link: .console, content: AnyView(SubscriptionsTile(model: $0))) }
+            case TileID.renewals:
+                return page.renewals.isEmpty ? nil : TileItem(id: id, link: .console, content: AnyView(RenewalsTile(rows: page.renewals)))
             case TileID.tokens:
                 return page.tokens.map { TileItem(id: id, half: false, link: .usage(nil), content: AnyView(TokensTile(tokens: $0, tab: Presenter.overviewID, tile: id, state: state))) }
             case TileID.meteredAPI:

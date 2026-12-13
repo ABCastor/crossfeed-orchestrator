@@ -326,7 +326,7 @@ struct TilesEditor: View {
 
     private static let names = ["limits": "Limits", "resets": "Resets", "tokens": "Tokens", "policy": "Spend policy",
                                 "credits": "Credits", "links": "Links", "alert": "Alert", "providers": "Providers",
-                                "subscriptions": "Subscriptions", "status": "Status", "spend": "Spend", "balance": "Balance",
+                                "subscriptions": "Subscriptions", "renewals": "Subscription renewals", "status": "Status", "spend": "Spend", "balance": "Balance",
                                 "models": "Models", "activity": "Activity", "chat-starts": "Chats started", "metered-api": "Metered API today"]
 
     private func name(_ id: String, plugins: [PluginEntry]) -> String {
@@ -342,12 +342,16 @@ struct TilesEditor: View {
             if tab == Presenter.overviewID {
                 return [TileID.alert, TileID.providers, TileID.links, TileID.status, TileID.meteredAPI]
                     + (presenter?.glance.routeUsage?.rows.isEmpty == false ? ["routes"] : [])
-                    + (overview?.subscriptions != nil ? [TileID.subscriptions] : []) + (overview?.tokens != nil ? [TileID.tokens] : [])
+                    + (overview?.subscriptions != nil ? [TileID.subscriptions] : [])
+                    + (overview?.renewals.isEmpty == false ? [TileID.renewals] : [])
+                    + (overview?.tokens != nil ? [TileID.tokens] : [])
             }
             return presenter?.providerPage(for: tab, show: state.panel.show)?.available ?? PanelPrefs.providerTiles
         }()
         // Overview's status tile is on by itself while a provider reports an incident.
-        let auto = tab == Presenter.overviewID ? [TileID.meteredAPI] + (overview?.incidents.isEmpty == false ? [TileID.status] : []) : []
+        let auto = tab == Presenter.overviewID
+            ? [TileID.meteredAPI] + (overview?.incidents.isEmpty == false ? [TileID.status] : []) + (overview?.renewals.isEmpty == false ? [TileID.renewals] : [])
+            : []
         let listed = state.panel.listed(tab, builtIns: builtIns, auto: auto)
         let on = listed.on.filter { $0 != TileID.alert }
         let alertOn = listed.on.contains(TileID.alert)

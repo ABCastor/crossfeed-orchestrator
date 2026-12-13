@@ -573,6 +573,13 @@ struct ProviderCardTile: View {
                             if let pace = line.pace, !line.full { PaceWordView(pace: pace) }
                         }
                         .frame(minHeight: 16)
+                        if let split = line.splitLine {
+                            HStack(spacing: 5) {
+                                Circle().fill(CF.other).frame(width: 6, height: 6)
+                                Text(split).font(CF.face(11)).monospacedDigit().foregroundStyle(CF.quiet).lineLimit(1).minimumScaleFactor(0.8)
+                            }
+                            .padding(.top, 2)
+                        }
                     } else {
                         Capsule().fill(CF.track).frame(height: 5).padding(.top, 5)
                     }
@@ -633,6 +640,46 @@ struct SubscriptionsTile: View {
                         Text(total).font(CF.face(13, .semibold)).monospacedDigit()
                     }
                     .padding(.top, 3).accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+}
+
+struct RenewalsTile: View {
+    let rows: [RenewalRow]
+
+    var body: some View {
+        TileChrome {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Subscription renewals").font(CF.face(12, .semibold)).foregroundStyle(CF.quiet)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        HStack(alignment: .center, spacing: 8) {
+                            ZStack {
+                                VStack(spacing: 0) {
+                                    Rectangle().fill(index == 0 ? Color.clear : CF.rule).frame(width: 1)
+                                    Rectangle().fill(index == rows.count - 1 ? Color.clear : CF.rule).frame(width: 1)
+                                }
+                                Circle().fill(row.soon ? CF.human : CF.machine).frame(width: 5, height: 5)
+                            }
+                            .frame(width: 7, height: 24)
+                            HStack(spacing: 5) {
+                                if let logo = row.logo { ProviderMark(logo: logo, size: 14) }
+                                Text(row.name).font(CF.face(12, .medium)).lineLimit(1).truncationMode(.tail)
+                                if let price = row.priceText {
+                                    Text(price).font(CF.face(11)).monospacedDigit().foregroundStyle(CF.quiet).fixedSize()
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Text("\(row.dateText) · \(row.inText)")
+                                .font(CF.face(12, row.soon ? .medium : .regular)).monospacedDigit()
+                                .foregroundStyle(row.soon ? CF.humanText : CF.quiet)
+                                .lineLimit(1).fixedSize()
+                        }
+                        .frame(minHeight: 24)
+                        .accessibilityElement(children: .combine)
+                    }
                 }
             }
         }

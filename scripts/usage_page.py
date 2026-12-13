@@ -108,10 +108,40 @@ def cost_table(rows: list[dict[str, Any]]) -> str:
             f'<tbody>{"".join(body)}</tbody>{foot}</table>')
 
 
-def token_table(rows: list[dict[str, Any]]) -> str:
-    """Tokens read from the same local logs as the cost table: today, the last 7 days and 30 days, with a total."""
+def token_table(rows: list[dict[str, Any]], pools: list[dict[str, Any]] | None = None,
+                title: Callable[[dict[str, Any]], str] | None = None) -> str:
+    """Tokens read from local logs (native + Pi observations): today, the last 7 days and 30 days, with a total."""
     keys = ("today_tokens", "last_7d_tokens", "last_30d_tokens")
-    rows = [row for row in rows if any(_num(row["cost"].get(key)) is not None for key in keys)]
+    by_pool = {row.get("pool"): dict(row, cost=dict(row["cost"])) for row in rows if row.get("pool")}
+    ordered = [by_pool[row["pool"]] if row.get("pool") in by_pool else dict(row, cost=dict(row["cost"])) for row in rows]
+    for pool in (pools or ()):
+        tok = pool.get("tokens") if isinstance(pool.get("tokens"), dict) else None
+        if not tok or not isinstance(tok.get("days"), list):
+            continue
+        days = [_num(v) or 0.0 for v in tok["days"]]
+        today_v = _num(tok.get("today"))
+        if today_v is None and days:
+            today_v = days[-1]
+        d7_v = sum(days[-7:]) if days else None
+        d30_v = sum(days) if days else None
+        if not any(v and v > 0 for v in (today_v, d7_v, d30_v)):
+            continue
+        pid = pool.get("pool")
+        if pid in by_pool:
+            c = by_pool[pid]["cost"]
+            for k, v in (("today_tokens", today_v), ("last_7d_tokens", d7_v), ("last_30d_tokens", d30_v)):
+                cur = _num(c.get(k))
+                if v is not None and (cur is None or v > cur):
+                    c[k] = int(round(v))
+        elif title is not None:
+            entry = {"pool": pid, "name": title(pool), "cost": {
+                "today_tokens": int(round(today_v)) if today_v is not None else None,
+                "last_7d_tokens": int(round(d7_v)) if d7_v is not None else None,
+                "last_30d_tokens": int(round(d30_v)) if d30_v is not None else None,
+            }}
+            by_pool[pid] = entry
+            ordered.append(entry)
+    rows = [row for row in ordered if any(_num(row["cost"].get(key)) is not None for key in keys)]
     if not rows:
         return ""
     classes = brand_classes([row.get("pool") or row["name"] for row in rows])
@@ -413,7 +443,7 @@ def render_usage(overview: dict[str, Any], series: dict[str, dict[str, dict[str,
     link = ('<a class="us-action" href="/share">Split &amp; share costs</a>' if people else
             '<a class="us-action" href="/settings#subscriptions">Set prices to share costs</a>')
     cost = (f'<section class="us-cost" aria-labelledby="us-cost-h"><h2 id="us-cost-h">Cost</h2>'
-            f'<p class="us-basis">{html.escape(BASIS)}</p>{cost_table(rows)}{token_table(rows)}'
+            f'<p class="us-basis">{html.escape(BASIS)}</p>{cost_table(rows)}{token_table(rows, pools, title)}'
             + (f'<h3>By model</h3>{model_table(rows, pretty)}' if any(r["cost"].get("by_model") for r in rows) else '')
             + '</section>') if rows else (
         '<section class="us-cost"><h2>Cost</h2><p class="us-empty">No usage logs are read yet. Turn on '

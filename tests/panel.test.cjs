@@ -837,6 +837,30 @@ test("shared account attribution draws a second bar segment and legend line", ()
   const html = render(build(data), "codex");
   assert.match(html, /class="seg-other"/);
   assert.match(html, /This Mac 10% \(12M\) · Other \/ family 20% \(~24M est\.\)/);
+  const ovHtml = render(build(data), "overview");
+  assert.match(ovHtml, /class="seg-other"/);
+  assert.match(ovHtml, /This Mac 10% \(12M\) · Other \/ family 20% \(~24M est\.\)/);
+});
+
+test("overview renders subscription renewals timeline sorted soonest first", () => {
+  const data = glance();
+  data.subscription_spend = {
+    plans: [
+      { id: "codex", name: "ChatGPT Pro", amount: "200.00", currency: "USD", operator_usd: "100.00", renews_on: "2027-01-04", renews_in_days: 22 },
+      { id: "opencode-go", name: "OpenCode Go", amount: "10.00", currency: "USD", operator_usd: "10.00", renews_on: "2026-12-17", renews_in_days: 4 },
+    ],
+    monthly: [{ currency: "USD", total: "210.00", operator: "110.00" }],
+    usd: { total: "210.00", operator: "110.00" },
+  };
+  const ctx = build(data);
+  assert.deepEqual(Array.from(ctx.VM.renewals, (r) => r.id), ["opencode-go", "codex"]);
+  assert.equal(ctx.VM.renewals[0].soon, true);
+  assert.equal(ctx.VM.renewals[1].soon, false);
+  const html = render(ctx, "overview");
+  assert.match(html, /Subscription renewals/);
+  assert.match(html, /class="soon"/);
+  assert.match(html, /17 Dec · in 4d/);
+  assert.match(html, /4 Jan · in 22d/);
 });
 
 test("panel model gives a secondary Antigravity account subscription its own tab with Gemini and Claude/GPT sections", () => {

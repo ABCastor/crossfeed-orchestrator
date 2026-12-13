@@ -2507,7 +2507,7 @@ def local_usage_cost(provider, roots, models, now=None):
 # `gen_metadata(idx, data)` protobuf rows with token usage; rows are deduplicated by (conversation,
 # idx) and response id, routing variants (-tiered, -low, -thinking) fall back to the base model's
 # public price. Read-only; no model is called and nothing is written back.
-AGY_COST_SUFFIXES = ("-tiered", "-low", "-medium", "-high", "-xhigh", "-max", "-thinking")
+AGY_COST_SUFFIXES = ("-tiered", "-low", "-medium", "-high", "-xhigh", "-max", "-thinking", "-s")
 
 
 def cost_provider(config: Any) -> str | None:

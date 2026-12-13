@@ -35,7 +35,7 @@
   window.logoMarkup = (name) => (name && L[themed(name)]) || "";
   const logo = (name, size) => name && L[name] ? `<span class="logo" style="width:${size}px;height:${size}px">${L[themed(name)]}</span>` : "";
   const NAMES = { limits: "Limits", resets: "Resets", credits: "Credits", tokens: "Tokens", policy: "Spend policy",
-    links: "Links", alert: "Alert", providers: "Providers", subscriptions: "Subscriptions", other: "Other",
+    links: "Links", alert: "Alert", providers: "Providers", subscriptions: "Subscriptions", renewals: "Subscription renewals", other: "Other",
     status: "Status", spend: "Spend", balance: "Balance", models: "Models", activity: "Activity", morelist: "More", "metered-api": "Metered API today", "chat-starts": "Chats started" };
   const ADD_PROVIDER_HREF = "/#provider-setup";
   // Everything clickable carries its address and is a link to the keyboard: one delegated handler (panel.js) follows it.
@@ -232,12 +232,19 @@
       `<li><time datetime="${new Date(r.at).toISOString()}">${esc(r.clock)}</time><span>${logo(r.logo,16)}<strong>${esc(r.title)}</strong><span class="q">${esc(r.window)}</span></span></li>`
     ).join("")}</ol></section>`;
   }
+  function renewalsBlock() {
+    if (!VM.renewals?.length) return "";
+    return `<section class="upcoming renewals"><div class="upcoming-head"><h2>Subscription renewals</h2><a class="lnk quietlnk" href="/settings#subscriptions" data-href="/settings#subscriptions">Edit</a></div><ol>${VM.renewals.map(r =>
+      `<li${r.soon ? ' class="soon"' : ""}><time datetime="${esc(r.date)}">${esc(r.dateLabel)} · ${esc(r.inWords)}</time><span>${logo(r.logo, 16)}<strong>${esc(r.name)}</strong>${r.yoursText ? `<span class="q num rprice">${esc(r.yoursText)}</span>` : ""}</span></li>`
+    ).join("")}</ol></section>`;
+  }
   function overviewCard(id) {
     const o = VM.overview[id], r = o.row;
     const held = (r.held || o.resets) ? `<span class="held num" title="${r.held || o.resets} limit resets held"><span class="em">${TICKET}</span>${r.held || o.resets}${r.held ? " held" : ""}</span>` : "";
+    const splitNote = r.splitLine ? `<div class="split-note"><i class="split-dot" aria-hidden="true"></i><span>${esc(r.splitLine)}</span></div>` : "";
     return `<a class="ocard" href="#" id="overview-${esc(id)}" data-goto="${esc(id)}"><div class="line l1"><span class="oname">${logo(o.logo, 16)}<span class="t">${esc(o.title)}</span>${held}</span><span class="fig num ${r.hot ? "hot" : ""}">${fig(r)}</span></div>
       ${bar(r, 5)}
-      <div class="line l3"><span class="q owin"><span class="wn">${esc(r.window)}</span> · ${esc(r.resets)}</span>${r.full ? "" : paceWord(r)}</div>${o.warning ? `<div class="owarning">${esc(o.warning)}</div>` : ""}</a>`;
+      <div class="line l3"><span class="q owin"><span class="wn">${esc(r.window)}</span> · ${esc(r.resets)}</span>${r.full ? "" : paceWord(r)}</div>${splitNote}${o.warning ? `<div class="owarning">${esc(o.warning)}</div>` : ""}</a>`;
   }
   function alertBlock() {
     const v = VM.verdict;
@@ -306,6 +313,7 @@
     if (tabId === "overview") {
       // Status shows itself while a provider has an incident, and always when the operator has added it to the tab.
       if (id === "upcoming") return !!VM.upcoming.length;
+      if (id === "renewals") return !!(VM.renewals && VM.renewals.length);
       if (id === "metered-api") return !!VM.meteredToday.length;
       if (id === "provider:chatgpt-work" && VM.tabs["chatgpt-work"]?.chat) return true;
       if (id.startsWith("provider:")) return VM.stripOrder.includes(id.slice(9)) && !!VM.overview[id.slice(9)];
@@ -362,6 +370,12 @@
         listed = listed.filter(id => !id.startsWith("provider:") || id === chat || (showProviders && providers.includes(id)));
       }
     }
+    if (tabId === "overview" && VM.renewals?.length && !listed.includes("renewals")) {
+      const anchor = listed.indexOf("upcoming");
+      const subAt = listed.indexOf("subscriptions");
+      const at = anchor >= 0 ? anchor + 1 : subAt >= 0 ? subAt + 1 : listed.length;
+      listed.splice(at, 0, "renewals");
+    }
     if (tabId === "overview" && VM.meteredToday.length && !listed.includes("metered-api")) {
       listed.splice(listed.indexOf("alert") + 1, 0, "metered-api");
     }
@@ -393,6 +407,7 @@
       else if (id === "providers") inner = providersBlock();
       else if (id === "metered-api") inner = meteredTodayBlock();
       else if (id === "upcoming") inner = upcomingResets();
+      else if (id === "renewals") inner = renewalsBlock();
       else if (id === "provider:chatgpt-work" && VM.tabs["chatgpt-work"]?.chat) inner = chatUsageBlock(VM.tabs["chatgpt-work"], true);
       else if (id.startsWith("provider:")) inner = overviewCard(id.slice(9));
       else if (id === "subscriptions") inner = subsBlock();

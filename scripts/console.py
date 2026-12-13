@@ -764,11 +764,19 @@ def _ago(seconds: int | None) -> str:
     return f"{fleetctl.format_duration(seconds)} ago"
 
 
-def _meter(used: int, hot: bool) -> str:
+def _meter(used: float, hot: bool, other: float = 0.0) -> str:
     """A thin bar. Its width is an attribute, not a style: the page's policy allows no inline styles."""
-    used = max(0, min(100, int(used)))
+    u = max(0.0, min(100.0, float(used)))
+    o = max(0.0, min(u, float(other))) if other >= 1.0 else 0.0
+    if o >= 1.0 and u > 0:
+        loc = round(max(0.0, u - o), 2)
+        ow = round(o, 2)
+        fills = (f'<rect class="fill" width="{loc:g}" height="4" rx="2"/>' if loc > 0 else '') + (
+            f'<rect class="other" x="{loc:g}" width="{ow:g}" height="4" rx="1"/>')
+    else:
+        fills = f'<rect class="fill" width="{int(round(u))}" height="4" rx="2"/>'
     return (f'<svg class="bar{" hot" if hot else ""}" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">'
-            f'<rect class="track" width="100" height="4" rx="2"/><rect class="fill" width="{used}" height="4" rx="2"/></svg>')
+            f'<rect class="track" width="100" height="4" rx="2"/>{fills}</svg>')
 
 
 # ---- the limits -----------------------------------------------------------------------------------
@@ -822,11 +830,15 @@ def _limit_row(limit: dict[str, Any], pool: str = "", *, spare_allowed: bool = T
     if use:
         when += ' <span class="use">· spare, use it</span>'
     classes = "lim" + (" hot" if hot else "") + (" full" if used >= 100 else "")
+    attr = limit.get("attribution") if isinstance(limit.get("attribution"), dict) else None
+    other = float(attr.get("other_percent") or 0.0) if attr else 0.0
+    split = fleetctl.quota_split.summary_line(attr) if attr else None
+    split_html = f'<span class="wb-split"><i aria-hidden="true"></i>{html.escape(split)}</span>' if split else ""
     text = f'{limit["title"]}{", " + limit["scope"] if limit.get("scope") else ""}: {used:g}% used, {reset}' + (
         ", with allowance to spare" if use else "")
     return (f'<li class="{classes}" aria-label="{html.escape(text)}"><span class="ln">{title}{scope}</span>'
-            f'{_meter(used, hot)}<span class="pc"><b class="num">{used:g}%</b></span>'
-            f'<span class="rs" aria-hidden="true">{when}</span></li>')
+            f'{_meter(used, hot, other=other)}<span class="pc"><b class="num">{used:g}%</b></span>'
+            f'<span class="rs" aria-hidden="true">{when}</span>{split_html}</li>')
 
 
 def _gauge(pool: dict[str, Any]) -> str:
@@ -1913,11 +1925,15 @@ def _work_gauge(pool, show=None):
             value = (f'{count} {show} · ') if count else ''
             extra.append(f'<li class="wb-extra-limit"><span>{esc(title)}</span><small>{esc(value + reset.lower())}</small></li>')
             continue
-        visual = _meter(amount, used >= 75) if count and not note else ''
+        attr = limit.get('attribution') if isinstance(limit.get('attribution'), dict) else None
+        other = float(attr.get('other_percent') or 0.0) if (attr and show != 'left') else 0.0
+        split = fleetctl.quota_split.summary_line(attr) if attr else None
+        visual = _meter(amount, used >= 75, other=other) if count and not note else ''
+        split_html = f'<span class="wb-split"><i aria-hidden="true"></i>{esc(split)}</span>' if split else ''
         rows.append(f'<li class="wb-limit"><span>{esc(title)}</span>'
                     + (f'<b aria-label="{count} {show}">{count}<span class="left"> {show}</span></b>' if count
                        else '<b class="wb-idle">—</b>' if limit.get('reset_unknown') else '<b class="wb-idle">Idle</b>') + visual
-                    + f'<small>{esc(reset)}</small></li>')
+                    + f'<small>{esc(reset)}</small>{split_html}</li>')
     rows.extend(extra)
     if not rows and not note:
         note = 'No published cap' if pool['plan'].get('limit') == 'none-known' else 'No reading'
@@ -3016,6 +3032,11 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                         self._send(200, json.dumps(cards, separators=(',', ':'), allow_nan=False).encode(), 'application/json; charset=utf-8')
                         return
                 overview = console.overview(refresh=not (fragment or bench))
+                if url.path in {'/', '/snapshot'}:
+                    now_ts = time.time()
+                    overview = _with_split_attribution(
+                        overview, fleetctl.usage_history.series(console.state_dir, now_ts, days=30),
+                        now_ts, state_dir=console.state_dir)
                 if url.path == "/snapshot":
                     self._send(200, json.dumps(snapshot_payload(overview)).encode(), "application/json; charset=utf-8")
                     return
@@ -3028,8 +3049,12 @@ def make_handler(console: Console) -> type[http.server.BaseHTTPRequestHandler]:
                     now = time.time()
                     panel = _settings_content(overview, console.form_token, panel=True)
                     if url.path == '/usage':
+                        token_now = dt.datetime.fromtimestamp(now, dt.timezone.utc)
                         pools = [dict(p) for p in overview['pools']]
-                        fleetctl.api_usage.attach(pools, console.state_dir, now=dt.datetime.fromtimestamp(now, dt.timezone.utc))
+                        fleetctl.api_usage.attach(pools, console.state_dir, now=token_now)
+                        fleetctl.pi_observations.attach_tokens(
+                            pools, console.state_dir, token_now, fleetctl.native_usage._local_cost_roots('claude'))
+                        fleetctl.mac_readings.attach_shared_tokens(pools, console.state_dir, token_now)
                         overview = dict(overview, pools=pools, route_usage=fleetctl.route_activity(
                             overview['_brief_context']['roster'], console.state_dir, now))
                         page = render_usage_page(overview, fleetctl.usage_history.series(console.state_dir, now), now,

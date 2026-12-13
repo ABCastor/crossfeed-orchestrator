@@ -276,13 +276,20 @@ public struct PlanPrice: Decodable, Equatable {
     public var operatorAmount: String?
     /// The same in USD at the glance's reference rates, so rows add up to the USD total.
     public var operatorUSD: String?
+    /// Next subscription renewal date (YYYY-MM-DD) and days from today, when known.
+    public var renewsOn: String?
+    public var renewsInDays: Int?
 
-    enum CodingKeys: String, CodingKey { case id, name, amount, currency, period, source, share, operatorAmount = "operator_amount", operatorUSD = "operator_usd" }
+    enum CodingKeys: String, CodingKey {
+        case id, name, amount, currency, period, source, share
+        case operatorAmount = "operator_amount", operatorUSD = "operator_usd"
+        case renewsOn = "renews_on", renewsInDays = "renews_in_days"
+    }
 
     public init(id: String, name: String = "", amount: String? = nil, currency: String? = nil, period: String? = nil, source: String? = nil,
-                share: String? = nil, operatorAmount: String? = nil) {
+                share: String? = nil, operatorAmount: String? = nil, renewsOn: String? = nil, renewsInDays: Int? = nil) {
         self.id = id; self.name = name; self.amount = amount; self.currency = currency; self.period = period; self.source = source
-        self.share = share; self.operatorAmount = operatorAmount
+        self.share = share; self.operatorAmount = operatorAmount; self.renewsOn = renewsOn; self.renewsInDays = renewsInDays
     }
 
     public init(from decoder: Decoder) throws {
@@ -300,6 +307,8 @@ public struct PlanPrice: Decodable, Equatable {
             ?? (try? c.decodeIfPresent(Double.self, forKey: .operatorAmount)).map { String($0) }
         operatorUSD = (try? c.decodeIfPresent(String.self, forKey: .operatorUSD))
             ?? (try? c.decodeIfPresent(Double.self, forKey: .operatorUSD)).map { String($0) }
+        renewsOn = try? c.decodeIfPresent(String.self, forKey: .renewsOn)
+        renewsInDays = try? c.decodeIfPresent(Int.self, forKey: .renewsInDays)
     }
 }
 

@@ -68,6 +68,7 @@ h1{font:600 32px/1.12 var(--read);letter-spacing:-.012em;margin:17px 0 .55rem}  
 .gauge{min-width:0}
 .bar{display:block;width:100%;height:4px;margin:0 0 .5rem;overflow:visible}
 .bar .track{fill:var(--rule)}
+.bar .other{fill:light-dark(#6B65A8,#9A93D6)}
 .bar.hot .fill{fill:var(--human)}
 /* Provider brand colours for charts and wallet meters; the page chrome keeps Castor's. */
 .pv-claude{--pv:light-dark(#C15F3C,#E58A66)}.pv-openai{--pv:light-dark(#0B8A6A,#3FD0A6)}
@@ -785,7 +786,9 @@ h1{margin-top:calc(17px + var(--line-w))}
 .wb-limit{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 8px;padding:3px 0;font-size:12px}
 .wb-limit b{font:500 15px/1.25 var(--mono);font-variant-numeric:tabular-nums}
 .wb-limit .wb-idle{color:var(--human-text);font-size:14px}
-.wb-limit :is(svg,small){grid-column:1/-1}
+.wb-limit :is(svg,small,.wb-split){grid-column:1/-1}
+.wb-split{display:flex;align-items:center;gap:5px;margin-top:2px;font-size:11.5px;color:var(--quiet);font-variant-numeric:tabular-nums}
+.wb-split i{width:6px;height:6px;border-radius:50%;flex:none;background:light-dark(#6B65A8,#9A93D6)}
 .wb-limit .bar{width:100%;height:5px;margin:4px 0}
 .wb-limit .bar .track{fill:var(--rule)}
 .wb-limit .bar .fill{fill:var(--machine)}

@@ -669,6 +669,24 @@ window.buildModel = function (glance, preferences) {
     yoursText: p.operator_usd != null ? "$" + Math.round(Number(p.operator_usd))
       : money(String(p.operator_amount ?? p.amount).replace(/\.00$/, ""), p.currency),
   }));
+  const subLogo = (id) => LOGO[id] || (id === "opencode-go" ? LOGO.opencode : String(id).startsWith("antigravity") ? LOGO.antigravity : null);
+  const renewals = (spend.plans || []).filter((p) => typeof p.renews_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.renews_on)).map((p) => {
+    const ms = Date.parse(p.renews_on + "T12:00:00Z");
+    const days = Number.isFinite(Number(p.renews_in_days)) ? Number(p.renews_in_days) : Math.max(0, Math.round((ms - NOW) / 864e5));
+    const yoursText = p.operator_usd != null ? "$" + Math.round(Number(p.operator_usd))
+      : p.amount != null ? money(String(p.operator_amount ?? p.amount).replace(/\.00$/, ""), p.currency) : "";
+    return {
+      id: p.id,
+      name: p.name || p.id,
+      logo: subLogo(p.id),
+      date: p.renews_on,
+      dateLabel: Number.isFinite(ms) ? fmt(ms, { day: "numeric", month: "short" }) : p.renews_on,
+      days,
+      inWords: days <= 0 ? "today" : days === 1 ? "tomorrow" : `in ${days}d`,
+      soon: days <= 7,
+      yoursText,
+    };
+  }).sort((a, b) => a.days - b.days || a.name.localeCompare(b.name));
   const usd = spend.usd || null;
   const total = usd ? "≈ $" + Math.round(Number(usd.operator != null ? usd.operator : usd.total) || 0) : "";
 
@@ -681,7 +699,7 @@ window.buildModel = function (glance, preferences) {
 
   window.VM = {
     spendLevels,
-    now: NOW, usageDay: G.usage_day, tabs, overview, upcoming, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && ["auto_reset", "pi_reader"].includes(n.kind) && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds, meteredToday,
+    now: NOW, usageDay: G.usage_day, tabs, overview, upcoming, renewals, verdict, notices: Array.isArray(G.notices) ? G.notices.filter((n) => n && ["auto_reset", "pi_reader"].includes(n.kind) && typeof n.text === "string") : [], subs, total, allTokens, other, otherPools, span, big, order, stripOrder, moreIds, meteredToday,
     pluginTiles, prefs: P, hiddenTabs, seriesLength, incidents, allSeries, sparkFor, tileOptions, dollars, isApi, barTitle,
     // Every tab id the panel can open: Overview, the strip, the More list and what is in it, and Other (inside More).
     tabIds: ["overview", ...stripOrder, "more", ...moreIds, ...(otherPools.length ? ["other"] : [])],

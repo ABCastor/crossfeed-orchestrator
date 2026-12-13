@@ -160,6 +160,83 @@ class QuotaSplitTests(unittest.TestCase):
             history_points=pts, usage_cost=usage_cost, now=NOW, shared=False,
         ))
 
+    def test_shared_plan_splits_concurrent_hours_and_isolates_tier_upgrade(self):
+        # Old pre-upgrade window (10 days ago): 3M tokens per 1% (1x tier).
+        old_h = H - 240
+        pts = [
+            [(old_h - 2) * 3600 + 60, 0], [(old_h - 2) * 3600 + 1800, 5],
+            [(old_h - 1) * 3600 + 60, 5], [(old_h - 1) * 3600 + 1800, 10],
+            # Current window (20x tier): 60M tokens per 1% on solo hours H-6, H-5, H-4, H-3.
+            [(H - 6) * 3600 + 60, 0], [(H - 6) * 3600 + 1800, 2],
+            [(H - 5) * 3600 + 60, 2], [(H - 5) * 3600 + 1800, 5],
+            [(H - 4) * 3600 + 60, 5], [(H - 4) * 3600 + 1800, 8],
+            [(H - 3) * 3600 + 60, 8], [(H - 3) * 3600 + 1800, 10],
+            # Concurrent shared hours H-2 and H-1: Mac barely active (6M tokens ~ 0.1%), quota jumps +5% each.
+            [(H - 2) * 3600 + 60, 10], [(H - 2) * 3600 + 1800, 15],
+            [(H - 1) * 3600 + 60, 15], [(H - 1) * 3600 + 1800, 20],
+        ]
+        usage_cost = {
+            "hourly": [
+                [old_h - 2, 15_000_000, 5.0, True],
+                [old_h - 1, 15_000_000, 5.0, True],
+                [H - 6, 120_000_000, 20.0, False],
+                [H - 5, 180_000_000, 30.0, False],
+                [H - 4, 180_000_000, 30.0, False],
+                [H - 3, 120_000_000, 20.0, False],
+                [H - 2, 6_000_000, 1.0, False],
+                [H - 1, 6_000_000, 1.0, False],
+            ]
+        }
+        attr = quota_split.attribute(
+            used_percent=20,
+            window_minutes=10080,
+            reset_at=RESET,
+            history_points=pts,
+            usage_cost=usage_cost,
+            now=NOW,
+            shared=True,
+            label="Other / family",
+        )
+        self.assertIsNotNone(attr)
+        # Solo hours ~10% + 0.2% local during H-2/H-1 -> ~10.2% local, ~9.8% other (NOT 0% other!).
+        self.assertAlmostEqual(attr["local_percent"], 10.2, delta=0.5)
+        self.assertAlmostEqual(attr["other_percent"], 9.8, delta=0.5)
+        self.assertIsNotNone(attr["other_tokens_est"])
+        self.assertGreater(attr["other_tokens_est"], 500_000_000)
+
+    def test_agy_s_suffix_pricing_resolves_base_model(self):
+        self.assertIn("-s", fleetctl.native_usage.AGY_COST_SUFFIXES)
+
+    def test_subscription_renewals_roll_forward_and_expose_tray_summary(self):
+        roster = {
+            "quota_pools": {
+                "claude": {"plan": {"name": "Claude Max", "billing": "subscription", "price": 180, "currency": "GBP", "renewal": "2026-11-25"}},
+                "codex": {"plan": {"name": "ChatGPT Pro", "billing": "subscription", "price": 200, "currency": "USD"}},
+                "opencode-go": {"plan": {"name": "OpenCode Go", "billing": "subscription", "price": 10, "currency": "USD"}},
+            }
+        }
+        overview = {
+            "pools": [
+                {"pool": "codex", "billing": {"renews_at": "2027-01-04T10:58:38Z"}, "limits": []},
+                {"pool": "opencode-go", "limits": [{"kind": "window", "name": "monthly", "minutes": 43200, "reset_at": "2026-12-17T09:35:45Z"}]},
+            ],
+            "subscriptions": [],
+        }
+        now = dt.datetime(2026, 12, 13, 10, 0, tzinfo=dt.timezone.utc)
+        with tempfile.TemporaryDirectory() as td:
+            ledger = subscriptions.view(Path(td) / "subscriptions.json", roster, overview, now=now)
+        by_id = {row["id"]: row for row in ledger["subscriptions"]}
+        self.assertEqual(by_id["claude"]["next_renewal"], "2026-12-25")
+        self.assertEqual(by_id["claude"]["renews_in_days"], 12)
+        self.assertEqual(by_id["codex"]["next_renewal"], "2027-01-04")
+        self.assertEqual(by_id["codex"]["renews_in_days"], 22)
+        self.assertEqual(by_id["opencode-go"]["next_renewal"], "2026-12-17")
+        self.assertEqual(by_id["opencode-go"]["renews_in_days"], 4)
+        tray = subscriptions.tray_summary(ledger)
+        tray_by_id = {row["id"]: row for row in tray["plans"]}
+        self.assertEqual(tray_by_id["opencode-go"]["renews_on"], "2026-12-17")
+        self.assertEqual(tray_by_id["opencode-go"]["renews_in_days"], 4)
+
 
 class IdleWindowsAndMultiAccountTests(unittest.TestCase):
     def test_stale_antigravity_3p_keeps_idle_windows_in_overview_and_glance(self):

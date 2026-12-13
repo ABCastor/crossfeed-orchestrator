@@ -29,10 +29,12 @@ PEER_MAX_AGE_S = 24 * 3600
 MAX_SPAN_S = 6 * 3600
 MIN_CALIBRATION_POINTS = 2
 MIN_MIXED_CALIBRATION_POINTS = 3
-CAL_MIN_DELTA = 1.5
+CAL_MIN_DELTA = 0.75
 IDLE_BOUNDARY_SPILLOVER = 1.5
-MIXED_MIN_DELTA = 5.0
-MIXED_EXCESS_RATIO = 3.0
+MIXED_MIN_DELTA = 3.0
+SOLO_MIXED_MAX_FRACTION = 0.25
+SHARED_MIXED_MIN_DELTA = 0.75
+SHARED_MIXED_MAX_FRACTION = 0.65
 
 
 def _epoch(value: Any) -> float | None:
@@ -165,8 +167,21 @@ def _hour_deltas(points: list[list[float]]) -> dict[int, float]:
     return by_hour
 
 
-def _calibrate(hour_deltas: dict[int, float], hourly: dict[int, tuple[int, float, bool]]) -> tuple[float | None, float | None, int]:
-    """Median (tokens_per_pct, usd_per_pct, sample_count) from whole local-active hours."""
+def _percentile(values: list[float], fraction: float) -> float:
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, int((len(ordered) - 1) * fraction)))
+    return ordered[idx]
+
+
+def _calibrate(
+    hour_deltas: dict[int, float],
+    hourly: dict[int, tuple[int, float, bool]],
+) -> tuple[float | None, float | None, int, int]:
+    """75th-percentile (tokens_per_pct, usd_per_pct, tok_n, usd_n) from local-active hours.
+
+    Using p75 recovers the true solo burn rate even on a shared account, because shared hours
+    have lower local_tokens/delta ratios (local / (du_local + du_other) < R_true).
+    """
     tok_ratios: list[float] = []
     usd_ratios: list[float] = []
     for h, du in hour_deltas.items():
@@ -178,9 +193,9 @@ def _calibrate(hour_deltas: dict[int, float], hourly: dict[int, tuple[int, float
         tok_ratios.append(entry[0] / du)
         if entry[1] > 0 and entry[2]:
             usd_ratios.append(entry[1] / du)
-    med_tok = statistics.median(tok_ratios) if len(tok_ratios) >= MIN_CALIBRATION_POINTS else None
-    med_usd = statistics.median(usd_ratios) if len(usd_ratios) >= MIN_CALIBRATION_POINTS else None
-    return med_tok, med_usd, len(usd_ratios)
+    ref_tok = _percentile(tok_ratios, 0.75) if len(tok_ratios) >= MIN_CALIBRATION_POINTS else None
+    ref_usd = _percentile(usd_ratios, 0.75) if len(usd_ratios) >= MIN_CALIBRATION_POINTS else None
+    return ref_tok, ref_usd, len(tok_ratios), len(usd_ratios)
 
 
 def attribute(
@@ -247,10 +262,19 @@ def attribute(
         key=lambda p: p[0],
     )
     all_hd = _hour_deltas(points)
-    med_tok_per_pct, med_usd_per_pct, cal_n = _calibrate(all_hd, hourly)
     win_h0 = int(win_start // 3600)
     win_points = [p for p in points if p[0] >= win_start - 300]
     win_hd = {h: du for h, du in all_hd.items() if h >= win_h0}
+
+    # Prefer current-window active hours for calibration so a mid-month plan upgrade (e.g. 1x -> 20x)
+    # never mixes old tier ratios into the active window. Fall back to full history when too few samples exist.
+    ref_tok, ref_usd, tok_cal_n, usd_cal_n = _calibrate(win_hd, hourly)
+    if tok_cal_n < MIN_MIXED_CALIBRATION_POINTS:
+        all_tok, all_usd, all_tok_n, all_usd_n = _calibrate(all_hd, hourly)
+        if ref_tok is None or all_tok_n > tok_cal_n:
+            ref_tok, tok_cal_n = all_tok, all_tok_n
+        if ref_usd is None or all_usd_n > usd_cal_n:
+            ref_usd, usd_cal_n = all_usd, all_usd_n
 
     local_delta = 0.0
     other_delta = 0.0
@@ -273,16 +297,28 @@ def attribute(
             other_delta += du
         elif tok == 0 and prev_tok > 0:
             local_delta += du  # <= 1% tick right after an active hour
+        elif shared and du >= SHARED_MIXED_MIN_DELTA:
+            est_local: float | None = None
+            if exact and usd > 0 and ref_usd and ref_usd > 0 and usd_cal_n >= MIN_MIXED_CALIBRATION_POINTS:
+                est_local = usd / ref_usd
+            elif ref_tok and ref_tok > 0 and tok_cal_n >= MIN_MIXED_CALIBRATION_POINTS:
+                est_local = tok / ref_tok
+            if est_local is not None and est_local < du * SHARED_MIXED_MAX_FRACTION:
+                local_delta += est_local
+                other_delta += du - est_local
+            else:
+                local_delta += du
         elif (
-            du >= MIXED_MIN_DELTA
+            not shared
+            and du >= MIXED_MIN_DELTA
             and exact
-            and cal_n >= MIN_MIXED_CALIBRATION_POINTS
-            and med_usd_per_pct
-            and med_usd_per_pct > 0
+            and usd_cal_n >= MIN_MIXED_CALIBRATION_POINTS
+            and ref_usd
+            and ref_usd > 0
             and usd > 0
         ):
-            est_local = usd / med_usd_per_pct
-            if du > est_local * MIXED_EXCESS_RATIO:
+            est_local = usd / ref_usd
+            if est_local < du * SOLO_MIXED_MAX_FRACTION:
                 local_delta += est_local
                 other_delta += du - est_local
             else:
@@ -303,7 +339,7 @@ def attribute(
     if not shared and other_pct < 1.0:
         return None
 
-    tok_rate = med_tok_per_pct
+    tok_rate = ref_tok
     if tok_rate is None and local_pct >= 1.0 and local_tokens > 0:
         tok_rate = local_tokens / local_pct
     other_tokens_est = int(round(other_pct * tok_rate)) if other_pct > 0 and tok_rate else None

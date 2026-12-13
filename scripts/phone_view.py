@@ -17,9 +17,10 @@ from pathlib import Path
 
 try:
     import mac_readings
+    import quota_split
     import sharing
 except ImportError:  # imported from the console as scripts.phone_view
-    from scripts import mac_readings, sharing
+    from scripts import mac_readings, quota_split, sharing
 
 # Self-contained: the private read-only listener does not serve any static assets.
 CSS = """html{color-scheme:light dark;font:13px/1.45 Face,"Commissioner",system-ui,sans-serif;
@@ -100,6 +101,11 @@ def render(snapshot: dict, show: str = 'left') -> str:
             reset = f'Resets {pool["resets"]}' if pool['resets'] else 'Reset unknown'
             details = [reset, (pool.get('pace') or {}).get('words'), 'Stale' if stale else None]
             out.append(f'<small>{html.escape(" · ".join(filter(None, details)))}</small>')
+            for lim in pool.get('limits') or ():
+                split = quota_split.summary_line(lim.get('attribution'))
+                if split:
+                    out.append(f'<small>{html.escape(split)}</small>')
+                    break
         out.append('</li>')
     if not snapshot['pools']:
         out.append('<li>No pools configured</li>')

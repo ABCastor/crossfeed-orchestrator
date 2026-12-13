@@ -65,7 +65,7 @@ DEFAULT_OVERVIEW_TILES = ["alert", "providers", "subscriptions", "tokens", "link
 DEFAULT_PROVIDER_TILES = ["limits", "resets", "credits", "tokens", "policy", "status", "links"]
 DEFAULT_API_TILES = ["limits", "spend", "balance", "models", "activity", "status", "links"]
 DEFAULT_RELAY_TILES = ["limits", "activity", "models", "status", "links"]
-BUILTIN_TILES = ("alert", "providers", "subscriptions", "tokens", "links", "status",
+BUILTIN_TILES = ("alert", "providers", "subscriptions", "renewals", "tokens", "links", "status",
                  "limits", "resets", "credits", "policy", "other",
                  "spend", "balance", "models", "activity", "metered-api", "chat-starts")
 APPEARANCES = ("system", "light", "dark")
