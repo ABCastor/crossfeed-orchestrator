@@ -59,6 +59,8 @@ body.panelpage{--face:Face,"Commissioner",system-ui,sans-serif}
 .hd .name { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
 .hd .plan { font-size: 13px; color: var(--quiet); margin-left: -2px; }
 .hd .sub { margin-top: 2px; font-size: 12px; }
+.hd .sub.billing { margin-top: 3px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.hd .sub.billing a:hover { text-decoration: underline; }
 .ibtns { display: flex; gap: 2px; margin-right: -6px; }
 .ibtn { width: 26px; height: 22px; display: inline-flex; align-items: center; justify-content: center; color: var(--quiet); border-radius: 5px; }
 .ibtn:hover { background: var(--hover); }

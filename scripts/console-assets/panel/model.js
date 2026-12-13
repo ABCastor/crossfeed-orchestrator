@@ -372,11 +372,38 @@ window.buildModel = function (glance, preferences) {
     const api = isApi(id) ? apiModel(lead) : null;
     const chat = id === "chatgpt-work" ? chatUsage(lead) : null;
     const resets = buildResets(pools);
+    const subPlan = (G.subscription_spend?.plans || []).find((p) => p.id === lead.subscription || p.id === id || p.id === lead.pool) || null;
+    let planBilling = null;
+    if (subPlan && !isApi(id)) {
+      const parts = [];
+      const suffix = subPlan.period === "yearly" ? "/yr" : "/mo";
+      const amtNum = subPlan.amount != null ? Number(subPlan.amount) : null;
+      if (amtNum != null && Number.isFinite(amtNum)) {
+        if (amtNum === 0) {
+          if (String(id).startsWith("antigravity-")) parts.push("Included in family");
+        } else {
+          const full = money(String(subPlan.amount).replace(/\.00$/, ""), subPlan.currency);
+          const own = subPlan.operator_amount != null ? money(String(subPlan.operator_amount).replace(/\.00$/, ""), subPlan.currency) : null;
+          parts.push(subPlan.share && own && own !== full ? `${full}${suffix} (${own} yours)` : `${full}${suffix}`);
+        }
+      }
+      let soon = false;
+      if (typeof subPlan.renews_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(subPlan.renews_on)) {
+        const ms = Date.parse(subPlan.renews_on + "T12:00:00Z");
+        const days = Number.isFinite(Number(subPlan.renews_in_days)) ? Number(subPlan.renews_in_days) : Math.max(0, Math.round((ms - NOW) / 864e5));
+        const inWords = days <= 0 ? "today" : days === 1 ? "tomorrow" : `in ${days}d`;
+        const dateLabel = Number.isFinite(ms) ? fmt(ms, { day: "numeric", month: "short" }) : subPlan.renews_on;
+        parts.push(`renews ${dateLabel} (${inWords})`);
+        soon = days <= 7;
+      }
+      if (parts.length) planBilling = { text: parts.join(" · "), soon };
+    }
     return {
       id, title, fullTitle: id === "antigravity" ? "Antigravity" : API_NAME[id] || PLAN_NAME[id] || title,
       shortTitle: id === "antigravity" ? "AGY" : title,
       logo: logoFor(id, pools),
-      plan: planLabel(lead.plan?.name || (G.subscription_spend?.plans || []).find((p) => p.id === lead.subscription || p.id === id)?.name || lead.billing?.plan, id),
+      plan: planLabel(lead.plan?.name || subPlan?.name || lead.billing?.plan, id),
+      planBilling,
       updated: chat ? updated({ reading_observed_at: lead.runs.observed_at || G.generated_at }) : updated(lead),
       main, secondary, windows,
       badge: main?.full ? { word: "Used up", tone: "hot" } : main?.used >= 90 ? { word: "Low", tone: "hot" } : null,

@@ -307,6 +307,34 @@ public final class MenuState: ObservableObject {
     }
 }
 
+public enum MenuScrolling {
+    /// Deepest visible NSScrollView under `windowPoint` inside `root`, bypassing parent hitTest overrides.
+    @MainActor
+    public static func scrollView(in root: NSView, at windowPoint: NSPoint) -> NSScrollView? {
+        let local = root.convert(windowPoint, from: nil)
+        guard root.bounds.contains(local) else { return nil }
+        func find(in view: NSView) -> NSScrollView? {
+            for sub in view.subviews.reversed() {
+                if let found = find(in: sub) { return found }
+            }
+            if let sv = view as? NSScrollView, !sv.isHidden {
+                let pt = sv.convert(windowPoint, from: nil)
+                if sv.bounds.contains(pt) { return sv }
+            }
+            return nil
+        }
+        return find(in: root)
+    }
+
+    @MainActor
+    @discardableResult
+    public static func forwardScroll(_ event: NSEvent, in root: NSView, at windowPoint: NSPoint) -> Bool {
+        guard let sv = scrollView(in: root, at: windowPoint) else { return false }
+        sv.scrollWheel(with: event)
+        return true
+    }
+}
+
 public enum MenuMetrics {
     /// CodexBar's menuCardBaseWidth.
     public static let width: CGFloat = 310
@@ -378,7 +406,7 @@ public struct CrossfeedMenuView: View {
     /// With a fixed panel height the content scrolls inside it; without one it is simply laid out (and measured).
     @ViewBuilder private func scrolling<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         if state.panelHeight != nil {
-            ScrollView(.vertical, showsIndicators: false) { content().frame(width: MenuMetrics.width, alignment: .leading) }
+            ScrollView(.vertical, showsIndicators: true) { content().frame(width: MenuMetrics.width, alignment: .leading) }
                 .frame(maxHeight: .infinity, alignment: .top)
         } else {
             content()
@@ -616,6 +644,15 @@ struct ProviderHeader: View {
                     .padding(.trailing, -6)
             }
             .padding(.top, 9)
+            if let billing = page.billing {
+                Text(billing.text)
+                    .font(CF.face(11.5, billing.soon ? .medium : .regular)).monospacedDigit()
+                    .foregroundStyle(billing.soon ? CF.humanText : CF.quiet)
+                    .lineLimit(1).minimumScaleFactor(0.85).truncationMode(.tail)
+                    .padding(.top, 4)
+                    .contentShape(Rectangle())
+                    .routed(.at("billing:\(page.id)", .console))
+            }
         }
         .padding(.horizontal, 16).padding(.top, 1).padding(.bottom, 10)
     }

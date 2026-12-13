@@ -57,6 +57,40 @@ final class PanelHeightTests: XCTestCase {
         XCTAssertEqual(ceil(host.fittingSize.height), 500)
     }
 
+    func testScrollWheelForwardingActuallyScrollsCappedOverviewToBottom() throws {
+        let presenter = try fixture()
+        let state = MenuState(presenter: presenter, selected: Presenter.overviewID)
+        state.panelHeight = 280
+        let host = NSHostingView(rootView: CrossfeedMenuView(state: state, showsActions: false))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: MenuMetrics.width, height: 280),
+            styleMask: .borderless, backing: .buffered, defer: false
+        )
+        host.frame = NSRect(x: 0, y: 0, width: MenuMetrics.width, height: 280)
+        window.contentView = host
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let center = NSPoint(x: MenuMetrics.width / 2, y: 120)
+        let sv = try XCTUnwrap(MenuScrolling.scrollView(in: host, at: center), "Overview must contain an NSScrollView")
+        let docHeight = sv.documentView?.bounds.height ?? 0
+        let visHeight = sv.contentView.bounds.height
+        XCTAssertGreaterThan(docHeight, visHeight + 20, "capped Overview should overflow vertically")
+        let startY = sv.contentView.bounds.origin.y
+        for _ in 0..<25 {
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -80, wheel2: 0, wheel3: 0),
+                  let ev = NSEvent(cgEvent: cg) else {
+                XCTFail("failed to construct synthetic scroll wheel NSEvent")
+                return
+            }
+            XCTAssertTrue(MenuScrolling.forwardScroll(ev, in: host, at: center))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+        let endY = sv.contentView.bounds.origin.y
+        XCTAssertNotEqual(endY, startY, "scrolling over Overview tiles must move the NSScrollView")
+        let maxOffset = max(0, docHeight - visHeight)
+        XCTAssertGreaterThan(abs(endY - startY), maxOffset * 0.8, "scrolling should reach the bottom of Overview (moved \(abs(endY - startY)) of \(maxOffset))")
+    }
+
     func testReduceMotionDropsTheAnimation() {
         // The animation is a short ease; with Reduce Motion it is nil. Either way a tab switch lands on the new tab.
         let state = MenuState(presenter: try? fixture(), selected: "claude")

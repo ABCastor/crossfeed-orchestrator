@@ -176,6 +176,13 @@ final class MenuHostingView: NSHostingView<CrossfeedMenuView> {
             super.mouseUp(with: event)
         }
     }
+
+    override func scrollWheel(with event: NSEvent) {
+        if MenuScrolling.forwardScroll(event, in: self, at: event.locationInWindow) {
+            return
+        }
+        super.scrollWheel(with: event)
+    }
 }
 
 /// The panel colour under the whole menu window, below the hosted panel; clipped to the menu's own rounded corners.
@@ -308,6 +315,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
     /// A notification asked for this tab: the next opening shows it instead of the saved start tab.
     var forcedTab: String?
     var quitMonitor: Any?
+    var scrollMonitor: Any?
 
     /// While a directly metered plan is full, check for an early provider reset.
     /// Off still means off. The reader applies its own failure backoff.
@@ -804,6 +812,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         reloadPanelIfChanged()
         if let forced = forcedTab { state.selected = forced; forcedTab = nil } else { applyStartTab() }
         listenForQuit(true)
+        listenForScroll(true)
         // The cached reading is on screen already. With "Refresh when opened" on, a reading over a minute old is read
         // again in the background and the numbers change in place; nothing here waits for it.
         if glance == nil || (state.panel.refreshOnOpen && Date().timeIntervalSince(loadedAt) > 60) { reload(refresh: true) }
@@ -812,6 +821,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
         listenForQuit(false)
+        listenForScroll(false)
         state.showsSettings = false
         state.moreOpen = false
         state.settingsPage = 0
@@ -855,6 +865,26 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotifica
         } else if !on, let monitor = quitMonitor {
             NSEvent.removeMonitor(monitor)
             quitMonitor = nil
+        }
+    }
+
+    /// Forward trackpad and mouse-wheel scrolling to the hosted SwiftUI ScrollView while the NSMenu is open,
+    /// because NSMenu tracking and MenuHostingView.hitTest otherwise swallow scrollWheel over tiles.
+    func listenForScroll(_ on: Bool) {
+        if on, scrollMonitor == nil {
+            scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, self.menuIsOpen, let host = self.host, let win = host.window else { return event }
+                let winPoint = event.window == win
+                    ? event.locationInWindow
+                    : win.convertPoint(fromScreen: NSEvent.mouseLocation)
+                let handled = MainActor.assumeIsolated {
+                    MenuScrolling.forwardScroll(event, in: host, at: winPoint)
+                }
+                return handled ? nil : event
+            }
+        } else if !on, let monitor = scrollMonitor {
+            NSEvent.removeMonitor(monitor)
+            scrollMonitor = nil
         }
     }
 

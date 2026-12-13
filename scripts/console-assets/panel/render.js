@@ -479,8 +479,9 @@
     const t = VM.tabs[key || tabId];
     if (!t) return `<header class="hd"><div class="line l1"><span class="name">${esc(tabId)}</span><span class="sp"></span>${iconBtns()}</div></header>`;
     const badge = t.badge ? `<span class="badge ${t.badge.tone}"><i></i>${esc(t.badge.word)}</span>` : "";
+    const billing = t.planBilling ? `<div class="line sub billing"><a class="${t.planBilling.soon ? "hot" : "q"}" href="/settings#subscriptions" data-href="/settings#subscriptions">${esc(t.planBilling.text)}</a></div>` : "";
     return `<header class="hd"><div class="line l1">${logo(t.logo, 18)}<span class="name">${esc(t.fullTitle || t.title)}</span>${t.plan ? `<span class="plan">${esc(t.plan)}</span>` : ""}<span class="sp"></span>${badge}</div>
-      <div class="line sub"><span class="q">${esc(t.updated)}</span><span class="sp"></span>${iconBtns()}</div></header>`;
+      <div class="line sub"><span class="q">${esc(t.updated)}</span><span class="sp"></span>${iconBtns()}</div>${billing}</header>`;
   }
   // o: { order: [block ids], tabOrder: [provider ids], confirm: resetKey, used: resetKey, mode }
   window.renderPanel = function (dir, tabId, theme, o = {}) {

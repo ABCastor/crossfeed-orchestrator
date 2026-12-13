@@ -2315,8 +2315,19 @@ def _plan_prices(overview):
     lines = {}
     for row in ledger.get('subscriptions', []):
         if row.get('amount') is not None:
+            summary = plan_summary(row, split=False)
+            renews = row.get('next_renewal')
+            days = row.get('renews_in_days')
+            if isinstance(renews, str) and len(renews) == 10:
+                try:
+                    d = dt.date.fromisoformat(renews)
+                    in_words = 'today' if days == 0 else 'tomorrow' if days == 1 else f'in {days}d' if isinstance(days, int) else ''
+                    date_str = f'{d.day} {d.strftime("%b")}'
+                    summary = f'{summary} · renews {date_str}' + (f' ({in_words})' if in_words else '')
+                except ValueError:
+                    pass
             for pool in row['pools']:
-                lines[pool] = plan_summary(row, split=False)
+                lines[pool] = summary
     for free in ledger.get('free', []):
         lines[free['id']] = 'Free'
     return lines

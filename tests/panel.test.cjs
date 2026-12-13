@@ -861,6 +861,8 @@ test("overview renders subscription renewals timeline sorted soonest first", () 
   assert.match(html, /class="soon"/);
   assert.match(html, /17 Dec · in 4d/);
   assert.match(html, /4 Jan · in 22d/);
+  const codexHtml = render(ctx, "codex");
+  assert.match(codexHtml, /\$200\/mo · renews 4 Jan \(in 22d\)/);
 });
 
 test("panel model gives a secondary Antigravity account subscription its own tab with Gemini and Claude/GPT sections", () => {

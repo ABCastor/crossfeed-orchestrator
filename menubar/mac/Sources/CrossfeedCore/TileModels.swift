@@ -159,10 +159,16 @@ public struct HeaderBadge: Equatable {
 }
 
 /// A provider tab: a header, then the tiles the operator chose, each with what it draws.
+public struct PlanBilling: Equatable {
+    public var text: String
+    public var soon: Bool
+}
+
 public struct ProviderPage: Equatable {
     public var id: String
     public var title: String
     public var plan: String?
+    public var billing: PlanBilling? = nil
     public var logo: ProviderLogo?
     public var updated: String
     public var badge: HeaderBadge?
@@ -406,6 +412,45 @@ extension Presenter {
 
     static let agyTitles = ["antigravity-gemini": "Gemini", "antigravity-3p": "Claude and GPT", "antigravity-argon": "Argon"]
 
+    func planBilling(_ pools: [Pool], tab: String) -> PlanBilling? {
+        guard let spend = glance.spend, !spend.unavailable else { return nil }
+        let subID = pools.compactMap(\.subscription).first
+        let poolID = pools.first?.pool
+        guard let plan = spend.plans.first(where: { $0.id == subID || $0.id == tab || $0.id == poolID }) else { return nil }
+        var parts: [String] = []
+        let periodSuffix = plan.period == "yearly" ? "/yr" : "/mo"
+        if let amount = plan.amount, let num = Double(amount) {
+            if num == 0 {
+                if tab.hasPrefix("antigravity-") { parts.append("Included in family") }
+            } else if let full = Self.money(amount, plan.currency) {
+                if plan.share != nil, let own = plan.operatorAmount, let ownMoney = Self.money(own, plan.currency), ownMoney != full {
+                    parts.append("\(full)\(periodSuffix) (\(ownMoney) yours)")
+                } else {
+                    parts.append("\(full)\(periodSuffix)")
+                }
+            }
+        }
+        var soon = false
+        if let raw = plan.renewsOn {
+            let parser = DateFormatter()
+            parser.locale = Locale(identifier: "en_US_POSIX")
+            parser.timeZone = TimeZone(secondsFromGMT: 0)
+            parser.dateFormat = "yyyy-MM-dd"
+            let outFmt = DateFormatter()
+            outFmt.locale = Locale(identifier: "en_GB")
+            outFmt.timeZone = TimeZone(secondsFromGMT: 0)
+            outFmt.dateFormat = "d MMM"
+            if let date = parser.date(from: raw) {
+                let days = plan.renewsInDays ?? max(0, Int((date.timeIntervalSince(now) / 86400).rounded()))
+                let inText = days <= 0 ? "today" : (days == 1 ? "tomorrow" : "in \(days)d")
+                parts.append("renews \(outFmt.string(from: date)) (\(inText))")
+                soon = days <= 7
+            }
+        }
+        guard !parts.isEmpty else { return nil }
+        return PlanBilling(text: parts.joined(separator: " · "), soon: soon)
+    }
+
     func planLabel(_ pools: [Pool], tab: String) -> String? {
         let subscription = pools.compactMap(\.subscription).first
         let name = glance.spend?.plans.first { $0.id == subscription || $0.id == tab }?.name
@@ -558,6 +603,7 @@ extension Presenter {
         let apiPool = api ? head : nil
         let activity = apiPool.flatMap { chart(tab: tab, tile: TileID.activity, pools: [$0]) }
         return ProviderPage(id: tab, title: title, plan: tab == "other" || api ? nil : planLabel(pools, tab: tab),
+                            billing: tab == "other" || api ? nil : planBilling(pools, tab: tab),
                             logo: tab == "other" ? nil : head.flatMap { ProviderLogo.forPool($0.pool) },
                             updated: tab == "other" ? "Not metered" : (api ? Self.apiUpdated(head?.api, now: now, loadedAt: loadedAt) : Self.updated(age: age, hasReading: read)),
                             badge: api ? nil : headerBadge(pools, lines: tightestLine(pools, tab: tab, show: show, main: true).map { [$0.line] } ?? allLines), incident: incidentNote(pools),

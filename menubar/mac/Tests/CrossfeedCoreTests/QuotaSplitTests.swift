@@ -129,5 +129,21 @@ final class QuotaSplitTests: XCTestCase {
         XCTAssertEqual(overview.renewals[0].inText, "in 4d")
         XCTAssertEqual(overview.renewals[1].soon, false)
         XCTAssertEqual(overview.renewals[1].dateText, "4 Jan")
+        let codexJson = """
+        {
+          "schema": 1,
+          "pools": [{"pool": "codex", "subscription": "codex", "name": "Codex", "measured": true, "used_percent": 10, "limits": []}],
+          "subscription_spend": {
+            "plans": [
+              {"id": "codex", "name": "ChatGPT Pro", "amount": "200.00", "currency": "USD", "period": "monthly", "share": "1/2", "operator_amount": "100.00", "renews_on": "2027-01-04", "renews_in_days": 22}
+            ],
+            "monthly": [], "unpriced": 0, "unsplit": 0, "unavailable": false
+          }
+        }
+        """
+        let cp = Presenter(glance: try Glance.decode(Data(codexJson.utf8)), loadedAt: now, now: now)
+        let page = try XCTUnwrap(cp.providerPage(for: "codex", show: .used))
+        XCTAssertEqual(page.billing?.text, "$200/mo ($100 yours) · renews 4 Jan (in 22d)")
+        XCTAssertEqual(page.billing?.soon, false)
     }
 }

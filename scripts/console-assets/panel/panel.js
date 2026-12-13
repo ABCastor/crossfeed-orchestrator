@@ -584,7 +584,7 @@
   function i18nName(id) { return window.tileLabel ? window.tileLabel(id) : id; }
 
   function candidateTiles(tab) {
-    const builtin = (window.layoutKey(tab) !== tab ? tilesFor(tab) : defaultTiles(tab)).concat(tab === "overview" ? ["status", "metered-api"] : []);
+    const builtin = (window.layoutKey(tab) !== tab ? tilesFor(tab) : defaultTiles(tab)).concat(tab === "overview" ? ["renewals", "status", "metered-api"] : []);
     const plugins = Object.keys(window.VM.pluginTiles || {}).filter((id) => {
       const entry = window.VM.pluginTiles[id];
       return !entry.tab || entry.tab === tab || tab === "overview";
